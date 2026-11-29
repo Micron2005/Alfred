@@ -503,7 +503,15 @@
   $("needs").onclick = () => toggleDrawer(true);
 
   // ---- login and lock ----
-  function showLogin(on) { $("login").style.display = on ? "flex" : "none"; if (on) $("pw").focus(); }
+  function showLogin(on) {
+    if (on) {
+      stopSpeaking();
+      if (recording) cancelListening();
+      setHandsFree(false);
+    }
+    $("login").style.display = on ? "flex" : "none";
+    if (on) $("pw").focus();
+  }
   $("loginform").onsubmit = async (e) => {
     e.preventDefault();
     try {
