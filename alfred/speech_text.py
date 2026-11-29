@@ -20,3 +20,20 @@ def speakable(text: str) -> str:
     if n_blocks > 1:
         out = out.replace(" The code is on screen. ", " ", n_blocks - 1)
     return out
+
+
+def split_spoken(reply: str) -> tuple[str, str]:
+    lines = reply.splitlines()
+    marker = next((i for i, line in enumerate(lines) if line.strip() == "---"), None)
+    if marker is None:
+        return reply, speakable(reply)
+
+    head = "\n".join(lines[:marker])
+    tail = "\n".join(lines[marker + 1:])
+    full_reply = head.rstrip() + "\n\n" + tail.lstrip()
+    if head.strip():
+        return full_reply, speakable(head)
+
+    spoken = speakable(tail)
+    sentences = re.split(r"(?<=[.!?]) ", spoken)
+    return full_reply, " ".join(sentences[:2])

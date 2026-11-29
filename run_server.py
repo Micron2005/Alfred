@@ -53,7 +53,7 @@ from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
 from alfred import shell_lock, wsl
-from alfred.speech_text import speakable
+from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
 SHELL = Path(__file__).parent / "shell" / "index.html"
@@ -615,7 +615,11 @@ def make_handler(bridge: Bridge):
                 via = "voice" if payload.get("via") == "voice" else "text"
                 reply = bridge.chat(message, payload.get("project_id"),
                                     attachments or None, via=via)
-                self._json(200, {"reply": reply, "spoken": speakable(reply)})
+                if via == "voice":
+                    reply, spoken = split_spoken(reply)
+                else:
+                    spoken = speakable(reply)
+                self._json(200, {"reply": reply, "spoken": spoken})
             except Exception as exc:
                 log.exception("chat failed")
                 self._json(500, {"error": str(exc)})

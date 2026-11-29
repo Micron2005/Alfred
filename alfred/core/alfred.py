@@ -48,8 +48,9 @@ VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
                "say numbers the way people say them. If the real answer needs something "
-               "long, such as code, a table or a document, say in a sentence that it's "
-               "on the screen and give him the gist.")
+               "long, such as code, a table or a document, say the gist in a sentence "
+               "or two, then a line containing only ---, then the full detail for the "
+               "screen.")
 
 
 def hands_outcome(result: TaskResult) -> str:

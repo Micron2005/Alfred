@@ -12,7 +12,27 @@ from unittest.mock import AsyncMock, Mock, patch
 import run_server
 from alfred.bus.local import LocalBus
 from alfred.core.alfred import Alfred, VOICE_STYLE
-from alfred.speech_text import speakable
+from alfred.speech_text import speakable, split_spoken
+
+
+class SplitSpokenTests(unittest.TestCase):
+    def test_split_spoken_separates_gist_from_detail(self):
+        self.assertEqual(
+            split_spoken("Short gist.\n---\nFull detail here."),
+            ("Short gist.\n\nFull detail here.", "Short gist."),
+        )
+
+    def test_split_spoken_without_marker_keeps_reply(self):
+        reply = "# Hello **there**."
+        self.assertEqual(split_spoken(reply), (reply, "Hello there."))
+
+    def test_split_spoken_with_empty_head_limits_spoken_text(self):
+        reply = "---\nFirst sentence. Second question? Third sentence!"
+        self.assertEqual(
+            split_spoken(reply),
+            ("\n\nFirst sentence. Second question? Third sentence!",
+             "First sentence. Second question?"),
+        )
 
 
 class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
@@ -125,11 +145,11 @@ class VoiceAPITests(unittest.TestCase):
 
             def chat(self, message, project_id, attachments=None, *, via="text"):
                 self.calls.append((message, project_id, attachments, via))
-                return "# Hello **there**\n\n```python\nprint('hi')\n```"
+                return "# Hello **there**.\n---\nFull detail follows."
 
         bridge = FakeBridge()
         url = self.start_server(bridge)
-        reply = "# Hello **there**\n\n```python\nprint('hi')\n```"
+        reply = "# Hello **there**.\n\nFull detail follows."
 
         _headers, response = self.post_json(url, "/api/chat", {
             "message": "Hello Alfred",
@@ -138,7 +158,7 @@ class VoiceAPITests(unittest.TestCase):
         })
         self.assertEqual(
             json.loads(response),
-            {"reply": reply, "spoken": speakable(reply)},
+            {"reply": reply, "spoken": "Hello there."},
         )
         self.assertEqual(bridge.calls[-1], ("Hello Alfred", "project-a", None, "voice"))
 
