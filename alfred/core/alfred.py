@@ -489,6 +489,15 @@ class Alfred:
         pending = self.state.undelivered()
         watch_path = self._watch_path(message, attachments)
         if watch_path:
+            available = await self._network_capabilities()
+            if "media.watch" not in available:
+                reply = (
+                    "I can't watch videos yet. The watcher isn't switched on: "
+                    'uncomment "media.watch" in configs/desktop.toml (it needs '
+                    "ffmpeg and a vision model, e.g. ollama pull llava:7b)."
+                )
+                self._remember(message, reply, pending, project_id, via=via)
+                return reply
             self._schedule_watch(watch_path, message, project_id)
             reply = (
                 f"Okay, watching {watch_path.name} now. It'll take me a while "
@@ -583,11 +592,19 @@ class Alfred:
         if any(Path(str(raw)).suffix.lower() in _VIDEO_EXTS
                for raw in attachments or []):
             return None
+        if "?" in message:
+            return None
         plain = message.strip().rstrip(" \t\r\n.,!?")
         match = _TOLD_WATCH.fullmatch(plain)
         if not match:
             return None
         title = match.group(1).strip().strip("\"'")
+        if len(title) > 80 or len(title.split()) > 8:
+            return None
+        folded = title.casefold()
+        if any(phrase in folded for phrase in (
+                " and ", " but ", " so ", " because ", " then ", " which ", ",")):
+            return None
         return title or None
 
     def _schedule_watch(self, path: Path, message: str,
@@ -605,7 +622,7 @@ class Alfred:
                 result = await self._dispatch(watch_task)
             except Exception as exc:
                 failure = f"I couldn't watch {path.name}: {exc}"
-                self.state.notice("watched", failure, project_id)
+                self.state.notice("watch_failed", failure, project_id)
                 self.state.log_turn("Alfred", failure, project_id)
                 return
             if not result.ok:
@@ -613,7 +630,7 @@ class Alfred:
                     f"I couldn't watch {path.name}: "
                     f"{result.error or result.summary or 'the task failed'}"
                 )
-                self.state.notice("watched", failure, project_id)
+                self.state.notice("watch_failed", failure, project_id)
                 self.state.log_turn("Alfred", failure, project_id)
                 return
 

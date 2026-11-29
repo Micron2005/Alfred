@@ -292,15 +292,38 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         ):
             complete.return_value = "I know it from reading."
             reply = await self.core.converse(
-                "We just watched Spider-Man", self.project_id)
+                "We just watched Spider-Man: Into the Spider-Verse",
+                self.project_id)
 
         item = self.core.state.experiences(kind="watched", limit=1)[0]
-        self.assertEqual(item["title"], "Spider-Man")
+        self.assertEqual(item["title"], "Spider-Man: Into the Spider-Verse")
         self.assertEqual(item["source"], "told")
         self.assertEqual(self.core.memory.current_open()["id"], item["id"])
         self.assertIn("I know it from reading", reply)
         self.assertEqual(complete.await_count, 1)
         learn.assert_not_called()
+
+    async def test_conversational_watched_phrases_reach_planner_not_memory(self):
+        messages = (
+            "I watched a tutorial on flashing the ESP32 and it failed at step 3, why?",
+            "I watched the logs and saw a crash",
+        )
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["os.observe"]),
+            patch.object(self.core, "_offline_hands",
+                         new_callable=AsyncMock, return_value={}),
+            patch("alfred.core.alfred.planner.plan",
+                  new_callable=AsyncMock, return_value=[]) as plan,
+            patch.object(self.core, "_speak", new_callable=AsyncMock,
+                         return_value="I hear you."),
+            patch.object(self.core, "_learn_in_background"),
+        ):
+            for message in messages:
+                await self.core.converse(message, self.project_id)
+
+        self.assertEqual(plan.await_count, 2)
+        self.assertEqual(self.core.state.experiences(), [])
 
     async def test_follow_up_appends_owner_reaction_and_stated_lessons(self):
         experience_id = self.core.state.add_experience(
@@ -347,6 +370,8 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(self.core, "_dispatch", side_effect=dispatch),
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["media.watch"]),
             patch.object(self.core, "_speak", new_callable=AsyncMock,
                          return_value="I liked its quiet ending.") as speak,
         ):
@@ -381,9 +406,12 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
             task_id="watch", worker_id="test", status="error",
             error="could not decode video",
         )
-        with patch.object(
-                self.core, "_dispatch", new_callable=AsyncMock,
-                return_value=failure):
+        with (
+            patch.object(self.core, "_dispatch", new_callable=AsyncMock,
+                         return_value=failure),
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["media.watch"]),
+        ):
             await self.core.converse(
                 "Watch this together", self.project_id,
                 attachments=[str(video)])
@@ -395,8 +423,37 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
             self.core.state.recent_turns(self.project_id, limit=10),
         )
         self.assertTrue(any(
-            notice["body"] == message for notice in self.core.state.undelivered()))
+            notice["kind"] == "watch_failed" and notice["body"] == message
+            for notice in self.core.state.undelivered()))
         self.assertEqual(self.core.state.experiences(kind="watched"), [])
+
+    async def test_unavailable_watcher_replies_without_dispatching(self):
+        video = Path(self.temp_dir.name) / "not watched.mp4"
+        video.write_bytes(b"video")
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=[]),
+            patch.object(self.core, "_dispatch",
+                         new_callable=AsyncMock) as dispatch,
+        ):
+            reply = await self.core.converse(
+                "Watch this with me", self.project_id,
+                attachments=[str(video)])
+
+        self.assertEqual(
+            reply,
+            "I can't watch videos yet. The watcher isn't switched on: "
+            'uncomment "media.watch" in configs/desktop.toml (it needs '
+            "ffmpeg and a vision model, e.g. ollama pull llava:7b).",
+        )
+        dispatch.assert_not_awaited()
+        self.assertEqual(
+            self.core.state.recent_turns(self.project_id, limit=2),
+            [
+                ("User", "Watch this with me"),
+                ("Alfred", reply),
+            ],
+        )
 
     async def test_verified_resume_saves_procedure_but_unverified_does_not(self):
         async def run_resume(label):
