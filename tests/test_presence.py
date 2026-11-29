@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import ExitStack
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -493,12 +494,23 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(self.engine.calls, 0)
 
     def test_frame_endpoint_rejects_oversized_and_unauthorized_requests(self):
-        oversized = json.dumps({
-            "image": "A" * run_server.MAX_PRESENCE_FRAME_BYTES
-        }).encode()
-        code, response = self.post_raw("/api/presence/frame", oversized)
+        connection = HTTPConnection(
+            "127.0.0.1", self.server.server_port, timeout=5)
+        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
+            connection.request(
+                "POST", "/api/presence/frame",
+                headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(
+                        run_server.MAX_PRESENCE_FRAME_BYTES + 1),
+                },
+            )
+            response = connection.getresponse()
+            code = response.status
+            payload = json.loads(response.read())
+        connection.close()
         self.assertEqual(code, 413)
-        self.assertIn("2MB", response["error"])
+        self.assertIn("2MB", payload["error"])
 
         unauthorized, response = self.post_json(
             "/api/presence/frame",
