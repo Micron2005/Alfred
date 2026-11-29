@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
+import importlib.util
 import json
+import math
+import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -163,6 +166,208 @@ async def media_video(task: Task, cfg: dict) -> TaskResult:
         "file": path.name, "duration_s": round(duration, 1),
         "frames_used": len(frames), "audio_transcribed": bool(transcript),
     })
+
+
+_SRT_TIME = re.compile(
+    r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*"
+    r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})"
+)
+
+
+def _srt_seconds(match: re.Match, offset: int = 0) -> float:
+    hours, minutes, seconds, millis = (
+        int(match.group(offset + i)) for i in range(1, 5))
+    return hours * 3600 + minutes * 60 + seconds + millis / 1000
+
+
+def _parse_srt(text: str) -> list[tuple[float, float, str]]:
+    cues = []
+    for block in re.split(r"\r?\n\s*\r?\n", text.strip()):
+        lines = block.splitlines()
+        for index, line in enumerate(lines):
+            match = _SRT_TIME.search(line)
+            if not match:
+                continue
+            start = _srt_seconds(match)
+            end = _srt_seconds(match, 4)
+            dialogue = " ".join(part.strip() for part in lines[index + 1:]
+                                if part.strip())
+            dialogue = html.unescape(re.sub(r"<[^>]*>", "", dialogue))
+            if dialogue:
+                cues.append((start, end, dialogue))
+            break
+    return cues
+
+
+def _dialogue_for_window(
+    cues: list[tuple[float, float, str]],
+    start_s: float,
+    end_s: float,
+    limit: int = 3000,
+) -> str:
+    text = " ".join(
+        dialogue for cue_start, cue_end, dialogue in cues
+        if cue_end > start_s and cue_start < end_s
+    )
+    return text[:limit]
+
+
+def _watch_segments(duration_s: float) -> list[tuple[float, float]]:
+    count = min(12, max(1, math.ceil(max(0.0, duration_s) / 600)))
+    return [
+        (duration_s * index / count, duration_s * (index + 1) / count)
+        for index in range(count)
+    ]
+
+
+async def _extract_watch_frame(path: Path, stamp: float, output: Path) -> bool:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-ss", f"{stamp:.3f}", "-i", str(path), "-frames:v", "1",
+        "-vf", "scale=640:-1", "-y", str(output),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    )
+    await proc.communicate()
+    return proc.returncode == 0 and output.is_file() and output.stat().st_size > 0
+
+
+async def _extract_watch_audio(
+    path: Path, start_s: float, duration_s: float, output: Path,
+) -> bool:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-ss", f"{start_s:.3f}", "-i", str(path), "-t",
+        f"{duration_s:.3f}", "-vn", "-ac", "1", "-ar", "16000", "-y",
+        str(output), stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    await proc.communicate()
+    return proc.returncode == 0 and output.is_file() and output.stat().st_size > 0
+
+
+def _subtitle_path(path: Path) -> Path | None:
+    for candidate in (path.with_suffix(".srt"),
+                     path.with_suffix(".en.srt")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@handler("media.watch")
+async def media_watch(task: Task, cfg: dict) -> TaskResult:
+    """Watch a video in short, ordered sections and synthesize a considered take."""
+    if shutil.which("ffmpeg") is None:
+        return fail(task, "ffmpeg not installed (sudo apt install ffmpeg)")
+    path = Path(str(task.inputs.get("path", ""))).expanduser()
+    if not path.is_file():
+        return fail(task, f"no such video: {path}")
+    if path.suffix.lower() not in VIDEO_EXTS:
+        return fail(task, f"{path.suffix} is not a video type I can watch")
+
+    try:
+        duration = await _ffprobe_duration(path)
+    except Exception as exc:
+        return fail(task, f"could not read video duration: {exc}")
+    if duration <= 0:
+        return fail(task, "could not read a positive video duration")
+
+    windows = _watch_segments(duration)
+    title = str(task.inputs.get("title") or path.stem)
+    subtitle = _subtitle_path(path)
+    cues = _parse_srt(subtitle.read_text(errors="replace")) if subtitle else []
+    has_whisper = (
+        subtitle is None and importlib.util.find_spec("faster_whisper") is not None
+    )
+    dialogue_kind = "subtitles" if subtitle else "transcribed" if has_whisper else "none"
+    segment_notes = []
+    successful_segments = 0
+
+    with tempfile.TemporaryDirectory() as temporary:
+        tmpdir = Path(temporary)
+        for index, (start_s, end_s) in enumerate(windows):
+            segment_dialogue = _dialogue_for_window(
+                cues, start_s, end_s) if subtitle else ""
+            if has_whisper:
+                audio = tmpdir / f"segment-{index}.wav"
+                try:
+                    extracted = await _extract_watch_audio(
+                        path, start_s, end_s - start_s, audio)
+                    if extracted:
+                        from alfred.voice import transcribe_file
+                        segment_dialogue = await asyncio.to_thread(
+                            transcribe_file, str(audio))
+                        segment_dialogue = segment_dialogue[:3000]
+                except Exception:
+                    segment_dialogue = ""
+
+            frames = []
+            segment_length = end_s - start_s
+            for frame_index in range(3):
+                stamp = start_s + segment_length * (frame_index + 1) / 4
+                output = tmpdir / f"segment-{index}-frame-{frame_index}.jpg"
+                try:
+                    if await _extract_watch_frame(path, stamp, output):
+                        frames.append(_b64(output))
+                except Exception:
+                    continue
+
+            if not frames:
+                segment_notes.append(
+                    f"Minutes {start_s / 60:.1f}–{end_s / 60:.1f}: "
+                    "(could not see this part)")
+                continue
+
+            prompt = (
+                f"These frames and lines come from minutes {start_s / 60:.1f}–"
+                f"{end_s / 60:.1f} of a film/video, in order.\n"
+                + (f"Dialogue: {segment_dialogue}\n"
+                   if segment_dialogue else "")
+                + ("audio not transcribed (pip install faster-whisper)\n"
+                   if dialogue_kind == "none" else "")
+                + "Describe what happens in this part of the story: who is "
+                "involved, what they want, what changes, and the mood. Under "
+                "120 words. Say so if it is unclear."
+            )
+            try:
+                note = await llm.complete(
+                    prompt, cfg, system=VISION_SYSTEM, images=frames,
+                    model=_vision_model(cfg), timeout=300,
+                )
+            except Exception:
+                note = "(could not see this part)"
+            else:
+                successful_segments += 1
+            segment_notes.append(
+                f"Minutes {start_s / 60:.1f}–{end_s / 60:.1f}: {note}")
+
+    if successful_segments == 0:
+        return fail(task, "could not see any part of the video")
+
+    synthesis_prompt = (
+        f"Title: {title}\n\nOrdered notes from watching the video:\n"
+        + "\n".join(segment_notes)
+        + "\n\nReturn JSON with these fields: title (string), summary (the "
+        "story in under 150 words), emotional_core (what it is really about "
+        "and why it moves people, under 80 words), take (your own honest "
+        "opinion as an AI friend: what worked, what didn't, what stayed with "
+        "you as understanding; do not claim to have felt emotions), and lessons "
+        "(up to 3 short lessons or ideas worth keeping)."
+    )
+    try:
+        synthesis = await llm.complete_json(
+            synthesis_prompt, cfg, system=llm.WORKER_SYSTEM)
+    except Exception as exc:
+        return fail(task, f"could not synthesize the video notes: {exc}")
+
+    data = {
+        "title": str(synthesis.get("title") or title),
+        "summary": str(synthesis.get("summary") or ""),
+        "emotional_core": str(synthesis.get("emotional_core") or ""),
+        "take": str(synthesis.get("take") or ""),
+        "lessons": synthesis.get("lessons", []),
+        "segments": len(windows),
+        "dialogue": dialogue_kind,
+        "duration_s": duration,
+    }
+    return ok(task, summary=data["take"], data=data)
 
 
 @handler("media.inspect")
