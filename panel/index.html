@@ -325,6 +325,9 @@
 
   async function send(text, via = "text") {
     if (!text || busy) return;
+    if (driveUntil > Date.now() && BUSY_STOP_PHRASE.test(text)) {
+      bubble("you", text, null, via); await stopActions(); return;
+    }
     busy = true; $("send").disabled = true;
     const welcome = $("welcome"); if (welcome) welcome.remove();
     bubble("you", text, null, via);
