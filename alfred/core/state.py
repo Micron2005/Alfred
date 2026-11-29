@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS nodes (
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL);
 
+CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL DEFAULT 'owner',
+    embedding BLOB NOT NULL,
+    created_at REAL);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_notices_undelivered ON notices(delivered_at);
 """
@@ -478,6 +484,23 @@ class State:
             "updated_at=excluded.updated_at",
             (key, value, time.time()),
         )
+
+    def add_face(self, subject: str, blob: bytes) -> None:
+        self._write(
+            "INSERT INTO faces (subject,embedding,created_at) VALUES (?,?,?)",
+            (subject, blob, time.time()),
+        )
+
+    def face_embeddings(self, subject: str) -> list[bytes]:
+        rows = self.db.execute(
+            "SELECT embedding FROM faces WHERE subject=? ORDER BY id",
+            (subject,),
+        ).fetchall()
+        return [bytes(row["embedding"]) for row in rows]
+
+    def forget_faces(self, subject: str) -> int:
+        cur = self._write("DELETE FROM faces WHERE subject=?", (subject,))
+        return cur.rowcount
 
     # ---- notices (supervisor -> conversation) ---------------------------
 

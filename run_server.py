@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import importlib.util
 import json
 import logging
@@ -64,6 +65,7 @@ APPS_DIR = Path(__file__).parent / "apps"
 APPDATA_DIR = Path("~/.alfred/appdata").expanduser()
 INBOX_DIR = Path("~/.alfred/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_PRESENCE_FRAME_BYTES = 2 * 1024 * 1024
 MAX_APPDATA_BYTES = 5 * 1024 * 1024
 MIME_BY_EXT = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
                ".css": "text/css", ".json": "application/json",
@@ -93,6 +95,7 @@ class Bridge:
         self._voice_status_cache: dict | None = None
         self._voice_status_at = 0.0
         self._voice_status_lock = threading.Lock()
+        self._presence_frame_lock = threading.Lock()
 
     @property
     def bus_port(self) -> int:
@@ -117,8 +120,61 @@ class Bridge:
         return future.result(timeout=150)
 
     def set_eyes(self, open_: bool) -> dict:
-        self.alfred.sight.set_open(open_)
-        return self.alfred.sight.status()
+        async def _set() -> dict:
+            self.alfred.sight.set_open(open_)
+            if not open_:
+                self.alfred.presence.set_camera(False)
+            return self.alfred.sight.status()
+
+        future = asyncio.run_coroutine_threadsafe(_set(), self.loop)
+        return future.result(timeout=15)
+
+    def _presence_call(self, action):
+        async def _call():
+            return action()
+
+        future = asyncio.run_coroutine_threadsafe(_call(), self.loop)
+        return future.result(timeout=CHAT_TIMEOUT_S)
+
+    def presence_frame(self, jpeg: bytes, project_id: str | None) -> dict:
+        if not self._presence_frame_lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                self.alfred.presence_frame(
+                    jpeg, project_id or self.default_project),
+                self.loop,
+            )
+            return future.result(timeout=CHAT_TIMEOUT_S)
+        finally:
+            self._presence_frame_lock.release()
+
+    def presence_status(self) -> dict:
+        return self._presence_call(self.alfred.presence.status)
+
+    def set_presence_camera(self, camera: bool) -> dict:
+        def _set() -> dict:
+            self.alfred.presence.set_camera(camera)
+            return self.alfred.presence.status()
+
+        return self._presence_call(_set)
+
+    def enroll_presence(self, cancel: bool = False) -> dict:
+        def _enroll() -> dict:
+            if cancel:
+                self.alfred.presence.cancel_enroll()
+            else:
+                self.alfred.presence.start_enroll()
+            return self.alfred.presence.status()
+
+        return self._presence_call(_enroll)
+
+    def forget_presence(self) -> dict:
+        def _forget() -> dict:
+            forgotten = self.alfred.presence.forget()
+            return {"forgotten": forgotten, **self.alfred.presence.status()}
+
+        return self._presence_call(_forget)
 
     def chat(self, message: str, project_id: str | None,
              attachments: list[str] | None = None, *,
@@ -246,6 +302,7 @@ class Bridge:
                 "bus": {"kind": self.alfred.cfg["bus"]["kind"], "join_url": self.join_url,
                         "wsl": await self.door()},
                 "eyes": self.alfred.sight.status(),
+                "presence": self.alfred.presence.status(),
                 "hands": self.alfred.hands.status(),
                 "nodes": nodes,
                 "workers": workers,
@@ -301,6 +358,11 @@ def make_handler(bridge: Bridge):
                 })
             elif self.path == "/api/eyes":
                 self._json(200, bridge.alfred.sight.status())
+            elif self.path == "/api/presence":
+                try:
+                    self._json(200, bridge.presence_status())
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
             elif self.path == "/api/hands":
                 self._json(200, bridge.alfred.hands.status())
             elif self.path == "/api/status":
@@ -410,6 +472,83 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path == "/api/presence/frame":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length > MAX_PRESENCE_FRAME_BYTES:
+                        self._json(413, {"error": "frame must be under 2MB"})
+                        return
+                    if length <= 0:
+                        self._json(400, {"error": "no frame"})
+                        return
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "frame payload must be an object"})
+                        return
+                    image = payload.get("image")
+                    if not isinstance(image, str):
+                        self._json(400, {"error": "image must be base64 JPEG"})
+                        return
+                    prefix = "data:image/jpeg;base64,"
+                    if image.lower().startswith(prefix):
+                        image = image[len(prefix):]
+                    elif image.lower().startswith("data:"):
+                        self._json(400, {"error": "image must be a JPEG data URL"})
+                        return
+                    try:
+                        jpeg = base64.b64decode(image, validate=True)
+                    except (ValueError, TypeError):
+                        self._json(400, {"error": "image must be valid base64"})
+                        return
+                    if len(jpeg) > MAX_PRESENCE_FRAME_BYTES:
+                        self._json(413, {"error": "frame must be under 2MB"})
+                        return
+                    result = bridge.presence_frame(
+                        jpeg, payload.get("project_id"))
+                    if result.get("greeting"):
+                        result["spoken"] = speakable(result["greeting"])
+                    self._json(200, result)
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/presence":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "presence payload must be an object"})
+                        return
+                    camera = payload.get("camera")
+                    if not isinstance(camera, bool):
+                        self._json(400, {"error": "camera must be a boolean"})
+                        return
+                    self._json(200, bridge.set_presence_camera(camera))
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/presence/enroll":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "enrollment payload must be an object"})
+                        return
+                    cancel = payload.get("cancel", False)
+                    if not isinstance(cancel, bool):
+                        self._json(400, {"error": "cancel must be a boolean"})
+                        return
+                    self._json(200, bridge.enroll_presence(cancel))
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/presence/forget":
+                try:
+                    self._json(200, bridge.forget_presence())
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path == "/api/upload":
                 # Raw bytes + X-Filename header: no multipart parsing.
                 # Files land in the inbox; chat only accepts attachment

@@ -322,6 +322,7 @@ class VoiceAPITests(unittest.TestCase):
             state=state,
             cfg={"bus": {"kind": "local"}},
             sight=SimpleNamespace(status=lambda: {}),
+            presence=SimpleNamespace(status=lambda: {}),
             hands=SimpleNamespace(status=lambda: {}),
             local_node_id="voice-test",
         )
@@ -343,3 +344,4 @@ class VoiceAPITests(unittest.TestCase):
         self.assertEqual(first["tts_hint"], run_server.TTS_HINT)
         find_spec.assert_called_once_with("faster_whisper")
         which.assert_called_once_with("piper")
+        self.assertEqual(self.get_json(url, "/api/status")["presence"], {})

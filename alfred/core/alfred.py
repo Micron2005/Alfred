@@ -31,6 +31,7 @@ from alfred.contracts import (
 )
 from alfred.core import enrollment, planner, scheduler
 from alfred.core.hands import Hands
+from alfred.core.presence import Presence
 from alfred.core.sight import Sight
 from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
@@ -93,6 +94,7 @@ class Alfred:
         self._talking = False   # a reply is being composed; the eyes hold still
         self._asked_at = 0.0    # when the message being answered arrived
         self.sight = Sight(cfg, self.state, busy=lambda: self._talking)
+        self.presence = Presence(cfg, self.state)
         self.hands = Hands()
 
     # ---- dispatch --------------------------------------------------------
@@ -353,13 +355,17 @@ class Alfred:
         )
 
     def _conversation_briefing(self, project_id: str | None,
-                               base: str | None = None) -> tuple[str, list[dict]]:
+                               base: str | None = None, *,
+                               include_pending: bool = True) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
             self.state.briefing(project_id) if project_id else "")
-        for part in (self._owner_briefing(), self.sight.briefing(), self.hands.briefing()):
+        for part in (
+            self._owner_briefing(), self.sight.briefing(),
+            self.presence.briefing(), self.hands.briefing(),
+        ):
             if part:
                 briefing = (briefing + "\n\n" + part) if briefing else part
-        pending = self.state.undelivered()
+        pending = self.state.undelivered() if include_pending else []
         if pending:
             briefing += (
                 "\n\nHappened since your last reply (these are facts and supersede "
@@ -373,7 +379,10 @@ class Alfred:
                        attachments: list[str] | None = None, *,
                        via: str = "text") -> str:
         self._asked_at = time.time()
-        switched = self.sight.command(message) or self.hands.command(message)
+        sight_reply = self.sight.command(message)
+        if sight_reply and not self.sight.open:
+            self.presence.set_camera(False)
+        switched = sight_reply or self.presence.command(message) or self.hands.command(message)
         if switched:
             self._remember(message, switched, [], project_id, via=via)
             return switched
@@ -388,6 +397,58 @@ class Alfred:
             return await self._converse(message, project_id, attachments, via=via)
         finally:
             self._talking = False
+
+    async def presence_frame(self, jpeg: bytes,
+                             project_id: str | None = None) -> dict:
+        if not self.presence.can_observe:
+            return {"camera": False}
+        try:
+            faces = await asyncio.to_thread(self.presence.analyze, jpeg)
+        except Exception:
+            self.presence.analysis_failed()
+            return {"camera": False}
+        self.presence.analysis_succeeded()
+
+        row = self.state.db.execute(
+            "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+        ).fetchone()
+        last_message_at = row["at"] if row and row["at"] is not None else None
+        project_id = project_id or self.active_project
+        result = self.presence.observe_faces(
+            faces, last_message_at=last_message_at)
+        if result.get("greet") and not self._talking:
+            greeting = await self.greet(
+                result["greet"].get("absent_s"), project_id)
+            if greeting:
+                result["greeting"] = greeting
+                self.state.log_turn("Alfred", greeting, project_id)
+        return result
+
+    async def greet(self, absent_s: int | None,
+                    project_id: str | None = None) -> str:
+        briefing, _ = self._conversation_briefing(
+            project_id, include_pending=False)
+        recent = self._recent_conversation(project_id)
+        if absent_s is None:
+            arrival = (
+                "Your camera just recognised him sitting down at his desk; "
+                "this is the first time you've seen him since you started."
+            )
+        else:
+            minutes = max(1, round(absent_s / 60))
+            arrival = (
+                "Your camera just recognised him sitting down at his desk; "
+                f"he was away about {minutes} minutes."
+            )
+        prompt = (
+            f"{briefing}\n\nRecent conversation:\n{recent}\n\n{arrival}\n"
+            "Say hello the way a friend would: one short spoken sentence, with "
+            "no questions about tasks unless something in your notes genuinely "
+            "matters. Do not say 'sir'.\n\n"
+            f"{VOICE_STYLE}"
+        )
+        return await llm.complete(
+            prompt, self.cfg, system=self.persona, timeout=600)
 
     async def _converse(self, message: str, project_id: str | None,
                         attachments: list[str] | None, *,
