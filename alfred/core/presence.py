@@ -300,6 +300,8 @@ class Presence:
         self._unknown_at: float | None = None
         self._enrollment: dict[str, Any] | None = None
         self._pending_enroll_result: dict | None = None
+        self._pending_enroll_client: str | None = None
+        self._pending_enroll_client_bound = False
         self._enroll_timed_out = False
         self._last_hint = ""
         self._np = None
@@ -366,6 +368,8 @@ class Presence:
 
     def start_enroll(self, client: str | None = None) -> None:
         self._pending_enroll_result = None
+        self._pending_enroll_client = None
+        self._pending_enroll_client_bound = False
         self._enroll_timed_out = False
         self._enrollment = {
             "started": self.clock(), "features": [],
@@ -422,6 +426,8 @@ class Presence:
                 "need": self.enroll_samples,
                 "reason": "timed out",
             }
+            self._pending_enroll_client = self._enrollment["client"]
+            self._pending_enroll_client_bound = self._enrollment["client_bound"]
             self.cancel_enroll()
             self._pending_enroll_result = progress
             self._enroll_timed_out = True
@@ -494,9 +500,8 @@ class Presence:
 
         now = self.clock()
         self._expire(now)
-        expired_enrollment = self._expire_enrollment(now)
-        pending_enrollment = (
-            expired_enrollment or self._pending_enroll_result)
+        self._expire_enrollment(now)
+        pending_enrollment = self._pending_enroll_result
         stored = self._stored_features()
         owner_flags = []
         similarities = []
@@ -530,9 +535,13 @@ class Presence:
             "owner_score": owner_score,
             "unknown": unknown,
         }
-        if pending_enrollment:
-            result["enroll"] = pending_enrollment
-            self._pending_enroll_result = None
+        if pending_enrollment is not None:
+            if (not self._pending_enroll_client_bound
+                    or client == self._pending_enroll_client):
+                result["enroll"] = pending_enrollment
+                self._pending_enroll_result = None
+                self._pending_enroll_client = None
+                self._pending_enroll_client_bound = False
         else:
             self._enroll(faces, result, client)
 

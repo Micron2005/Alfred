@@ -203,6 +203,19 @@ class PresenceTests(unittest.TestCase):
         self.presence.start_enroll()
         self.assertFalse(self.presence.status()["enroll_timed_out"])
 
+    def test_status_timeout_is_delivered_only_to_the_bound_camera(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll(client="panel-a")
+        self.clock.advance(60)
+        self.assertTrue(self.presence.status()["enroll_timed_out"])
+
+        other = self.presence.observe_faces([], client="panel-b")
+        self.assertNotIn("enroll", other)
+
+        bound = self.presence.observe_faces([], client="panel-a")
+        self.assertEqual(bound["enroll"]["reason"], "timed out")
+        self.assertFalse(bound["enroll"]["active"])
+
     def test_enrollment_uses_the_first_camera_client_only(self):
         self.presence.set_camera(True)
         self.presence.start_enroll()
