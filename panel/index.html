@@ -488,6 +488,11 @@
       if (!text) { setMode("idle"); note("Sorry, I didn't catch that."); if (handsFree) startListening(true); return; }
       if (busy) {
         setMode("idle");
+        if (handsFree && HANDS_FREE_END.test(text)) {
+          setHandsFree(false);
+          note("Okay, I'll stop listening after this.");
+          return;
+        }
         if (BUSY_STOP_PHRASE.test(text)) await stopActions();
         else {
           const cur = $("text").value;
