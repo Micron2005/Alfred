@@ -38,22 +38,22 @@ class PanelHistoryTests(unittest.TestCase):
         self.assertEqual(
             self.state.recent_turns_at("A"),
             [
-                ("User", "A first", 1.0),
-                ("Alfred", "A second", 4.0),
-                ("User", "A third", 6.0),
+                ("User", "A first", 1.0, None),
+                ("Alfred", "A second", 4.0, None),
+                ("User", "A third", 6.0, None),
             ],
         )
         self.assertEqual(
             self.state.recent_turns_at("A", limit=2),
-            [("Alfred", "A second", 4.0), ("User", "A third", 6.0)],
+            [("Alfred", "A second", 4.0, None), ("User", "A third", 6.0, None)],
         )
         self.assertEqual(
             self.state.recent_turns_at("B"),
-            [("User", "B first", 2.0), ("Alfred", "B second", 5.0)],
+            [("User", "B first", 2.0, None), ("Alfred", "B second", 5.0, None)],
         )
         self.assertEqual(
             self.state.recent_turns_at(None),
-            [("User", "Unscoped", 3.0)],
+            [("User", "Unscoped", 3.0, None)],
         )
 
     def test_history_endpoint_uses_the_default_project(self):
@@ -78,17 +78,17 @@ class PanelHistoryTests(unittest.TestCase):
                 self.assertEqual(
                     get_turns(),
                     [
-                        ["User", "A first", 1.0],
-                        ["Alfred", "A second", 4.0],
-                        ["User", "A third", 6.0],
+                        ["User", "A first", 1.0, None],
+                        ["Alfred", "A second", 4.0, None],
+                        ["User", "A third", 6.0, None],
                     ],
                 )
                 bridge.default_project = "B"
                 self.assertEqual(
                     get_turns(),
                     [
-                        ["User", "B first", 2.0],
-                        ["Alfred", "B second", 5.0],
+                        ["User", "B first", 2.0, None],
+                        ["Alfred", "B second", 5.0, None],
                     ],
                 )
         finally:

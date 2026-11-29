@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import run_server
 from alfred.bus.local import LocalBus
 from alfred.core.alfred import Alfred, VOICE_STYLE
+from alfred.core.state import State
 from alfred.speech_text import speakable, split_spoken
 
 
@@ -88,6 +90,40 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
                 ("Alfred", "Typed reply."),
             ],
         )
+        self.assertEqual(
+            [turn[3] for turn in self.core.state.recent_turns_at(self.project_id)],
+            ["voice", None, None, None],
+        )
+
+
+class VoiceStateTests(unittest.TestCase):
+    def test_old_conversation_schema_migrates_and_round_trips_via(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = str(Path(temp_dir) / "state.db")
+            db = sqlite3.connect(db_path)
+            db.execute(
+                "CREATE TABLE conversation ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT, "
+                "role TEXT NOT NULL, body TEXT NOT NULL, at REAL)"
+            )
+            db.commit()
+            db.close()
+
+            state = State(db_path)
+            try:
+                columns = {
+                    row["name"] for row in state.db.execute(
+                        "PRAGMA table_info(conversation)")
+                }
+                self.assertIn("via", columns)
+                state.log_turn("User", "Spoken turn", "project-a", at=1.0, via="voice")
+                self.assertEqual(
+                    state.recent_turns_at("project-a"),
+                    [("User", "Spoken turn", 1.0, "voice")],
+                )
+                self.assertEqual(state.recent_turns("project-a"), [("User", "Spoken turn")])
+            finally:
+                state.db.close()
 
 
 class VoiceAPITests(unittest.TestCase):
@@ -137,6 +173,21 @@ class VoiceAPITests(unittest.TestCase):
         with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
             with urlopen(url + path, timeout=5) as response:
                 return json.loads(response.read())
+
+    def test_history_includes_voice_channel(self):
+        state = State(str(Path(self.temp_dir.name) / "history.db"))
+        state.log_turn("User", "Spoken turn", "project-a", at=1.0, via="voice")
+        self.addCleanup(state.db.close)
+        bridge = SimpleNamespace(
+            alfred=SimpleNamespace(state=state),
+            default_project="project-a",
+        )
+        url = self.start_server(bridge)
+
+        self.assertEqual(
+            self.get_json(url, "/api/history")["turns"],
+            [["User", "Spoken turn", 1.0, "voice"]],
+        )
 
     def test_chat_returns_spoken_text_and_only_voice_is_voice_mode(self):
         class FakeBridge:

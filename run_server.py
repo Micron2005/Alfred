@@ -18,7 +18,7 @@ Endpoints:
     GET  /                    the Micron OS shell if installed, else Alfred's own panel
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
-    GET  /api/history         recent turns for the shell's default project as [role, body, unix_time]
+    GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/status          machines, projects, notices (undelivered + recent)
     GET  /api/health          liveness for systemd
 

@@ -374,7 +374,7 @@ class Alfred:
         self._asked_at = time.time()
         switched = self.sight.command(message) or self.hands.command(message)
         if switched:
-            self._remember(message, switched, [], project_id)
+            self._remember(message, switched, [], project_id, via=via)
             return switched
         self._talking = True
         try:
@@ -382,7 +382,7 @@ class Alfred:
             command = await self._project_command(message, project_id, via=via)
             if command is not None:
                 reply, project_id_used = command
-                self._remember(message, reply, pending, project_id_used)
+                self._remember(message, reply, pending, project_id_used, via=via)
                 return reply
             return await self._converse(message, project_id, attachments, via=via)
         finally:
@@ -403,7 +403,7 @@ class Alfred:
             # own screen never goes through the planner or a worker.
             reply = await self._speak_via(
                 message, briefing, recent, [await self._fresh_look(message)], via)
-            self._remember(message, reply, pending, project_id)
+            self._remember(message, reply, pending, project_id, via=via)
             return reply
         elif self._might_need_work(message):
             available = await self._network_capabilities()
@@ -419,7 +419,7 @@ class Alfred:
         if not tasks:
             # Nothing worth delegating. Answer directly.
             reply = await self._speak_via(message, briefing, recent, [], via)
-            self._remember(message, reply, pending, project_id)
+            self._remember(message, reply, pending, project_id, via=via)
             self._learn_in_background(message)
             return reply
 
@@ -428,7 +428,7 @@ class Alfred:
         records, checked = await self._run_and_check(tasks, offline)
         reply = await self._speak_and_attach(
             message, tasks, records, checked, briefing, recent, via=via)
-        self._remember(message, reply, pending, project_id)
+        self._remember(message, reply, pending, project_id, via=via)
         self._learn_in_background(message)
         return reply
 
@@ -870,8 +870,11 @@ class Alfred:
         return await llm.complete(prompt, self.cfg, system=self.persona, timeout=600)
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
-                  project_id: str | None) -> None:
-        self.state.log_turn("User", message, project_id, at=self._asked_at)
+                  project_id: str | None, via: str = "text") -> None:
+        self.state.log_turn(
+            "User", message, project_id, at=self._asked_at,
+            via=via if via == "voice" else None,
+        )
         self.state.log_turn("Alfred", reply, project_id)
         self.state.mark_delivered([n["id"] for n in delivered])
 

@@ -318,7 +318,7 @@
     try {
       const h = await api("/api/history");
       $("logi").innerHTML = "";
-      for (const [role, body, at] of h.turns) bubble(role === "Alfred" ? "alfred" : "you", body, at);
+      for (const [role, body, at, via] of h.turns) bubble(role === "Alfred" ? "alfred" : "you", body, at, via);
       if (!h.turns.length) note("Say hello, by typing or with the talk button.").id = "welcome";
     } catch (err) { if (err.message !== "locked") note(err.message, "err"); }
   }
