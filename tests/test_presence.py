@@ -169,6 +169,23 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(result["enroll"]["active"])
         self.assertIsNone(self.presence.status()["enrolling"])
 
+    def test_status_timeout_is_reported_on_the_next_observed_frame(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll()
+        self.clock.advance(60)
+
+        timed_out = self.presence.status()
+        self.assertTrue(timed_out["enroll_timed_out"])
+        self.assertIsNone(timed_out["enrolling"])
+
+        result = self.presence.observe_faces([])
+        self.assertEqual(result["enroll"]["reason"], "timed out")
+        self.assertFalse(result["enroll"]["active"])
+        self.assertTrue(self.presence.status()["enroll_timed_out"])
+
+        self.presence.start_enroll()
+        self.assertFalse(self.presence.status()["enroll_timed_out"])
+
     def test_enrollment_uses_the_first_camera_client_only(self):
         self.presence.set_camera(True)
         self.presence.start_enroll()
@@ -369,7 +386,7 @@ class PresenceTests(unittest.TestCase):
             {
                 "enabled", "available", "hint", "camera", "models_ready",
                 "enrolled", "enrolling", "owner_here", "owner_since_s",
-                "last_seen_s", "unknown_in_view",
+                "last_seen_s", "unknown_in_view", "enroll_timed_out",
             },
         )
         self.assertTrue(status["enabled"])

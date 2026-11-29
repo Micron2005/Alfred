@@ -299,6 +299,8 @@ class Presence:
         self._unknown_in_view = 0
         self._unknown_at: float | None = None
         self._enrollment: dict[str, Any] | None = None
+        self._pending_enroll_result: dict | None = None
+        self._enroll_timed_out = False
         self._last_hint = ""
         self._np = None
 
@@ -363,6 +365,8 @@ class Presence:
             self.cancel_enroll()
 
     def start_enroll(self) -> None:
+        self._pending_enroll_result = None
+        self._enroll_timed_out = False
         self._enrollment = {
             "started": self.clock(), "features": [],
             "client": None, "client_bound": False,
@@ -419,6 +423,8 @@ class Presence:
                 "reason": "timed out",
             }
             self.cancel_enroll()
+            self._pending_enroll_result = progress
+            self._enroll_timed_out = True
             return progress
         return None
 
@@ -488,6 +494,8 @@ class Presence:
         now = self.clock()
         self._expire(now)
         expired_enrollment = self._expire_enrollment(now)
+        pending_enrollment = (
+            expired_enrollment or self._pending_enroll_result)
         stored = self._stored_features()
         owner_flags = []
         similarities = []
@@ -521,8 +529,9 @@ class Presence:
             "owner_score": owner_score,
             "unknown": unknown,
         }
-        if expired_enrollment:
-            result["enroll"] = expired_enrollment
+        if pending_enrollment:
+            result["enroll"] = pending_enrollment
+            self._pending_enroll_result = None
         else:
             self._enroll(faces, result, client)
 
@@ -575,6 +584,7 @@ class Presence:
             "models_ready": self.models_ready,
             "enrolled": bool(self.state.face_embeddings("owner")),
             "enrolling": enrolling,
+            "enroll_timed_out": self._enroll_timed_out,
             "owner_here": self.owner_here,
             "owner_since_s": (
                 max(0, int(now - self._owner_since))
