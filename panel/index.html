@@ -6,264 +6,503 @@
 <title>Alfred</title>
 <style>
   :root {
-    --bg: #04070b; --panel: #070c12; --panel2: #0a1119; --line: #0f2a3a; --line2: #16465e;
-    --text: #cfe9f5; --dim: #5f8ba0; --ok: #2fd6ff; --off: #ff4d5e; --warn: #ffb020; --accent: #2fd6ff;
-    --glow: 0 0 10px rgba(47,214,255,.35);
+    --bg: #070a0f; --bg2: #0c1118; --card: #10161f; --line: #1c2632; --line2: #283545;
+    --text: #e9e5dc; --dim: #8a95a3; --faint: #5b6674;
+    --brass: #d2ad62; --brass-dim: #8f7642; --cyan: #5fd4ee; --red: #ff5d6c; --amber: #ffb547; --green: #5fdc9a;
+    --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
     --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
-    font-family: var(--mono); font-size: 13.5px;
+    font-family: var(--sans); font-size: 15px;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
-  body { margin: 0; color: var(--text); display: flex; flex-direction: column; position: relative; overflow: hidden;
-         background: radial-gradient(ellipse at 50% -20%, #0b1e2d 0%, var(--bg) 55%, #02040a 100%); }
-  /* faint scanlines over everything: the console is a screen, not a page */
-  body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: .18;
-    background: repeating-linear-gradient(180deg, transparent 0 2px, rgba(0,0,0,.55) 2px 3px); }
+  body { margin: 0; color: var(--text); display: flex; flex-direction: column; overflow: hidden;
+         background: radial-gradient(ellipse at 50% -10%, #141d29 0%, var(--bg) 60%); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
 
-  /* ---- top HUD ---- */
-  #hud { display: flex; align-items: stretch; border-bottom: 1px solid var(--line2); flex: none;
-         background: linear-gradient(180deg, rgba(47,214,255,.06), transparent); }
-  #brand { padding: 12px 22px; border-right: 1px solid var(--line2); display: flex; flex-direction: column; justify-content: center; }
-  #brand b { font-size: 20px; letter-spacing: 7px; color: var(--accent); text-shadow: var(--glow); font-weight: 700; }
-  #brand small { color: var(--dim); font-size: 10px; letter-spacing: 2px; text-transform: uppercase; margin-top: 2px; }
-  #readouts { display: flex; flex: 1; flex-wrap: wrap; }
-  .ro { padding: 10px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; min-width: 0; }
-  .ro .k { font-size: 9.5px; letter-spacing: 2px; color: var(--dim); text-transform: uppercase; }
-  .ro .v { font-size: 13px; letter-spacing: 1px; text-transform: uppercase; color: var(--text); margin-top: 3px;
-           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 7px; }
-  .ro .v.hot { color: var(--warn); }
-  #clock { margin-left: auto; border-right: 0; border-left: 1px solid var(--line); }
-  #clock .v { color: var(--accent); text-shadow: var(--glow); font-size: 18px; letter-spacing: 3px; }
+  /* ---- top bar ---- */
+  #top { display: flex; align-items: center; gap: 14px; padding: 12px 20px; flex: none; }
+  #brand { font-family: var(--mono); font-weight: 700; letter-spacing: 6px; color: var(--brass); font-size: 15px; }
+  #project { color: var(--dim); font-size: 13px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px;
+             max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #project:empty { display: none; }
+  #top .spacer { flex: 1; }
+  #eyechip { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12.5px; }
+  .eye { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .eye.on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+  .eye.closed { background: var(--amber); }
+  #stopall { display: none; background: var(--red); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px;
+             font-weight: 700; letter-spacing: 1px; font-size: 12.5px; box-shadow: 0 0 14px rgba(255,93,108,.5); }
+  #stopall.on { display: inline-block; }
+  #clocktext { font-family: var(--mono); color: var(--dim); font-size: 13px; letter-spacing: 2px; }
+  #draweropen { position: relative; background: transparent; border: 1px solid var(--line2); border-radius: 10px;
+                padding: 6px 12px; color: var(--dim); font-size: 13px; }
+  #draweropen:hover { color: var(--text); border-color: var(--brass-dim); }
+  #badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; border-radius: 9px; padding: 0 5px;
+           background: var(--amber); color: #1a1205; font-size: 11px; font-weight: 700; display: none; line-height: 18px; text-align: center; }
+  #badge.on { display: block; }
 
-  /* ---- three panes ---- */
-  #grid { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr) 330px; min-height: 0; gap: 10px; padding: 10px; }
-  aside { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-  main { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-  .card, main { position: relative; border: 1px solid var(--line); background: linear-gradient(180deg, var(--panel2), var(--panel)); }
-  .card::before, .card::after, main::before, main::after { content: ""; position: absolute; width: 9px; height: 9px; pointer-events: none; }
-  .card::before, main::before { top: -1px; left: -1px; border-top: 2px solid var(--accent); border-left: 2px solid var(--accent); }
-  .card::after, main::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--accent); border-right: 2px solid var(--accent); }
-  .card { padding: 9px 14px 12px; flex: none; }
-  .card h2 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 2px; color: var(--accent);
-             margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
-  .card h2::before { content: "//"; color: var(--dim); }
-  .card h2 button { margin-left: auto; }
+  /* ---- presence ---- */
+  #stage { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; }
+  #presence { flex: none; display: flex; flex-direction: column; align-items: center; padding: 4px 0 6px; cursor: default; }
+  #orb { width: 150px; height: 150px; }
+  #presence.small #orb { width: 96px; height: 96px; }
+  #mood { color: var(--dim); font-size: 13px; height: 18px; letter-spacing: .3px; }
+  #mood button { background: none; border: 0; color: var(--brass); text-decoration: underline; padding: 0; font-size: 13px; }
 
+  /* ---- conversation ---- */
+  #log { flex: 1; min-height: 0; width: 100%; overflow-y: auto; padding: 8px 20px 18px; scroll-behavior: smooth; }
+  #log .inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .msg { display: flex; flex-direction: column; max-width: 88%; }
+  .msg .body { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+  .msg .meta { color: var(--faint); font-size: 11.5px; margin-top: 4px; opacity: 0; transition: opacity .2s; }
+  .msg:hover .meta { opacity: 1; }
+  .msg.alfred { align-self: flex-start; }
+  .msg.alfred .body { color: var(--text); }
+  .msg.you { align-self: flex-end; align-items: flex-end; }
+  .msg.you .body { background: #18212d; border: 1px solid var(--line2); padding: 9px 14px; border-radius: 16px 16px 4px 16px; }
+  .msg.sys { align-self: center; max-width: 92%; }
+  .msg.sys .body { color: var(--dim); font-size: 13px; text-align: center; }
+  .msg.err .body { color: var(--red); font-size: 13.5px; }
+  .msg .via { color: var(--brass-dim); margin-right: 4px; }
+  .dots span { display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: var(--brass-dim);
+               animation: dot 1.2s infinite ease-in-out; }
+  .dots span:nth-child(2) { animation-delay: .15s; } .dots span:nth-child(3) { animation-delay: .3s; }
+  @keyframes dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+
+  /* ---- composer ---- */
+  #needs { display: none; margin: 0 auto 8px; background: rgba(255,181,71,.1); border: 1px solid rgba(255,181,71,.45);
+           color: var(--amber); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+  #needs.on { display: inline-block; }
+  #composer { flex: none; width: 100%; padding: 0 20px 18px; display: flex; flex-direction: column; align-items: center; }
+  #bar { width: 100%; max-width: 760px; display: flex; align-items: flex-end; gap: 10px; background: var(--bg2);
+         border: 1px solid var(--line2); border-radius: 22px; padding: 8px 8px 8px 16px; }
+  #bar:focus-within { border-color: var(--brass-dim); }
+  #text { flex: 1; background: transparent; border: 0; color: var(--text); font: inherit; resize: none; outline: none;
+          max-height: 160px; min-height: 24px; padding: 8px 0; line-height: 1.45; }
+  #text::placeholder { color: var(--faint); }
+  .round { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line2); background: transparent;
+           display: flex; align-items: center; justify-content: center; color: var(--dim); }
+  .round:hover:not(:disabled) { color: var(--text); border-color: var(--brass-dim); }
+  .round svg { width: 20px; height: 20px; }
+  #talk { width: 52px; height: 52px; background: var(--brass); border-color: var(--brass); color: #1a1407; }
+  #talk:hover:not(:disabled) { color: #1a1407; box-shadow: 0 0 18px rgba(210,173,98,.45); }
+  #talk.rec { background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 22px rgba(95,212,238,.55); animation: pulse 1.4s infinite; }
+  #talk.off { background: transparent; color: var(--dim); border-color: var(--line2); }
+  @keyframes pulse { 50% { box-shadow: 0 0 6px rgba(95,212,238,.25); } }
+  #send svg { width: 18px; height: 18px; }
+  #toggles { width: 100%; max-width: 760px; display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .pill { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--dim); font-size: 12.5px; }
+  .pill:hover { color: var(--text); border-color: var(--line2); }
+  .pill.on { color: var(--brass); border-color: var(--brass-dim); }
+  #hint { color: var(--faint); font-size: 12px; margin-left: auto; align-self: center; }
+
+  /* ---- drawer ---- */
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+  #scrim.on { opacity: 1; pointer-events: auto; }
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100vw); background: var(--bg2); border-left: 1px solid var(--line2);
+            transform: translateX(100%); transition: transform .22s ease; z-index: 21; display: flex; flex-direction: column; }
+  #drawer.on { transform: none; }
+  #drawer header { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  #drawer header b { font-family: var(--mono); letter-spacing: 3px; color: var(--brass); font-size: 13px; }
+  #drawer header button { margin-left: auto; background: none; border: 0; color: var(--dim); font-size: 20px; }
+  #drawer .scroll { overflow-y: auto; padding: 6px 18px 30px; }
+  .sec { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .sec h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); font-weight: 600;
+            display: flex; align-items: center; gap: 8px; }
+  .sec h3 .count { color: var(--amber); }
+  .sec h3 button { margin-left: auto; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { background: transparent; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 11px; font-size: 13px; color: var(--text); }
+  .btn:hover:not(:disabled) { border-color: var(--brass-dim); }
+  .btn.primary { background: var(--brass); color: #1a1407; border-color: var(--brass); font-weight: 600; }
+  .btn.danger { color: var(--red); border-color: rgba(255,93,108,.5); }
+  .btn.stop { background: var(--red); color: #fff; border-color: var(--red); font-weight: 700; letter-spacing: 1px; }
+  .hint { color: var(--dim); font-size: 13px; line-height: 1.5; margin: 4px 0; }
+  .empty { color: var(--faint); font-size: 13px; }
+  input, textarea.f { background: #070b10; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13.5px; width: 100%; }
+  input:focus, textarea.f:focus { outline: none; border-color: var(--brass-dim); }
+  input[type=number] { width: 64px; }
+  .action { padding: 8px 0; }
+  .action p { margin: 0 0 6px; font-size: 14px; line-height: 1.45; }
+  .notice { font-size: 13px; color: var(--dim); padding: 4px 0; line-height: 1.45; }
   .node { padding: 8px 0; border-top: 1px solid var(--line); }
   .node:first-of-type { border-top: 0; }
-  .row { display: flex; align-items: center; gap: 8px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; box-shadow: 0 0 6px var(--off); }
-  .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-  .dot.new { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
-  .name { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: 1px; }
-  .tag { color: var(--dim); font-size: 11.5px; white-space: nowrap; }
-  .row button { flex: none; white-space: nowrap; }
-  .caps { color: var(--dim); font-size: 11.5px; margin-top: 3px; line-height: 1.5; word-break: break-word; }
-  button { background: rgba(47,214,255,.06); color: var(--accent); border: 1px solid var(--line2); border-radius: 2px;
-           padding: 5px 11px; font: inherit; font-size: 11px; cursor: pointer; text-transform: uppercase; letter-spacing: 1px;
-           transition: box-shadow .15s, border-color .15s; }
-  button:hover { border-color: var(--accent); box-shadow: var(--glow); }
-  button.primary { background: var(--accent); color: #03131a; border-color: var(--accent); font-weight: 700; box-shadow: var(--glow); }
-  button.danger { border-color: var(--off); color: var(--off); }
-  button.stop { background: var(--off); color: #fff; border-color: var(--off); font-weight: 700; font-size: 13px; letter-spacing: 3px;
-                padding: 9px 18px; box-shadow: 0 0 12px rgba(255,77,94,.5); }
-  button.stop:hover { box-shadow: 0 0 18px rgba(255,77,94,.8); }
-  button:disabled { opacity: .4; cursor: default; box-shadow: none; }
-  input, textarea { background: #03080d; color: var(--text); border: 1px solid var(--line2);
-                    border-radius: 2px; padding: 7px 10px; font: inherit; width: 100%; }
-  input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--glow); }
-  textarea { resize: none; }
-  .enroll { margin-top: 8px; padding: 10px; background: #03080d; border: 1px solid var(--line); display: grid; gap: 6px; min-width: 0; }
-  .enroll .row { flex-wrap: wrap; }
-  .enroll input, .enroll textarea { min-width: 0; }
-  .enroll label { font-size: 11px; color: var(--dim); }
-  .empty { color: var(--dim); font-size: 12px; padding: 4px 0; }
-  .action { padding: 8px 0; border-top: 1px solid var(--line); }
-  .action p { margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; }
-  .notice { font-size: 12px; padding: 4px 0; color: #a9c9d8; border-top: 1px solid var(--line); line-height: 1.45; }
-  .notice:first-of-type { border-top: 0; }
-  pre { background: #03080d; border: 1px solid var(--line2); border-left: 3px solid var(--accent); padding: 8px 10px;
-        font-size: 12px; overflow-x: auto; margin: 6px 0; white-space: pre-wrap; color: #9fe8ff; }
-  code { color: #9fe8ff; }
-  .hint { color: var(--dim); font-size: 12px; line-height: 1.5; margin: 4px 0; }
-  .glance { color: #a9c9d8; font-size: 12px; line-height: 1.45; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
-  .eye { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
-  .eye.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: blink 2.4s infinite; }
-  .eye.closed { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
-  @keyframes blink { 0% { box-shadow: 0 0 8px var(--ok), 0 0 0 0 rgba(47,214,255,.6); }
-                     70% { box-shadow: 0 0 8px var(--ok), 0 0 0 8px rgba(47,214,255,0); }
-                     100% { box-shadow: 0 0 8px var(--ok), 0 0 0 0 rgba(47,214,255,0); } }
-  .warnbox { border: 1px solid var(--warn); border-left-width: 3px; padding: 8px 10px; margin: 6px 0;
-             font-size: 12px; line-height: 1.5; background: rgba(255,176,32,.05); }
-  .warnbox b { color: var(--warn); }
-  .hand { width: 9px; height: 9px; border-radius: 2px; background: var(--dim); flex: none; }
-  .hand.driving { background: var(--off); box-shadow: 0 0 8px var(--off); animation: blink-red 1.2s infinite; }
-  @keyframes blink-red { 50% { opacity: .35; } }
-  #drivebox { margin-top: 8px; padding: 10px; border: 1px solid var(--off); background: rgba(255,77,94,.06); display: none; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
+  .dot.on { background: var(--green); } .dot.new { background: var(--amber); }
+  .name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { color: var(--dim); font-size: 12.5px; }
+  .caps { color: var(--faint); font-size: 12.5px; margin-top: 3px; word-break: break-word; }
+  .enroll { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+  .enroll label { font-size: 12px; color: var(--dim); }
+  pre { background: #070b10; border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font-family: var(--mono);
+        font-size: 12px; overflow-x: auto; white-space: pre-wrap; color: #cfe3ee; }
+  code { font-family: var(--mono); font-size: 12.5px; color: #cfe3ee; }
+  .warnbox { border: 1px solid rgba(255,181,71,.5); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; line-height: 1.45; }
+  .warnbox b { color: var(--amber); }
+  #drivebox { margin-top: 8px; padding: 10px; border: 1px solid rgba(255,93,108,.6); border-radius: 10px; display: none; }
   #drivebox.on { display: block; }
-  #countdown { font-size: 26px; letter-spacing: 4px; color: var(--off); text-shadow: 0 0 10px rgba(255,77,94,.6); }
-  #driverow { flex-wrap: wrap; }
-  #minutes { width: 64px; text-align: center; }
-  .did { font-size: 11.5px; color: #a9c9d8; padding: 3px 0; border-top: 1px solid var(--line); line-height: 1.45; }
-  .did.bad { color: var(--off); }
-  .did .t { color: var(--dim); margin-right: 6px; }
+  #countdown { font-family: var(--mono); font-size: 24px; letter-spacing: 3px; color: var(--red); }
+  .did { font-size: 12.5px; color: var(--dim); padding: 3px 0; }
+  .did.bad { color: var(--red); }
+  .glance { color: var(--dim); font-size: 12.5px; margin-top: 6px; }
 
-  /* ---- console ---- */
-  #consolebar { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px;
-                border-bottom: 1px solid var(--line); font-size: 10.5px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); }
-  #consolebar::before { content: "// console"; }
-  #consolebar a { color: var(--dim); cursor: pointer; }
-  #consolebar a:hover { color: var(--accent); }
-  #log { flex: 1; overflow-y: auto; padding: 12px 14px; }
-  .line { display: grid; grid-template-columns: 62px 58px minmax(0, 1fr); gap: 0 12px; padding: 5px 0; line-height: 1.55;
-          border-bottom: 1px solid rgba(15,42,58,.45); }
-  .line .t { color: var(--dim); font-size: 11px; padding-top: 2px; }
-  .line .who { font-size: 10.5px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); padding-top: 2px; }
-  .line .body { white-space: pre-wrap; word-break: break-word; }
-  .line.you .who { color: var(--accent); }
-  .line.you .body { color: #9fe8ff; }
-  .line.alfred .who { color: var(--text); }
-  .line.sys .who, .line.sys .body { color: var(--dim); font-size: 12px; }
-  .line.err .who, .line.err .body { color: var(--off); }
-  .line.thinking .body { color: var(--dim); font-style: italic; }
-  .line.thinking .body::after { content: "_"; animation: cursor 1s steps(1) infinite; }
-  @keyframes cursor { 50% { opacity: 0; } }
-  form#ask { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line2);
-             background: linear-gradient(180deg, rgba(47,214,255,.04), transparent); }
-  form#ask .prompt { color: var(--accent); text-shadow: var(--glow); font-size: 16px; padding-top: 6px; flex: none; }
-  form#ask textarea { flex: 1; height: 40px; border: 0; border-bottom: 1px solid var(--line2); background: transparent; padding: 8px 4px; font-size: 14px; }
-  form#ask textarea:focus { box-shadow: none; border-bottom-color: var(--accent); }
-  form#ask button { height: 40px; padding: 0 14px; }
+  /* ---- login ---- */
+  #login { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: var(--bg); z-index: 50; }
+  #loginform { width: 300px; display: grid; gap: 10px; text-align: center; }
+  #loginform h2 { font-family: var(--mono); letter-spacing: 6px; color: var(--brass); font-weight: 700; margin: 0 0 4px; }
 
-  #login { position: fixed; inset: 0; background: var(--bg); display: none; align-items: center;
-           justify-content: center; z-index: 10; }
-  #login form { width: 340px; display: grid; gap: 10px; padding: 26px; border: 1px solid var(--line2);
-                box-shadow: var(--glow); background: var(--panel); }
-  #login h2 { margin: 0 0 6px; font-size: 13px; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); text-shadow: var(--glow); }
-
-  @media (max-width: 1100px) {
-    #grid { grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(0, 1fr); grid-auto-flow: row dense; }
-    aside { max-height: 34vh; }
-    main { grid-column: 1 / -1; }
-    #brand b { font-size: 16px; letter-spacing: 5px; }
-  }
   @media (max-width: 640px) {
-    #grid { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
-    aside { max-height: 22vh; }
-    .ro { padding: 8px 12px; }
-    .line { grid-template-columns: 52px 50px minmax(0, 1fr); gap: 0 8px; }
+    #top { padding: 10px 12px; gap: 10px; } #clocktext, #eyechip span:last-child { display: none; }
+    #orb { width: 110px; height: 110px; } #log { padding: 6px 12px 14px; } #composer { padding: 0 10px 12px; }
+    #hint { display: none; }
   }
 </style>
 </head>
 <body>
 <div id="login"><form id="loginform">
-  <h2>Access restricted</h2>
-  <div class="hint">Alfred is locked. Identify yourself.</div>
+  <h2>ALFRED</h2>
+  <div class="hint">Locked. Your password, please.</div>
   <input type="password" id="pw" placeholder="password" autofocus>
-  <button class="primary" type="submit">Unlock</button>
+  <button class="btn primary" type="submit">Unlock</button>
   <div class="hint" id="loginerr"></div>
 </form></div>
 
-<header id="hud">
-  <div id="brand"><b>ALFRED</b><small>desktop · owner</small></div>
-  <div id="readouts">
-    <div class="ro"><span class="k">Bus</span><span class="v" id="busline">…</span></div>
-    <div class="ro"><span class="k">Machines</span><span class="v" id="machines">…</span></div>
-    <div class="ro" id="eyes" title="Whether Alfred is looking at this screen right now"><span class="k">Eyes</span><span class="v"><span class="eye"></span><span id="eyestext">…</span></span></div>
-    <div class="ro" id="handsro" title="Whether Alfred may touch the mouse and keyboard without asking"><span class="k">Hands</span><span class="v"><span class="hand"></span><span id="handstext">…</span></span></div>
-    <div class="ro"><span class="k">Approvals</span><span class="v" id="approvals">…</span></div>
-    <div class="ro"><span class="k">Project</span><span class="v" id="project">—</span></div>
-    <div class="ro" id="clock"><span class="k">Local time</span><span class="v" id="clocktext"></span></div>
-  </div>
-</header>
+<div id="top">
+  <span id="brand">ALFRED</span>
+  <span id="project" title="Current project"></span>
+  <span class="spacer"></span>
+  <span id="eyechip" title="Whether Alfred is looking at this screen"><span class="eye"></span><span id="eyestext"></span></span>
+  <button id="stopall" title="Stop everything Alfred is doing on this desktop">STOP <span id="topcount"></span></button>
+  <span id="clocktext"></span>
+  <button id="draweropen" title="Approvals, machines, eyes, hands">More<span id="badge"></span></button>
+</div>
 
-<div id="grid">
-<aside>
-  <div class="card">
-    <h2>Machines <button id="refresh" title="refresh now">↻</button></h2>
-    <div id="nodes"><div class="empty">connecting…</div></div>
-  </div>
-  <div class="card">
-    <h2>Add a machine</h2>
-    <div id="join"></div>
-  </div>
-</aside>
+<div id="stage">
+  <div id="presence"><canvas id="orb" width="300" height="300"></canvas><div id="mood"></div></div>
+  <div id="log"><div class="inner" id="logi"></div></div>
+</div>
 
-<main>
-  <div id="consolebar"><span></span><a id="clearlog">clear</a></div>
-  <div id="log"></div>
-  <form id="ask">
-    <span class="prompt">&gt;</span>
-    <textarea id="text" placeholder="Tell Alfred what you need. Enter runs it, Shift+Enter for a new line."></textarea>
-    <button class="primary" id="send" type="submit" title="run">Run</button>
+<div id="composer">
+  <button id="needs"></button>
+  <form id="bar">
+    <textarea id="text" rows="1" placeholder="Talk to Alfred…"></textarea>
+    <button type="button" class="round" id="talk" title="Talk (click, speak, pause)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button type="submit" class="round" id="send" title="Send (Enter)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
   </form>
-</main>
+  <div id="toggles">
+    <button class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button>
+    <button class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">Hands-free</button>
+    <span id="hint">Esc stops him talking</span>
+  </div>
+</div>
 
-<aside>
-  <div class="card">
-    <h2>Eyes</h2>
-    <div class="hint" id="eyesline">…</div>
-    <div class="row" style="margin-top:6px">
-      <button id="eyestoggle">Look away</button>
-      <button id="lookbtn" title="Alfred takes a fresh look and tells you what he sees">What's on my screen?</button>
+<div id="scrim"></div>
+<div id="drawer">
+  <header><b>EVERYTHING ELSE</b><button id="drawerclose" title="close">×</button></header>
+  <div class="scroll">
+    <div class="sec"><h3>Needs you <span class="count" id="approvals"></span></h3><div id="actions"><div class="empty">Nothing waiting.</div></div></div>
+    <div class="sec"><h3>Notes from Alfred</h3><div id="notices"><div class="empty">None.</div></div></div>
+    <div class="sec">
+      <h3>Hands</h3>
+      <div class="hint" id="handsline">…</div>
+      <div class="row" id="driverow" style="margin-top:6px">
+        <span class="tag">Let him drive for</span><input type="number" id="minutes" min="1" max="60" value="5"><span class="tag">min</span>
+        <button class="btn" id="drivebtn">Start</button>
+      </div>
+      <div id="drivebox"><div class="row"><span id="countdown">00:00</span><button class="btn stop" id="stopbtn" style="margin-left:auto">STOP</button></div>
+        <div class="hint">Alfred is driving. STOP ends it at once.</div></div>
+      <div id="recenthands"></div>
     </div>
-    <div class="glance" id="glance"></div>
-  </div>
-  <div class="card">
-    <h2>Hands</h2>
-    <div class="hint" id="handsline">…</div>
-    <div class="row" id="driverow" style="margin-top:6px">
-      <span class="tag">Drive for</span>
-      <input type="number" id="minutes" min="1" max="60" value="5">
-      <span class="tag">min</span>
-      <button id="drivebtn" title="Until the clock runs out, mouse and keyboard actions run without an approval card">Let Alfred drive</button>
+    <div class="sec">
+      <h3>Eyes</h3>
+      <div class="hint" id="eyesline">…</div>
+      <div class="row" style="margin-top:6px"><button class="btn" id="eyestoggle">Look away</button><button class="btn" id="lookbtn">What's on my screen?</button></div>
+      <div class="glance" id="glance"></div>
     </div>
-    <div id="drivebox">
-      <div class="row"><span id="countdown">00:00</span><button class="stop" id="stopbtn" style="margin-left:auto">STOP</button></div>
-      <div class="hint">Alfred is driving. Every action is logged below. STOP ends it at once.</div>
-    </div>
-    <div id="recenthands"></div>
+    <div class="sec"><h3>Machines <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
+      <div class="hint" id="busline"></div><div id="nodes"><div class="empty">connecting…</div></div></div>
+    <div class="sec"><h3>Add a machine</h3><div id="join"></div></div>
+    <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
+    <div class="sec"><h3>Lock</h3>
+      <div class="row"><input type="password" id="newpw" placeholder="new password (blank = no lock)" style="flex:1">
+        <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div></div>
   </div>
-  <div class="card">
-    <h2>Needs your approval</h2>
-    <div id="actions"><div class="empty">nothing waiting</div></div>
-  </div>
-  <div class="card">
-    <h2>Notes from Alfred</h2>
-    <div id="notices"><div class="empty">none</div></div>
-  </div>
-  <div class="card">
-    <h2>Lock</h2>
-    <div class="row">
-      <input type="password" id="newpw" placeholder="new password (blank = no lock)">
-      <button id="setlock">Set</button>
-      <button id="logout" title="lock now">Lock</button>
-    </div>
-  </div>
-</aside>
 </div>
 
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  let status = null;
-  let lastDefaultProject = null;
-  let busy = false;
+  let status = null, lastDefaultProject = null, busy = false;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
-      headers: {"Content-Type": "application/json"},
-      ...opts,
+      headers: {"Content-Type": "application/json"}, ...opts,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     if (res.status === 401) { showLogin(true); throw new Error("locked"); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!res.ok) { const e = new Error(data.error || res.statusText); e.hint = data.hint; throw e; }
     return data;
   }
 
-  // ---- login ------------------------------------------------------------
+  // ---- presence: one orb that shows idle, listening, thinking, speaking ----
+  const orb = $("orb"), g = orb.getContext("2d");
+  let mode = "idle", level = 0, levelSource = null;
+  const MOODS = {idle: "", listening: "Listening…", thinking: "Thinking…", speaking: ""};
+  function setMode(m) {
+    mode = m;
+    if (m === "speaking") $("mood").innerHTML = 'Talking · <button id="hush">stop</button>';
+    else $("mood").textContent = MOODS[m] || "";
+    const hush = $("hush"); if (hush) hush.onclick = stopSpeaking;
+  }
+  function draw(t) {
+    const W = orb.width, c = W / 2;
+    let target = 0;
+    if (levelSource) target = Math.min(1, levelSource() * 6);
+    level += (target - level) * 0.25;
+    g.clearRect(0, 0, W, W);
+    const breathe = Math.sin(t / 1400) * 0.04;
+    const base = W * 0.26;
+    const r = base * (1 + breathe + (mode === "idle" ? 0 : level * 0.35));
+    const col = mode === "listening" ? [95, 212, 238] : [210, 173, 98];
+    const halo = g.createRadialGradient(c, c, r * 0.2, c, c, r * 1.9);
+    halo.addColorStop(0, `rgba(${col},${0.32 + level * 0.3})`); halo.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = halo; g.beginPath(); g.arc(c, c, r * 1.9, 0, Math.PI * 2); g.fill();
+    const core = g.createRadialGradient(c - r * 0.3, c - r * 0.35, r * 0.1, c, c, r);
+    core.addColorStop(0, `rgba(255,248,230,0.95)`); core.addColorStop(0.35, `rgba(${col},0.95)`); core.addColorStop(1, `rgba(${col.map((v) => v * 0.35)},0.9)`);
+    g.fillStyle = core; g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.fill();
+    if (mode === "thinking") {
+      g.lineWidth = W * 0.012; g.lineCap = "round";
+      for (let i = 0; i < 3; i++) {
+        const a = t / 600 + i * (Math.PI * 2 / 3);
+        g.strokeStyle = `rgba(${col},${0.75 - i * 0.2})`;
+        g.beginPath(); g.arc(c, c, r * 1.35, a, a + 0.9); g.stroke();
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  // ---- conversation ----
+  const hhmm = (t) => new Date(t ? t * 1000 : Date.now()).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  function bubble(kind, text, at, via) {
+    const div = document.createElement("div");
+    div.className = "msg " + kind;
+    div.innerHTML = `<div class="body"></div><div class="meta"></div>`;
+    setBubble(div, kind, text, at, via);
+    $("logi").appendChild(div);
+    $("log").scrollTop = $("log").scrollHeight;
+    return div;
+  }
+  function setBubble(div, kind, text, at, via) {
+    div.className = "msg " + kind;
+    const body = div.querySelector(".body");
+    body.textContent = text;
+    if (via === "voice") { const v = document.createElement("span"); v.className = "via"; v.textContent = "🎙"; body.prepend(v); }
+    div.querySelector(".meta").textContent = kind === "sys" || kind === "err" ? "" : hhmm(at);
+  }
+  function thinkingBubble() {
+    const div = document.createElement("div");
+    div.className = "msg alfred"; div.innerHTML = `<div class="body dots"><span></span><span></span><span></span></div><div class="meta"></div>`;
+    $("logi").appendChild(div); $("log").scrollTop = $("log").scrollHeight;
+    return div;
+  }
+  function note(text, kind = "sys") { return bubble(kind, text); }
+  async function loadHistory() {
+    try {
+      const h = await api("/api/history");
+      $("logi").innerHTML = "";
+      for (const [role, body, at] of h.turns) bubble(role === "Alfred" ? "alfred" : "you", body, at);
+      if (!h.turns.length) note("Say hello, by typing or with the talk button.").id = "welcome";
+    } catch (err) { if (err.message !== "locked") note(err.message, "err"); }
+  }
+
+  async function send(text, via = "text") {
+    if (!text || busy) return;
+    busy = true; $("send").disabled = true;
+    const welcome = $("welcome"); if (welcome) welcome.remove();
+    bubble("you", text, null, via);
+    const pending = thinkingBubble(); setMode("thinking");
+    let spoken = null;
+    try {
+      const r = await api("/api/chat", {method: "POST", body: {message: text, via}});
+      pending.querySelector(".body").classList.remove("dots");
+      setBubble(pending, "alfred", r.reply);
+      if (shouldSpeak(via)) spoken = r.spoken || r.reply;
+    } catch (err) {
+      pending.querySelector(".body").classList.remove("dots");
+      setBubble(pending, "err", err.message === "locked" ? "Locked. Unlock and send it again." : "I couldn't answer just now: " + err.message);
+    } finally {
+      busy = false; $("send").disabled = false; setMode("idle"); refresh();
+    }
+    if (spoken) await speak(spoken);
+    if (handsFree && via === "voice") startListening(true);
+  }
+  $("bar").onsubmit = (e) => { e.preventDefault(); const t = $("text").value.trim(); $("text").value = ""; grow(); send(t); };
+  const grow = () => { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; };
+  $("text").oninput = grow;
+  $("text").onkeydown = (e) => {
+    if (speaking) stopSpeaking();                       // typing over him stops him
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("bar").requestSubmit(); }
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (speaking) stopSpeaking();
+    if (recording) cancelListening();
+    if ($("drawer").classList.contains("on")) toggleDrawer(false);
+  });
+
+  // ---- voice out ----
+  let audioCtx = null;
+  const ctx = () => { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume(); return audioCtx; };
+  const rmsOf = (an) => { const buf = new Float32Array(an.fftSize); an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); };
+  const VOICE_MODES = ["auto", "always", "off"];
+  const VOICE_LABEL = {auto: "Voice replies: when I talk", always: "Voice replies: always", off: "Voice replies: off"};
+  let voiceMode = localStorage.getItem("alfred.voiceMode") || "auto";
+  const shouldSpeak = (via) => voiceMode === "always" || (voiceMode === "auto" && via === "voice");
+  function renderVoiceMode() { $("voicemode").textContent = VOICE_LABEL[voiceMode]; $("voicemode").classList.toggle("on", voiceMode !== "off"); }
+  $("voicemode").onclick = () => {
+    voiceMode = VOICE_MODES[(VOICE_MODES.indexOf(voiceMode) + 1) % 3];
+    localStorage.setItem("alfred.voiceMode", voiceMode); renderVoiceMode();
+    if (voiceMode === "off") stopSpeaking();
+  };
+  renderVoiceMode();
+
+  let speaking = false, currentAudio = null, endSpeech = null, warnedNoVoice = false;
+  function stopSpeaking() {
+    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    levelSource = null;
+    if (speaking) { speaking = false; setMode(busy ? "thinking" : "idle"); }
+    if (endSpeech) { const f = endSpeech; endSpeech = null; f(); }
+  }
+  function localVoice() {
+    if (!window.speechSynthesis) return null;
+    const vs = speechSynthesis.getVoices().filter((v) => v.localService && v.lang.startsWith("en"));
+    return vs.find((v) => /GB/.test(v.lang) && /male|george|ryan|daniel|alan/i.test(v.name)) || vs.find((v) => /GB/.test(v.lang)) || vs[0] || null;
+  }
+  async function speak(text) {
+    stopSpeaking();
+    if (!text) return;
+    speaking = true; setMode("speaking");
+    const done = new Promise((resolve) => { endSpeech = resolve; });
+    try {
+      const res = await fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      if (!speaking) return;
+      if (!res.ok) throw new Error("no server voice");
+      const audio = new Audio(URL.createObjectURL(await res.blob()));
+      currentAudio = audio;
+      try { const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination); levelSource = () => rmsOf(an); } catch (e) {}
+      audio.onended = () => { if (currentAudio === audio) stopSpeaking(); };
+      await audio.play();
+    } catch (e) {
+      if (!speaking) return;
+      const v = localVoice();
+      if (!v) {
+        if (!warnedNoVoice) { warnedNoVoice = true; note("I can't speak out loud on this machine yet. See Voice under More."); }
+        stopSpeaking(); return;
+      }
+      const u = new SpeechSynthesisUtterance(text); u.voice = v; u.rate = 1.02;
+      levelSource = () => 0.06 + 0.05 * Math.abs(Math.sin(Date.now() / 120));
+      u.onend = u.onerror = () => stopSpeaking();
+      speechSynthesis.speak(u);
+    }
+    await done;
+  }
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
+
+  // ---- voice in: click, speak, pause; he notices when you stop ----
+  let recording = false, rec = null, recStream = null, cancelled = false, heardSpeech = false, vadTimer = null;
+  let handsFree = false;
+  async function startListening(auto = false) {
+    if (busy || recording) return;
+    stopSpeaking();
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      note("The microphone only works on this desktop's own page (127.0.0.1 or localhost)."); setHandsFree(false); return;
+    }
+    if (status && status.voice && !status.voice.stt) {
+      note("I can't hear yet. " + (status.voice.stt_hint || "Speech recognition isn't installed.")); setHandsFree(false); return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+    } catch (err) { note("I couldn't open the microphone: " + err.message, "err"); setHandsFree(false); return; }
+    const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024;
+    ac.createMediaStreamSource(recStream).connect(an);
+    levelSource = () => rmsOf(an);
+    const chunks = [];
+    rec = new MediaRecorder(recStream);
+    rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    rec.onstop = () => onRecorded(new Blob(chunks, {type: rec.mimeType || "audio/webm"}), auto);
+    cancelled = false; heardSpeech = false; recording = true;
+    rec.start(250);
+    $("talk").classList.add("rec"); setMode("listening");
+    const started = Date.now(); let floor = 0, samples = 0, quietSince = 0;
+    vadTimer = setInterval(() => {
+      const v = rmsOf(an), now = Date.now();
+      if (now - started < 350) { floor += v; samples++; return; }
+      const thresh = Math.max(0.018, (floor / Math.max(1, samples)) * 3);
+      if (v > thresh) { heardSpeech = true; quietSince = 0; }
+      else if (heardSpeech && !quietSince) quietSince = now;
+      if (heardSpeech && quietSince && now - quietSince > 1300) finishListening();
+      else if (!heardSpeech && now - started > (auto ? 8000 : 15000)) cancelListening(true);
+      else if (now - started > 45000) finishListening();
+    }, 60);
+  }
+  function teardownMic() {
+    clearInterval(vadTimer); vadTimer = null; recording = false; levelSource = null;
+    $("talk").classList.remove("rec");
+    if (recStream) recStream.getTracks().forEach((t) => t.stop());
+    recStream = null;
+  }
+  function finishListening() { if (rec && rec.state === "recording") rec.stop(); }
+  function cancelListening(silent = false) {
+    cancelled = true; if (rec && rec.state === "recording") rec.stop();
+    if (silent && handsFree) { setHandsFree(false); note("Hands-free paused. I didn't hear anything."); }
+  }
+  async function onRecorded(blob, auto) {
+    teardownMic();
+    if (cancelled || !heardSpeech) { setMode("idle"); return; }
+    setMode("thinking");
+    try {
+      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
+      if (res.status === 401) { showLogin(true); setMode("idle"); return; }
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setMode("idle"); note("I can't hear yet. " + (d.hint || d.error || "")); setHandsFree(false); return; }
+      const text = (d.text || "").trim();
+      if (!text) { setMode("idle"); note("Sorry, I didn't catch that."); if (handsFree) startListening(true); return; }
+      if (handsFree && /^(that'?s all|bye|goodbye|good night|stop listening)\b/i.test(text)) setHandsFree(false);
+      setMode("idle");
+      await send(text, "voice");
+    } catch (err) { setMode("idle"); note("I couldn't make that out: " + err.message, "err"); }
+  }
+  $("talk").onclick = () => {
+    if (recording) { finishListening(); return; }
+    if (speaking) stopSpeaking();
+    startListening(false);
+  };
+  function setHandsFree(on) {
+    handsFree = on; $("handsfree").classList.toggle("on", on);
+    $("handsfree").textContent = on ? "Hands-free: on" : "Hands-free";
+  }
+  $("handsfree").onclick = () => {
+    setHandsFree(!handsFree);
+    if (handsFree && !busy && !speaking && !recording) startListening(true);
+    if (!handsFree && recording) cancelListening();
+  };
+
+  // ---- drawer ----
+  function toggleDrawer(on) { $("drawer").classList.toggle("on", on); $("scrim").classList.toggle("on", on); }
+  $("draweropen").onclick = () => toggleDrawer(true);
+  $("drawerclose").onclick = $("scrim").onclick = () => toggleDrawer(false);
+  $("needs").onclick = () => toggleDrawer(true);
+
+  // ---- login and lock ----
   function showLogin(on) { $("login").style.display = on ? "flex" : "none"; if (on) $("pw").focus(); }
   $("loginform").onsubmit = async (e) => {
     e.preventDefault();
@@ -277,80 +516,31 @@
     try {
       const r = await api("/api/setlock", {method: "POST", body: {password: $("newpw").value}});
       $("newpw").value = "";
-      say("sys", r.locked ? "Lock set. The page will ask for the password from now on." : "Lock removed.");
-    } catch (err) { say("err", err.message); }
+      note(r.locked ? "Lock set. The page will ask for the password from now on." : "Lock removed.");
+    } catch (err) { note(err.message, "err"); }
   };
   $("logout").onclick = async () => {
     await fetch("/api/logout", {method: "POST"});
     const h = await fetch("/api/health").then((r) => r.json()).catch(() => ({}));
-    if (h.locked) showLogin(true); else say("sys", "No password is set, so there is nothing to lock. Set one above.");
+    if (h.locked) showLogin(true); else note("There's no password set, so there's nothing to lock. Set one first.");
   };
 
-  // ---- chat -------------------------------------------------------------
-  const WHO = {you: ">", alfred: "Alfred", sys: "sys", err: "error", thinking: "Alfred"};
-  const hhmmss = (t) => new Date(t ? t * 1000 : Date.now()).toLocaleTimeString([], {hour12: false});
-  // One console line per turn: time, who, body. `kind` is the CSS class list;
-  // its first word decides the label.
-  function say(kind, text, at) {
-    const div = document.createElement("div");
-    div.className = "line " + kind;
-    div.innerHTML = `<span class="t">${hhmmss(at)}</span><span class="who">${WHO[kind.split(" ")[0]] || ""}</span><span class="body"></span>`;
-    div.querySelector(".body").textContent = text;
-    $("log").appendChild(div);
-    $("log").scrollTop = $("log").scrollHeight;
-    return div;
-  }
-  function relabel(div, kind, text) {
-    div.className = "line " + kind;
-    div.querySelector(".t").textContent = hhmmss();
-    div.querySelector(".who").textContent = WHO[kind] || "";
-    div.querySelector(".body").textContent = text;
-  }
-  async function loadHistory() {
-    try {
-      const h = await api("/api/history");
-      $("log").innerHTML = "";
-      for (const [role, body, at] of h.turns) say(role === "Alfred" ? "alfred" : "you", body, at);
-      if (!h.turns.length) say("sys", "Console ready. Alfred is listening.");
-    } catch (err) { if (err.message !== "locked") say("err", err.message); }
-  }
-  $("ask").onsubmit = (e) => { e.preventDefault(); send($("text").value.trim()); };
-  async function send(text) {
-    if (!text || busy) return;
-    busy = true; $("send").disabled = true; $("text").value = "";
-    say("you", text);
-    const pending = say("thinking", "working. Steps run on whichever machine has the right hands; this can take a while");
-    try {
-      const r = await api("/api/chat", {method: "POST", body: {message: text}});
-      relabel(pending, "alfred", r.reply);
-    } catch (err) {
-      relabel(pending, "err", err.message === "locked" ? "Locked; unlock and send again." : "Alfred could not answer: " + err.message);
-    } finally { busy = false; $("send").disabled = false; $("text").focus(); refresh(); }
-  }
-  $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } };
-  $("clearlog").onclick = () => { $("log").innerHTML = ""; };
-
-  // ---- status -----------------------------------------------------------
+  // ---- machines ----
   function renderNodes(nodes) {
     const box = $("nodes");
-    if (!nodes.length) { box.innerHTML = '<div class="empty">no machines yet</div>'; return; }
-    // Re-rendering must not eat a half-filled enrolment form: keep the
-    // element itself and re-attach it to its machine.
+    if (!nodes.length) { box.innerHTML = '<div class="empty">No machines yet.</div>'; return; }
     const open = new Map([...box.querySelectorAll(".enroll")].map((el) => [el.dataset.node, el]));
     box.innerHTML = "";
     for (const n of nodes) {
-      const div = document.createElement("div");
-      div.className = "node";
+      const div = document.createElement("div"); div.className = "node";
       const unassigned = !n.assigned && n.seen;
       const dot = unassigned ? "new" : (n.online ? "on" : "");
-      const state = unassigned ? "new, waiting for a job" : (n.online ? "online" : "offline");
+      const state = unassigned ? "new, needs a job" : (n.online ? "online" : "offline");
       div.innerHTML = `
-        <div class="row">
-          <span class="dot ${dot}"></span>
+        <div class="row"><span class="dot ${dot}"></span>
           <span class="name">${esc(n.name || (n.describe || n.node_id).split(" (")[0])}</span>
           <span class="tag">${n.local ? "this desktop · " : ""}${state}</span>
-          ${unassigned ? `<button data-enroll="${esc(n.node_id)}">Give it a job</button>` : ""}
-        </div>
+          ${unassigned ? `<button class="btn" data-enroll="${esc(n.node_id)}">Give it a job</button>` : ""}</div>
         ${n.describe ? `<div class="caps">${esc(n.describe)}</div>` : ""}
         <div class="caps">${n.capabilities.length ? esc(n.capabilities.join(", ")) : (unassigned ? "" : "no capabilities")}</div>`;
       box.appendChild(div);
@@ -360,183 +550,148 @@
       b.onclick = () => openEnroll(b.closest(".node"), nodes.find((n) => n.node_id === b.dataset.enroll));
     });
   }
-
-  async function openEnroll(div, n) {
-    let form = div.querySelector(".enroll");
-    if (!form) {
-      form = document.createElement("div");
-      form.className = "enroll"; form.dataset.node = n.node_id;
-      form.innerHTML = `
-        <label>What should Alfred call it?</label>
-        <input class="e-name" placeholder="zenbook" value="${esc((n.describe || "").split(/[\s(]/)[0].toLowerCase())}">
-        <label>What is it for? (optional hint, e.g. "coding and testing")</label>
-        <input class="e-hint" placeholder="leave blank and Alfred decides from its hardware">
-        <label>Capabilities (Alfred fills this in; edit if you like)</label>
-        <textarea class="e-caps" rows="2" placeholder="press Suggest"></textarea>
-        <div class="row">
-          <button class="e-suggest">Suggest</button>
-          <button class="e-assign primary">Assign</button>
-          <button class="e-cancel">Cancel</button>
-          <span class="tag e-msg"></span>
-        </div>`;
-      div.appendChild(form);
-      form.querySelector(".e-cancel").onclick = () => form.remove();
-      form.querySelector(".e-suggest").onclick = () => suggest(form, n.node_id);
-      form.querySelector(".e-assign").onclick = () => assign(form, n.node_id);
-      suggest(form, n.node_id);
-    }
+  function openEnroll(div, n) {
+    if (div.querySelector(".enroll")) return;
+    const form = document.createElement("div");
+    form.className = "enroll"; form.dataset.node = n.node_id;
+    form.innerHTML = `
+      <label>What should Alfred call it?</label>
+      <input class="e-name" placeholder="zenbook" value="${esc((n.describe || "").split(/[\s(]/)[0].toLowerCase())}">
+      <label>What is it for? (optional, e.g. "coding and testing")</label>
+      <input class="e-hint" placeholder="leave blank and Alfred decides from its hardware">
+      <label>Capabilities (Alfred fills this in; edit if you like)</label>
+      <textarea class="f e-caps" rows="2" placeholder="press Suggest"></textarea>
+      <div class="row"><button class="btn e-suggest">Suggest</button><button class="btn primary e-assign">Assign</button>
+        <button class="btn e-cancel">Cancel</button><span class="tag e-msg"></span></div>`;
+    div.appendChild(form);
+    form.querySelector(".e-cancel").onclick = () => form.remove();
+    form.querySelector(".e-suggest").onclick = () => suggest(form, n.node_id);
+    form.querySelector(".e-assign").onclick = () => assign(form, n.node_id);
+    suggest(form, n.node_id);
   }
   async function suggest(form, nodeId) {
     const msg = form.querySelector(".e-msg"); msg.textContent = "asking Alfred…";
     try {
-      const r = await api(`/api/nodes/${encodeURIComponent(nodeId)}/propose`,
-                          {method: "POST", body: {hint: form.querySelector(".e-hint").value}});
+      const r = await api(`/api/nodes/${encodeURIComponent(nodeId)}/propose`, {method: "POST", body: {hint: form.querySelector(".e-hint").value}});
       form.querySelector(".e-caps").value = r.proposal.capabilities.join(", ");
       if (!form.querySelector(".e-name").value) form.querySelector(".e-name").value = r.proposal.name;
-      msg.textContent = r.proposal.capabilities.length ? "" : "Alfred found nothing this machine can do yet";
+      msg.textContent = r.proposal.capabilities.length ? "" : "nothing this machine can do yet";
     } catch (err) { msg.textContent = err.message; }
   }
   async function assign(form, nodeId) {
     const msg = form.querySelector(".e-msg"); msg.textContent = "assigning…";
     const caps = form.querySelector(".e-caps").value.split(/[,\s]+/).filter(Boolean);
     try {
-      const r = await api(`/api/nodes/${encodeURIComponent(nodeId)}/assign`,
-                          {method: "POST", body: {name: form.querySelector(".e-name").value.trim(), capabilities: caps}});
-      say("sys", r.result); form.remove(); refresh();
+      const r = await api(`/api/nodes/${encodeURIComponent(nodeId)}/assign`, {method: "POST", body: {name: form.querySelector(".e-name").value.trim(), capabilities: caps}});
+      note(r.result); form.remove(); refresh();
     } catch (err) { msg.textContent = err.message; }
   }
 
+  // ---- approvals and notes ----
   function renderActions(actions) {
     const box = $("actions");
-    $("approvals").textContent = actions.length ? `${actions.length} waiting` : "none";
-    $("approvals").className = actions.length ? "v hot" : "v";
-    if (!actions.length) { box.innerHTML = '<div class="empty">nothing waiting</div>'; return; }
+    $("approvals").textContent = actions.length ? String(actions.length) : "";
+    $("needs").textContent = actions.length === 1 ? "1 thing is waiting for your OK" : `${actions.length} things are waiting for your OK`;
+    $("needs").classList.toggle("on", actions.length > 0);
+    if (!actions.length) { box.innerHTML = '<div class="empty">Nothing waiting.</div>'; return; }
     box.innerHTML = "";
     for (const a of actions) {
       const div = document.createElement("div"); div.className = "action";
-      div.innerHTML = `<p>#${a.id} ${esc(a.description)}</p>
-        <div class="row"><button class="primary" data-ok="${a.id}">Approve</button>
-        <button class="danger" data-no="${a.id}">Decline</button></div>`;
+      div.innerHTML = `<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
+        <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
       box.appendChild(div);
     }
     box.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
       b.onclick = async () => {
         const id = b.dataset.ok || b.dataset.no, verb = b.dataset.ok ? "approve" : "decline";
         b.disabled = true;
-        try { const r = await api(`/api/actions/${id}/${verb}`, {method: "POST", body: {}}); say("sys", `Change #${id}: ${r.result}`); }
-        catch (err) { say("err", err.message); }
+        try { const r = await api(`/api/actions/${id}/${verb}`, {method: "POST", body: {}}); note(`Change #${id}: ${r.result}`); }
+        catch (err) { note(err.message, "err"); }
         refresh();
       };
     });
   }
-
   function renderNotices(notices) {
     const box = $("notices");
-    if (!notices.length) { box.innerHTML = '<div class="empty">none</div>'; return; }
+    if (!notices.length) { box.innerHTML = '<div class="empty">None.</div>'; return; }
     box.innerHTML = notices.slice(-8).map((n) => `<div class="notice">${esc(n.body)}</div>`).join("");
   }
 
-  // ---- eyes -------------------------------------------------------------
+  // ---- eyes ----
   function renderEyes(eyes) {
-    const dot = $("eyes").querySelector(".eye");
+    const dot = $("eyechip").querySelector(".eye");
     let cls = "eye", text, line;
-    if (!eyes || !eyes.enabled) {
-      text = "off"; line = "Switched off in the config ([sight] enabled = false).";
-    } else if (!eyes.open) {
-      text = "looking away"; line = "Alfred is not looking at this screen. Nothing is captured until you say “eyes on”.";
-    } else if (!eyes.available) {
-      cls += " closed"; text = "closed"; line = `Wants to look but cannot: ${eyes.reason}.`;
-    } else {
-      cls += " on";
-      const ago = eyes.last ? `glanced ${eyes.last.ago_s}s ago` : "first glance pending";
-      text = `on · ${eyes.looking ? "looking…" : ago}`;
-      line = `Glancing at this screen every ${Math.round(eyes.glance_s)}s with ${eyes.model} on this machine. Frames never leave it; seeing grants no permission to act.`;
+    if (!eyes || !eyes.enabled) { text = "eyes off"; line = "Switched off in the config ([sight] enabled = false)."; }
+    else if (!eyes.open) { text = "looking away"; line = "Alfred isn't looking at this screen. Nothing is captured until you say “eyes on”."; }
+    else if (!eyes.available) { cls += " closed"; text = "can't see"; line = `He wants to look but can't: ${eyes.reason}.`; }
+    else {
+      cls += " on"; text = eyes.looking ? "looking…" : "watching";
+      line = `Glancing at this screen every ${Math.round(eyes.glance_s)}s with ${eyes.model} on this machine. Frames never leave it, and seeing gives him no permission to act.`;
     }
     dot.className = cls; $("eyestext").textContent = text; $("eyesline").textContent = line;
     $("eyestoggle").textContent = eyes && eyes.open ? "Look away" : "Eyes on";
     $("eyestoggle").disabled = !eyes || !eyes.enabled;
     $("lookbtn").disabled = !eyes || !eyes.watching || busy;
-    const g = eyes && eyes.open && eyes.last && !eyes.last.question ? eyes.last : null;
-    $("glance").textContent = g ? `Last glance: ${g.text}` : "";
+    const gl = eyes && eyes.open && eyes.last && !eyes.last.question ? eyes.last : null;
+    $("glance").textContent = gl ? `Last glance: ${gl.text}` : "";
   }
   $("eyestoggle").onclick = async () => {
     const open = !(status && status.eyes && status.eyes.open);
-    try {
-      const eyes = await api("/api/eyes", {method: "POST", body: {open}});
-      if (status) status.eyes = eyes;
-      renderEyes(eyes);
-      say("sys", open ? "Eyes on." : "Alfred is looking away.");
-    } catch (err) { say("err", err.message); }
+    try { const eyes = await api("/api/eyes", {method: "POST", body: {open}}); if (status) status.eyes = eyes; renderEyes(eyes); note(open ? "Eyes on." : "Alfred is looking away."); }
+    catch (err) { note(err.message, "err"); }
   };
-  $("lookbtn").onclick = () => send("What's on my screen right now?");
+  $("lookbtn").onclick = () => { toggleDrawer(false); send("What's on my screen right now?"); };
 
-  // ---- hands ------------------------------------------------------------
-  // The grant's end is kept as a local deadline so the countdown ticks every
-  // second between status polls, and reads 00:00 the moment it is over.
+  // ---- hands ----
   let driveUntil = 0;
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   function renderHands(hands) {
-    const dot = $("handsro").querySelector(".hand");
-    if (!hands) { dot.className = "hand"; $("handstext").textContent = "unknown"; return; }
+    if (!hands) return;
     driveUntil = hands.driving ? Date.now() + hands.remaining_s * 1000 : 0;
     tickHands();
     $("minutes").max = hands.max_minutes || 60;
     const recent = (hands.recent || []).slice(-6).reverse();
-    $("recenthands").innerHTML = recent.map((r) =>
-      `<div class="did${r.ok ? "" : " bad"}"><span class="t">${esc(hhmmss(r.at))}</span>${esc(r.what)} — ${esc(r.outcome)}</div>`).join("");
+    $("recenthands").innerHTML = recent.map((r) => `<div class="did${r.ok ? "" : " bad"}">${esc(hhmm(r.at))} · ${esc(r.what)}: ${esc(r.outcome)}</div>`).join("");
   }
   function tickHands() {
-    const dot = $("handsro").querySelector(".hand");
     const left = driveUntil ? Math.max(0, Math.round((driveUntil - Date.now()) / 1000)) : 0;
     const driving = left > 0;
-    dot.className = driving ? "hand driving" : "hand";
-    $("handstext").textContent = driving ? `driving · ${mmss(left)}` : "ask first";
-    $("handstext").parentElement.className = driving ? "v hot" : "v";
-    $("drivebox").className = driving ? "on" : "";
-    $("countdown").textContent = mmss(left);
+    $("stopall").classList.toggle("on", driving); $("topcount").textContent = driving ? mmss(left) : "";
+    $("drivebox").className = driving ? "on" : ""; $("countdown").textContent = mmss(left);
     $("driverow").style.display = driving ? "none" : "";
     $("handsline").textContent = driving
-      ? "Alfred may move the mouse, type and open or close windows on this desktop without asking, until the clock runs out. Terminals stay off limits."
-      : "Every mouse, keyboard or window action Alfred plans is parked under “Needs your approval” first. Or let him drive for a while.";
+      ? "Alfred may use the mouse, keyboard and windows on this desktop without asking until the clock runs out. Terminals stay off limits."
+      : "Anything Alfred wants to do with the mouse, keyboard or windows waits for your OK first. Or let him drive for a while.";
     if (!driving) driveUntil = 0;
   }
   $("drivebtn").onclick = async () => {
     const minutes = Math.max(1, Math.min(Number($("minutes").max) || 60, Number($("minutes").value) || 5));
-    try {
-      const hands = await api("/api/hands/drive", {method: "POST", body: {minutes}});
-      if (status) status.hands = hands;
-      renderHands(hands);
-      say("sys", `Alfred may drive for ${minutes} minute${minutes === 1 ? "" : "s"}. Press STOP to end it early.`);
-    } catch (err) { say("err", err.message); }
+    try { const hands = await api("/api/hands/drive", {method: "POST", body: {minutes}}); if (status) status.hands = hands; renderHands(hands);
+      note(`Alfred may drive for ${minutes} minute${minutes === 1 ? "" : "s"}. STOP ends it early.`); }
+    catch (err) { note(err.message, "err"); }
   };
-  $("stopbtn").onclick = async () => {
-    driveUntil = 0; tickHands();   // the panel stops first; the server confirms
-    try {
-      const hands = await api("/api/hands/stop", {method: "POST", body: {}});
-      if (status) status.hands = hands;
-      renderHands(hands);
-      say("sys", "STOP. Hands off; every action needs your approval again.");
-    } catch (err) { say("err", err.message); }
-  };
+  async function stopActions() {
+    driveUntil = 0; tickHands(); stopSpeaking();
+    try { const hands = await api("/api/hands/stop", {method: "POST", body: {}}); if (status) status.hands = hands; renderHands(hands);
+      note("Stopped. Hands off; everything needs your OK again."); }
+    catch (err) { note(err.message, "err"); }
+  }
+  $("stopbtn").onclick = stopActions; $("stopall").onclick = stopActions;
 
-  // ---- other machines ---------------------------------------------------
+  // ---- other machines joining ----
   function renderDoor(w) {
-    // Inside WSL, the bus lives in a Linux VM Windows has to forward to.
     if (!w) return "";
     if (w.ok) return `<div class="hint">Windows: ${esc(w.detail)}.</div>`;
-    return `<div class="warnbox"><b>Other machines cannot reach Alfred yet.</b> ${esc(w.detail)}. Alfred runs inside WSL; Windows has to pass the port through.
-      <div class="row" style="margin-top:6px"><button class="primary" id="opendoor">Open the door</button><span class="tag">Windows will ask for permission once.</span></div></div>`;
+    return `<div class="warnbox"><b>Other machines can't reach Alfred yet.</b> ${esc(w.detail)}. Alfred runs inside WSL, so Windows has to pass the port through.
+      <div class="row" style="margin-top:6px"><button class="btn primary" id="opendoor">Open the door</button><span class="tag">Windows asks for permission once.</span></div></div>`;
   }
-  let doorBusy = false;   // the UAC prompt can sit for a while; keep the button as it is
+  let doorBusy = false;
   async function openDoor(btn) {
     doorBusy = true; btn.disabled = true; btn.textContent = "Asking Windows…";
-    try {
-      const r = await api("/api/bridge", {method: "POST"});
-      say(r.ok ? "sys" : "err", r.ok ? "Door open: " + r.detail + "." : "Could not open the door: " + r.detail + ".");
-    } catch (err) { say("err", err.message); }
+    try { const r = await api("/api/bridge", {method: "POST"}); note(r.ok ? "Door open: " + r.detail + "." : "Couldn't open the door: " + r.detail + ".", r.ok ? "sys" : "err"); }
+    catch (err) { note(err.message, "err"); }
     doorBusy = false; refresh();
   }
-
   function renderJoin(bus) {
     const box = $("join");
     if (doorBusy) return;
@@ -544,21 +699,28 @@
       box.innerHTML = `<div class="hint">This desktop runs with <code>[bus] kind = "local"</code>, which is single-machine only. Set <code>kind = "nats"</code> in its config and restart to let other machines join.</div>`;
       return;
     }
-    const url = bus.join_url;
-    const port = url ? url.split(":").pop() : "4222";
+    const url = bus.join_url, port = url ? url.split(":").pop() : "4222";
     const pinned = bus.wsl && !bus.wsl.auto_works;
-    box.innerHTML = `
-      ${renderDoor(bus.wsl)}
+    box.innerHTML = `${renderDoor(bus.wsl)}
       <div class="hint">On the laptop (or any other machine), once:</div>
       <pre>git clone https://github.com/Micron2005/Alfred.git
 cd Alfred &amp;&amp; ./install.sh worker</pre>
-      ${pinned && url ? `<div class="hint">Discovery does not cross WSL's network boundary, so tell the laptop where this desktop is:</div><pre>python run_node.py --bus ${esc(url)}</pre>
-      <div class="hint">It then shows up above as “new, waiting for a job”. Click <b>Give it a job</b>.</div>`
-      : `<div class="hint">It finds this desktop by itself and shows up above as “new, waiting for a job”. Click <b>Give it a job</b>. To start it by hand instead: <code>python run_node.py</code>.</div>
-      ${url ? `<div class="hint">If it cannot find the desktop (some Wi-Fi blocks discovery), tell it where:</div><pre>python run_node.py --bus ${esc(url)}</pre>
+      ${pinned && url ? `<div class="hint">Discovery doesn't cross WSL's network boundary, so tell the laptop where this desktop is:</div><pre>python run_node.py --bus ${esc(url)}</pre>
+      <div class="hint">It then shows up under Machines as “new, needs a job”.</div>`
+      : `<div class="hint">It finds this desktop by itself and shows up under Machines as “new, needs a job”. To start it by hand: <code>python run_node.py</code>.</div>
+      ${url ? `<div class="hint">If it can't find the desktop (some Wi-Fi blocks discovery):</div><pre>python run_node.py --bus ${esc(url)}</pre>
       <div class="hint">and make sure this desktop's firewall allows port ${esc(port)}.</div>` : ""}`}`;
-    const door = $("opendoor");
-    if (door) door.onclick = () => openDoor(door);
+    const door = $("opendoor"); if (door) door.onclick = () => openDoor(door);
+  }
+
+  function renderVoice(v) {
+    const talk = $("talk");
+    if (!v) { $("voiceline").textContent = "This server doesn't report voice status."; return; }
+    talk.classList.toggle("off", !v.stt);
+    const parts = [];
+    parts.push(v.stt ? "He can hear you: speech is turned into text on your own machines." : "He can't hear yet. " + (v.stt_hint || ""));
+    parts.push(v.tts ? "He speaks with a local voice." : "No local voice installed, so he uses this browser's built-in voice if it has one. " + (v.tts_hint || ""));
+    $("voiceline").textContent = parts.join(" ");
   }
 
   async function refresh() {
@@ -566,30 +728,32 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
-      renderEyes(status.eyes); renderHands(status.hands);
+      renderEyes(status.eyes); renderHands(status.hands); renderVoice(status.voice);
       const online = status.nodes.filter((n) => n.online).length;
       $("machines").textContent = `${online} of ${status.nodes.length} online`;
-      $("busline").textContent = status.bus.kind === "nats" ? (status.bus.wsl && !status.bus.wsl.ok ? "door closed" : "open") : "local only";
-      $("busline").className = status.bus.wsl && !status.bus.wsl.ok ? "v hot" : "v";
+      $("busline").textContent = status.bus.kind === "nats" ? (status.bus.wsl && !status.bus.wsl.ok ? "Other machines can't reach him yet." : "Open to other machines.") : "Single-machine mode.";
+      const unassigned = status.nodes.filter((n) => !n.assigned && n.seen).length;
+      const needs = status.pending_actions.length + unassigned;
+      $("badge").textContent = needs; $("badge").classList.toggle("on", needs > 0);
       const proj = status.projects.find((p) => p.id === status.default_project);
-      $("project").textContent = proj ? proj.name : "—";
-      const projectChanged = lastDefaultProject !== null
-        && lastDefaultProject !== status.default_project;
+      $("project").textContent = proj ? proj.name : "";
+      const projectChanged = lastDefaultProject !== null && lastDefaultProject !== status.default_project;
       lastDefaultProject = status.default_project;
       if (projectChanged) await loadHistory();
     } catch (err) {
-      if (err.message !== "locked") { $("busline").textContent = "offline"; $("busline").className = "v hot"; $("eyestext").textContent = "unknown"; }
+      if (err.message !== "locked") $("eyestext").textContent = "offline";
     }
   }
   $("refresh").onclick = refresh;
-  const tick = () => { $("clocktext").textContent = hhmmss(); tickHands(); };
+  const tick = () => { $("clocktext").textContent = hhmm(); tickHands(); };
   tick(); setInterval(tick, 1000);
 
   (async () => {
     const h = await fetch("/api/health").then((r) => r.json()).catch(() => null);
-    if (!h) { say("err", "The server is not answering. Is run_server.py running?"); return; }
+    if (!h) { note("The server isn't answering. Is run_server.py running?", "err"); return; }
     await loadHistory(); await refresh();
     setInterval(refresh, 5000);
+    $("text").focus();
   })();
 })();
 </script>
