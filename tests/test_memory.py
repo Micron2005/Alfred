@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -126,6 +127,28 @@ class StateMemoryTests(unittest.TestCase):
         self.assertEqual(fact["confidence"], "stated")
         self.assertEqual(fact["source"], "confirmed")
         self.assertIsNone(self.state.confirm_fact("unknown"))
+
+    def test_concurrent_learning_keeps_one_current_fact(self):
+        barrier = threading.Barrier(2)
+
+        def learn_many(label):
+            barrier.wait()
+            for index in range(50):
+                self.state.learn("concurrent_key", f"{label}-{index}")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(learn_many, label)
+                for label in ("first", "second")
+            ]
+            for future in futures:
+                future.result()
+
+        current = self.state.db.execute(
+            "SELECT id FROM facts WHERE subject='owner' "
+            "AND key='concurrent_key' AND superseded_by IS NULL"
+        ).fetchall()
+        self.assertEqual(len(current), 1)
 
 
 class MemoryTests(unittest.TestCase):

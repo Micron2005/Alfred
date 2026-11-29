@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -152,6 +153,7 @@ def _decode_experience(row: sqlite3.Row | dict) -> dict:
 
 class State:
     def __init__(self, path: str) -> None:
+        self._lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
@@ -382,34 +384,47 @@ class State:
         imperial in June" is a history, not a lie. The current value is the
         one row per (subject,key) with superseded_by IS NULL."""
         now = time.time()
-        prior = self.db.execute(
-            "SELECT id FROM facts WHERE subject=? AND key=? AND superseded_by IS NULL",
-            (subject, key)).fetchone()
-        cur = self._write(
-            "INSERT INTO facts (subject,key,value,source,confidence,learned_at,updated_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (subject, key, value, source, confidence, now, now))
-        new_id = int(cur.lastrowid)
-        if prior:
-            self._write("UPDATE facts SET superseded_by=? WHERE id=?", (new_id, prior["id"]))
-        return new_id
+        with self._lock, self.db:
+            prior = self.db.execute(
+                "SELECT id FROM facts WHERE subject=? AND key=? "
+                "AND superseded_by IS NULL",
+                (subject, key)).fetchone()
+            cur = self.db.execute(
+                "INSERT INTO facts "
+                "(subject,key,value,source,confidence,learned_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (subject, key, value, source, confidence, now, now))
+            new_id = int(cur.lastrowid)
+            if prior:
+                self.db.execute(
+                    "UPDATE facts SET superseded_by=? WHERE id=?",
+                    (new_id, prior["id"]))
+            return new_id
 
     def forget(self, key: str, subject: str = "owner") -> bool:
         """Owner asked him to forget something. Supersede with a tombstone so
         it stops surfacing but the history is not silently rewritten."""
-        row = self.db.execute(
-            "SELECT id FROM facts WHERE subject=? AND key=? AND superseded_by IS NULL",
-            (subject, key)).fetchone()
-        if not row:
-            return False
-        cur = self._write(
-            "INSERT INTO facts (subject,key,value,source,confidence,learned_at,updated_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (subject, key, "(forgotten at owner's request)", "forget", "stated",
-             time.time(), time.time()))
-        self._write("UPDATE facts SET superseded_by=? WHERE id=?", (int(cur.lastrowid), row["id"]))
-        self._write("UPDATE facts SET superseded_by=-1 WHERE id=?", (int(cur.lastrowid),))
-        return True
+        with self._lock, self.db:
+            row = self.db.execute(
+                "SELECT id FROM facts WHERE subject=? AND key=? "
+                "AND superseded_by IS NULL",
+                (subject, key)).fetchone()
+            if not row:
+                return False
+            now = time.time()
+            cur = self.db.execute(
+                "INSERT INTO facts "
+                "(subject,key,value,source,confidence,learned_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (subject, key, "(forgotten at owner's request)", "forget",
+                 "stated", now, now))
+            self.db.execute(
+                "UPDATE facts SET superseded_by=? WHERE id=?",
+                (int(cur.lastrowid), row["id"]))
+            self.db.execute(
+                "UPDATE facts SET superseded_by=-1 WHERE id=?",
+                (int(cur.lastrowid),))
+            return True
 
     def known_facts(self, subject: str = "owner") -> list[dict]:
         """Current facts only — superseded and tombstoned rows excluded."""
