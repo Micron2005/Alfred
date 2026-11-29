@@ -50,6 +50,15 @@ num_predict = 1024     # cap reply length; raise for long technical answers
 enabled  = true
 glance_s = 20
 
+# Local face recognition for greeting the owner; never grants access.
+[presence]
+enabled = true
+match_threshold = 0.363
+away_s = 300
+gone_s = 45
+enroll_samples = 8
+model_dir = "~/.alfred/models"
+
 [worker]
 id = "desktop"
 concurrency = 1          # 1, not 2: the worker shares the GPU with Alfred

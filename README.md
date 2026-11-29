@@ -25,6 +25,17 @@ conversation. For local voice support, install `faster-whisper` and `piper-tts`
 with `pip install faster-whisper piper-tts`. Speech recognition and synthesis
 stay on this machine.
 
+## Alfred can see you
+
+Use the camera button on his page, then say “learn my face” to enroll or
+“forget my face” to remove it; “camera on” and “camera off” also work. Saying
+“look away” closes the camera too. Frames are analyzed locally in memory and
+are never stored or uploaded; only face embeddings are saved. Recognition is
+only for knowing and greeting you: it never unlocks the password lock or grants
+permissions. Install local recognition with
+`pip install opencv-python-headless`. Browsers require `localhost` or HTTPS for
+webcam access, so open Alfred through localhost.
+
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
 The desktop is the brain. It hosts the bus (`nats-server`, installed by

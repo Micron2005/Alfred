@@ -31,6 +31,20 @@
   .eye { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
   .eye.on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
   .eye.closed { background: var(--amber); }
+  #camchip { display: none; align-items: center; gap: 6px; background: transparent; border: 1px solid var(--line); border-radius: 999px;
+             padding: 3px 10px 3px 8px; color: var(--dim); font-size: 12.5px; }
+  #camchip.show { display: flex; }
+  #camchip:hover { color: var(--text); border-color: var(--line2); }
+  #camchip .eye.you { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  #camchip .eye.learn { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: pulse 1s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: .4; } to { opacity: 1; } }
+  #mirror { display: none; width: 132px; height: 132px; border-radius: 50%; object-fit: cover; transform: scaleX(-1);
+            border: 2px solid var(--cyan); box-shadow: 0 0 22px rgba(95,212,238,.35); margin-bottom: 4px; }
+  #presence.mirroring #mirror { display: block; }
+  #presence.mirroring #orb { display: none; }
+  #campreview { display: none; width: 100%; max-height: 200px; border-radius: 10px; object-fit: cover; transform: scaleX(-1);
+                border: 1px solid var(--line2); margin-top: 8px; background: #000; }
+  #campreview.on { display: block; }
   #stopall { display: none; background: var(--red); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px;
              font-weight: 700; letter-spacing: 1px; font-size: 12.5px; box-shadow: 0 0 14px rgba(255,93,108,.5); }
   #stopall.on { display: inline-block; }
@@ -173,13 +187,14 @@
   <span id="project" title="Current project"></span>
   <span class="spacer"></span>
   <span id="eyechip" title="Whether Alfred is looking at this screen"><span class="eye"></span><span id="eyestext"></span></span>
+  <button id="camchip" title="Whether Alfred can see you through your camera. Click to switch it on or off."><span class="eye"></span><span id="camtext"></span></button>
   <button id="stopall" title="Stop everything Alfred is doing on this desktop">STOP <span id="topcount"></span></button>
   <span id="clocktext"></span>
   <button id="draweropen" title="Approvals, machines, eyes, hands">More<span id="badge"></span></button>
 </div>
 
 <div id="stage">
-  <div id="presence"><canvas id="orb" width="300" height="300"></canvas><div id="mood"></div></div>
+  <div id="presence"><video id="mirror" muted playsinline></video><canvas id="orb" width="300" height="300"></canvas><div id="mood"></div></div>
   <div id="log"><div class="inner" id="logi"></div></div>
 </div>
 
@@ -223,6 +238,12 @@
       <div class="hint" id="eyesline">…</div>
       <div class="row" style="margin-top:6px"><button class="btn" id="eyestoggle">Look away</button><button class="btn" id="lookbtn">What's on my screen?</button></div>
       <div class="glance" id="glance"></div>
+    </div>
+    <div class="sec">
+      <h3>Camera</h3>
+      <div class="hint" id="camline">…</div>
+      <div class="row" style="margin-top:6px"><button class="btn" id="camtoggle">Camera on</button><button class="btn" id="learnbtn">Learn my face</button><button class="btn danger" id="forgetbtn">Forget my face</button></div>
+      <video id="campreview" muted playsinline></video>
     </div>
     <div class="sec"><h3>Machines <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
       <div class="hint" id="busline"></div><div id="nodes"><div class="empty">connecting…</div></div></div>
@@ -541,6 +562,7 @@
       setHandsFree(false);
     }
     $("login").style.display = on ? "flex" : "none";
+    if (on) stopCamera();
     if (on) $("pw").focus();
   }
   $("loginform").onsubmit = async (e) => {
@@ -681,6 +703,114 @@
   };
   $("lookbtn").onclick = () => { toggleDrawer(false); send("What's on my screen right now?"); };
 
+  // ---- camera: he sees you, frames are checked here and thrown away ----
+  let cam = null, camStream = null, camTimer = null, camStarting = false, frameInFlight = false, camWarned = false;
+  const grab = document.createElement("canvas");
+  function renderCamera(p) {
+    cam = p || null;
+    const chip = $("camchip"), dot = chip.querySelector(".eye");
+    chip.classList.toggle("show", !!(p && p.enabled));
+    if (!p || !p.enabled) { stopCamera(); return; }
+    let cls = "eye", text, line;
+    const learning = p.enrolling && p.enrolling.active;
+    if (!p.available) { cls += " closed"; text = "camera: needs setup"; line = `Alfred can't use a camera on this machine yet: ${p.hint || "face recognition isn't installed"}.`; }
+    else if (!p.camera) { text = "camera off"; line = "The camera is off. Nothing is captured until you turn it on, here, with the button up top, or by saying “camera on”."; }
+    else if (learning) { cls += " learn"; text = `learning your face ${p.enrolling.have}/${p.enrolling.need}`; line = "Look at the camera. Just you in the frame."; }
+    else if (!p.models_ready) { cls += " closed"; text = "camera: getting ready"; line = "Fetching the small face models (once). " + (p.hint || ""); }
+    else if (p.owner_here) { cls += " you"; text = "sees you"; line = "He can see you and knows it's you."; }
+    else if (p.unknown_in_view) { cls += " closed"; text = "someone's here"; line = "He can see someone he doesn't recognise. He won't treat them as you."; }
+    else if (!p.enrolled) { cls += " on"; text = "camera on"; line = "The camera is on, but he doesn't know your face yet. Press “Learn my face” or say “learn my face”."; }
+    else { cls += " on"; text = "camera on"; line = "The camera is on. He doesn't see you right now."; }
+    if (p.available) line += " Frames are checked on this machine and thrown away; only a face signature is kept. Recognising you never unlocks anything.";
+    dot.className = cls; $("camtext").textContent = text; $("camline").textContent = line;
+    $("camtoggle").textContent = p.camera ? "Camera off" : "Camera on";
+    $("camtoggle").disabled = !p.available;
+    $("learnbtn").disabled = !p.available || learning;
+    $("learnbtn").textContent = p.enrolled ? "Relearn my face" : "Learn my face";
+    $("forgetbtn").disabled = !p.enrolled;
+    $("presence").classList.toggle("mirroring", !!(learning && camStream));
+    syncCamera();
+  }
+  const cameraWanted = () => !!(cam && cam.enabled && cam.available && cam.camera
+    && getComputedStyle($("login")).display === "none" && !document.hidden);
+  async function syncCamera() {
+    if (!cameraWanted()) { stopCamera(); return; }
+    if (camStream || camStarting) return;
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+      if (!camWarned) { camWarned = true; note("This browser won't open the camera here. Open Alfred's page at localhost (or over https) and try again.", "err"); }
+      return;
+    }
+    camStarting = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 640}, height: {ideal: 480}, facingMode: "user"}, audio: false});
+      camStarting = false;
+      if (!cameraWanted()) { stream.getTracks().forEach((t) => t.stop()); return; }
+      camStream = stream; camWarned = false;
+      for (const id of ["mirror", "campreview"]) { const v = $(id); v.srcObject = stream; v.play().catch(() => {}); }
+      $("campreview").classList.add("on");
+      $("presence").classList.toggle("mirroring", !!(cam.enrolling && cam.enrolling.active));
+      camTimer = setInterval(sendFrame, 1500);
+    } catch (err) {
+      camStarting = false;
+      note(`I couldn't open your camera (${err.name === "NotAllowedError" ? "the browser said no" : err.message || err.name}), so I've switched it off.`, "err");
+      setCamera(false, true);
+    }
+  }
+  function stopCamera() {
+    if (camTimer) { clearInterval(camTimer); camTimer = null; }
+    if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+    for (const id of ["mirror", "campreview"]) $(id).srcObject = null;
+    $("campreview").classList.remove("on"); $("presence").classList.remove("mirroring");
+  }
+  async function sendFrame() {
+    const v = $("campreview");
+    if (frameInFlight || !camStream || !v.videoWidth) return;
+    const w = 320, h = Math.round(v.videoHeight * w / v.videoWidth);
+    grab.width = w; grab.height = h; grab.getContext("2d").drawImage(v, 0, 0, w, h);
+    frameInFlight = true;
+    try {
+      const r = await api("/api/presence/frame", {method: "POST", body: {image: grab.toDataURL("image/jpeg", 0.75)}});
+      if (r.busy || r.camera === false) return;
+      if (r.enroll && r.enroll.active === false) { note("I didn't get a clear enough look in time. Press “Learn my face” to try again."); refresh(); }
+      else if (r.enroll && cam && cam.enrolling) {
+        cam.enrolling = {...cam.enrolling, ...r.enroll};
+        $("camtext").textContent = `learning your face ${cam.enrolling.have}/${cam.enrolling.need}`;
+        if (r.enroll.reason) $("camline").textContent = r.enroll.reason === "more than one face" ? "I can see more than one face. Just you in the frame, please." : r.enroll.reason === "no face" ? "I can't see your face. Look at the camera." : r.enroll.reason;
+      }
+      if (r.enrolled) { note("Got it. I know your face now."); refresh(); }
+      if (r.greeting) {
+        bubble("alfred", r.greeting);
+        if (!busy && !speaking && !recording && (voiceMode === "always" || (voiceMode === "auto" && handsFree))) speak(r.spoken || r.greeting);
+        refresh();
+      }
+      if (cam && (r.owner !== undefined) && !(cam.enrolling && cam.enrolling.active)) {
+        if (r.owner && !cam.owner_here) refresh();
+        else if (!r.faces && cam.owner_here) setTimeout(refresh, 1000);
+      }
+    } catch (err) { /* a dropped frame is not worth a message */ }
+    finally { frameInFlight = false; }
+  }
+  async function setCamera(on, quiet = false) {
+    try { const p = await api("/api/presence", {method: "POST", body: {camera: on}}); if (status) status.presence = p; renderCamera(p);
+      if (!quiet) note(on ? "Camera on. I can see you now." : "Camera off."); }
+    catch (err) { note(err.message, "err"); }
+  }
+  $("camchip").onclick = () => setCamera(!(cam && cam.camera));
+  $("camtoggle").onclick = () => setCamera(!(cam && cam.camera));
+  $("learnbtn").onclick = async () => {
+    try {
+      if (!(cam && cam.camera)) await setCamera(true, true);
+      const p = await api("/api/presence/enroll", {method: "POST", body: {}}); if (status) status.presence = p; renderCamera(p);
+      toggleDrawer(false); note("Look at the camera for a few seconds. Just you in the frame.");
+    } catch (err) { note(err.message, "err"); }
+  };
+  $("forgetbtn").onclick = async () => {
+    if (!confirm("Forget your face? He won't recognise you until you teach him again.")) return;
+    try { const p = await api("/api/presence/forget", {method: "POST", body: {}}); if (status) status.presence = p; renderCamera(p); note("I've forgotten your face."); }
+    catch (err) { note(err.message, "err"); }
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopCamera(); else refresh(); });
+
   // ---- hands ----
   let driveUntil = 0;
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -767,7 +897,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
-      renderEyes(status.eyes); renderHands(status.hands); renderVoice(status.voice);
+      renderEyes(status.eyes); renderHands(status.hands); renderVoice(status.voice); renderCamera(status.presence);
       const online = status.nodes.filter((n) => n.online).length;
       $("machines").textContent = `${online} of ${status.nodes.length} online`;
       $("busline").textContent = status.bus.kind === "nats" ? (status.bus.wsl && !status.bus.wsl.ok ? "Other machines can't reach him yet." : "Open to other machines.") : "Single-machine mode.";
