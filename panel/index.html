@@ -326,7 +326,9 @@
   async function send(text, via = "text") {
     if (!text || busy) return;
     if (driveUntil > Date.now() && BUSY_STOP_PHRASE.test(text)) {
-      bubble("you", text, null, via); await stopActions(); return;
+      bubble("you", text, null, via); await stopActions();
+      if (handsFree && via === "voice") startListening(true);
+      return;
     }
     busy = true; $("send").disabled = true;
     const welcome = $("welcome"); if (welcome) welcome.remove();
@@ -432,7 +434,7 @@
   let recording = false, rec = null, recStream = null, cancelled = false, heardSpeech = false, vadTimer = null;
   let handsFree = false;
   const HANDS_FREE_END = /^(that'?s all|bye|goodbye|good night|stop listening)\b/i;
-  const BUSY_STOP_PHRASE = /^\s*(stop|stop it|stop that|cancel|cancel that|hands off|wait)\b/i;
+  const BUSY_STOP_PHRASE = /^\s*(?:please\s+)?(?:stop|cancel|hands off|wait)(?:[\s,]+(?:it|that|now|driving|everything|please|alfred))*[\s.,!]*$/i;
   async function startListening(auto = false) {
     if (recording) return;
     stopSpeaking();
