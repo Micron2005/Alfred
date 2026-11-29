@@ -49,7 +49,7 @@ _WATCH_PATH = re.compile(
     re.IGNORECASE,
 )
 _WATCH_TOGETHER = re.compile(
-    r"\b(?:with me|together)\b|\blet(?:'|’)s watch\b|\blet us watch\b",
+    r"\b(?:let(?:'|’)s|let us)\s+watch\b|\bwatch\b.{0,40}\b(?:with me|together)\b",
     re.IGNORECASE,
 )
 _TOLD_WATCH = re.compile(

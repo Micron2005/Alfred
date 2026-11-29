@@ -504,6 +504,28 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(dispatched, [str(video) for video in videos])
         capabilities.assert_awaited_once()
 
+    async def test_scene_fit_together_routes_to_normal_video_attachment(self):
+        video = Path(self.temp_dir.name) / "scenes.mp4"
+        video.write_bytes(b"video")
+        message = "How do these scenes fit together?"
+
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock,
+                         return_value=["media.watch", "media.video"]),
+            patch.object(self.core, "_run_and_check",
+                         new_callable=AsyncMock, return_value=([], [])) as run,
+            patch.object(self.core, "_speak_and_attach",
+                         new_callable=AsyncMock, return_value="They connect."),
+            patch.object(self.core, "_schedule_watch") as schedule_watch,
+        ):
+            await self.core.converse(
+                message, self.project_id, attachments=[str(video)])
+
+        tasks = run.await_args.args[0]
+        self.assertEqual([task.capability for task in tasks], ["media.video"])
+        schedule_watch.assert_not_called()
+
     async def test_background_watch_failure_is_logged_and_noticed(self):
         video = Path(self.temp_dir.name) / "broken.mp4"
         video.write_bytes(b"video")
