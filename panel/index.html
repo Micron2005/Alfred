@@ -434,7 +434,7 @@
   let recording = false, rec = null, recStream = null, cancelled = false, heardSpeech = false, vadTimer = null;
   let handsFree = false;
   const HANDS_FREE_END = /^(that'?s all|bye|goodbye|good night|stop listening)\b/i;
-  const BUSY_STOP_PHRASE = /^\s*(?:please\s+)?(?:stop|cancel|hands off|wait)(?:[\s,]+(?:it|that|this|now|right|there|driving|everything|all|please|alfred|what|you|you're|are|doing))*[\s.,!?]*$/i;
+  const BUSY_STOP_PHRASE = /^\s*(?:(?:wait|please|no|hey|alfred)[\s,!.]+)*(?:(?:stop|cancel|hands off)(?:[\s,]+(?:it|that|this|now|right|there|driving|everything|all|please|alfred|what|you|you're|are|doing))*|wait)[\s.,!?]*$/i;
   async function startListening(auto = false) {
     if (recording) return;
     stopSpeaking();
