@@ -17,7 +17,7 @@ memory writes.
 Endpoints:
     GET  /                    the Micron OS shell if installed, else Alfred's own panel
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
-    POST /api/chat            {"message": str, "project_id": str|null}
+    POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns for the shell's default project as [role, body, unix_time]
     GET  /api/status          machines, projects, notices (undelivered + recent)
     GET  /api/health          liveness for systemd
@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib.util
 import json
 import logging
+import shutil
 import signal
 import threading
 import time
@@ -51,6 +53,7 @@ from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
 from alfred import shell_lock, wsl
+from alfred.speech_text import speakable
 
 log = logging.getLogger("alfred.server")
 SHELL = Path(__file__).parent / "shell" / "index.html"
@@ -68,6 +71,8 @@ MIME_BY_EXT = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
 WALLPAPER = Path("~/.alfred/wallpaper.img").expanduser()
 WALLPAPER_MIME = Path("~/.alfred/wallpaper.mime").expanduser()
 MAX_WALLPAPER_BYTES = 15 * 1024 * 1024
+STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
+TTS_HINT = "install piper on the core, or bring the Pi online with speech.synthesize"
 
 # Chat can legitimately take minutes on CPU inference; systemd and browsers
 # both need to know this is expected, not a hang.
@@ -85,6 +90,9 @@ class Bridge:
         self.join_url: str | None = None   # how other machines reach the bus
         self._door: dict | None = None      # WSL: is Windows forwarding the bus port?
         self._door_at = 0.0
+        self._voice_status_cache: dict | None = None
+        self._voice_status_at = 0.0
+        self._voice_status_lock = threading.Lock()
 
     @property
     def bus_port(self) -> int:
@@ -113,12 +121,13 @@ class Bridge:
         return self.alfred.sight.status()
 
     def chat(self, message: str, project_id: str | None,
-             attachments: list[str] | None = None) -> str:
+             attachments: list[str] | None = None, *,
+             via: str = "text") -> str:
         async def _serialized() -> str:
             async with self._talk_lock:  # one Alfred, one conversation at a time
                 return await self.alfred.converse(
                     message, project_id or self.default_project,
-                    attachments=attachments,
+                    attachments=attachments, via=via,
                 )
 
         future = asyncio.run_coroutine_threadsafe(_serialized(), self.loop)
@@ -136,6 +145,28 @@ class Bridge:
             return {c for c in future.result(timeout=10) if c.startswith("speech.")}
         except Exception:
             return set()
+
+    def voice_status(self) -> dict:
+        now = time.monotonic()
+        with self._voice_status_lock:
+            if (self._voice_status_cache is not None
+                    and now - self._voice_status_at < 30):
+                return dict(self._voice_status_cache)
+            advertised = self.speech_available()
+            self._voice_status_cache = {
+                "stt": (
+                    "speech.transcribe" in advertised
+                    or importlib.util.find_spec("faster_whisper") is not None
+                ),
+                "tts": (
+                    "speech.synthesize" in advertised
+                    or shutil.which("piper") is not None
+                ),
+                "stt_hint": STT_HINT,
+                "tts_hint": TTS_HINT,
+            }
+            self._voice_status_at = now
+            return dict(self._voice_status_cache)
 
     def transcribe(self, audio: bytes, fmt: str) -> str:
         """Household first: if any node offers speech.transcribe (the Pi,
@@ -182,6 +213,8 @@ class Bridge:
         return synth_wav(text)
 
     def status(self) -> dict:
+        voice = self.voice_status()
+
         async def _gather() -> dict:
             nodes = []
             live = await self.alfred.live_workers_by_node()
@@ -220,6 +253,7 @@ class Bridge:
                 "notices": self.alfred.state.undelivered(),
                 "recent_notices": self.alfred.state.recent_notices(),
                 "default_project": self.default_project,
+                "voice": voice,
             }
 
         future = asyncio.run_coroutine_threadsafe(_gather(), self.loop)
@@ -408,11 +442,10 @@ def make_handler(bridge: Bridge):
                     text = (body.get("text") or "").strip()[:2500]
                     if not text:
                         self._json(400, {"error": "no text"}); return
-                    self._send(200, bridge.synthesize(text), "audio/wav")
+                    self._send(200, bridge.synthesize(speakable(text)), "audio/wav")
                 except RuntimeError as exc:
                     self._json(503, {"error": str(exc),
-                        "hint": "install piper on the core, or bring the Pi online "
-                                "with speech.synthesize"})
+                        "hint": TTS_HINT})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
@@ -421,13 +454,22 @@ def make_handler(bridge: Bridge):
                     length = int(self.headers.get("Content-Length", "0"))
                     if length <= 0 or length > 30 * 1024 * 1024:
                         self._json(400, {"error": "audio must be under 30MB"}); return
-                    fmt = "webm" if "webm" in self.headers.get("Content-Type", "") else "ogg"
+                    content_type = self.headers.get("Content-Type", "").lower()
+                    if "webm" in content_type:
+                        fmt = "webm"
+                    elif "ogg" in content_type:
+                        fmt = "ogg"
+                    elif "wav" in content_type:
+                        fmt = "wav"
+                    elif any(kind in content_type for kind in ("mp4", "m4a", "aac")):
+                        fmt = "mp4"
+                    else:
+                        fmt = "webm"
                     text = bridge.transcribe(self.rfile.read(length), fmt)
                     self._json(200, {"text": text})
                 except ImportError:
                     self._json(503, {"error": "no ears anywhere in the household",
-                        "hint": "install faster-whisper on the core, or bring the "
-                                "Pi online with speech.transcribe"})
+                        "hint": STT_HINT})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
@@ -570,9 +612,10 @@ def make_handler(bridge: Bridge):
                             attachments.append(str(resolved))
                     except ValueError:
                         pass  # only inbox files may be attached
+                via = "voice" if payload.get("via") == "voice" else "text"
                 reply = bridge.chat(message, payload.get("project_id"),
-                                    attachments or None)
-                self._json(200, {"reply": reply})
+                                    attachments or None, via=via)
+                self._json(200, {"reply": reply, "spoken": speakable(reply)})
             except Exception as exc:
                 log.exception("chat failed")
                 self._json(500, {"error": str(exc)})

@@ -18,6 +18,13 @@ files, decisions, completed work, problems and next steps. Add a next step with
 “next step: …”; Alfred records verified outcomes and keeps unfinished work
 across restarts.
 
+## Talking to Alfred
+
+Use the talk button on his page to speak; typed and spoken turns share one
+conversation. For local voice support, install `faster-whisper` and `piper-tts`
+with `pip install faster-whisper piper-tts`. Speech recognition and synthesis
+stay on this machine.
+
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
 The desktop is the brain. It hosts the bus (`nats-server`, installed by
