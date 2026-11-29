@@ -138,6 +138,15 @@
   input:focus, textarea.f:focus { outline: none; border-color: var(--brass-dim); }
   input[type=number] { width: 64px; }
   .action { padding: 8px 0; }
+  .mem { padding: 8px 0; border-top: 1px dashed var(--line); font-size: 13.5px; line-height: 1.45; }
+  .mem:first-child { border-top: 0; }
+  .mem .k { color: var(--brass); font-weight: 600; }
+  .mem .sub { color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+  .mem .guess { color: var(--amber); font-size: 11.5px; margin-left: 6px; }
+  .mem .row { margin-top: 5px; }
+  .mem .btn { padding: 2px 9px; font-size: 12px; }
+  .mem textarea.f { min-height: 54px; margin-top: 4px; }
+  .memtabs { display: flex; gap: 6px; margin-bottom: 6px; }
   .action p { margin: 0 0 6px; font-size: 14px; line-height: 1.45; }
   .notice { font-size: 13px; color: var(--dim); padding: 4px 0; line-height: 1.45; }
   .node { padding: 8px 0; border-top: 1px solid var(--line); }
@@ -245,6 +254,12 @@
       <div class="row" style="margin-top:6px"><button class="btn" id="camtoggle">Camera on</button><button class="btn" id="learnbtn">Learn my face</button><button class="btn danger" id="forgetbtn">Forget my face</button></div>
       <video id="campreview" muted playsinline></video>
     </div>
+    <div class="sec">
+      <h3>Memory</h3>
+      <div class="hint">What he remembers about you and what you've been through together. Fix anything that's wrong.</div>
+      <div class="memtabs"><button class="pill on" data-mem="facts">About you</button><button class="pill" data-mem="experiences">Together</button><button class="pill" data-mem="procedures">How-tos</button></div>
+      <div id="memlist"><div class="empty">…</div></div>
+    </div>
     <div class="sec"><h3>Machines <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
       <div class="hint" id="busline"></div><div id="nodes"><div class="empty">connecting…</div></div></div>
     <div class="sec"><h3>Add a machine</h3><div id="join"></div></div>
@@ -259,7 +274,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  let status = null, lastDefaultProject = null, busy = false;
+  let status = null, lastDefaultProject = null, busy = false, lastWatchedNotice = null;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
@@ -550,7 +565,7 @@
 
   // ---- drawer ----
   function toggleDrawer(on) { $("drawer").classList.toggle("on", on); $("scrim").classList.toggle("on", on); }
-  $("draweropen").onclick = () => toggleDrawer(true);
+  $("draweropen").onclick = () => { toggleDrawer(true); loadMemory(); };
   $("drawerclose").onclick = $("scrim").onclick = () => toggleDrawer(false);
   $("needs").onclick = () => toggleDrawer(true);
 
@@ -677,6 +692,68 @@
     if (!notices.length) { box.innerHTML = '<div class="empty">None.</div>'; return; }
     box.innerHTML = notices.slice(-8).map((n) => `<div class="notice">${esc(n.body)}</div>`).join("");
   }
+
+  // ---- memory: inspect and correct what he remembers ----
+  let memory = null, memTab = "facts";
+  const KIND = {watched: "watched", mistake: "mistake", moment: "moment"};
+  async function loadMemory() {
+    try { memory = await api("/api/memory"); renderMemory(); } catch (err) { if (err.message !== "locked") $("memlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  }
+  async function memPost(path, body) {
+    try { memory = await api(path, {method: "POST", body}); renderMemory(); } catch (err) { note(err.message, "err"); }
+  }
+  function renderMemory() {
+    const box = $("memlist");
+    document.querySelectorAll("[data-mem]").forEach((b) => b.classList.toggle("on", b.dataset.mem === memTab));
+    if (!memory) return;
+    const items = memory[memTab] || [];
+    if (!items.length) {
+      box.innerHTML = `<div class="empty">${{facts: "Nothing yet. He learns as you talk.", experiences: "Nothing yet. Watch something with him, or tell him about a mistake.", procedures: "None yet. When a fix is verified, he keeps how it was done."}[memTab]}</div>`;
+      return;
+    }
+    if (memTab === "facts") {
+      box.innerHTML = items.map((f, i) => `<div class="mem" data-i="${i}">
+        <span class="k">${esc(f.key.replace(/_/g, " "))}</span>: <span class="v">${esc(f.value)}</span>${f.confidence === "inferred" ? '<span class="guess">my guess</span>' : ""}
+        <div class="row">${f.confidence === "inferred" ? '<button class="btn" data-act="confirm">That\'s right</button>' : ""}<button class="btn" data-act="edit">Correct</button><button class="btn danger" data-act="forget">Forget</button></div></div>`).join("");
+    } else if (memTab === "experiences") {
+      box.innerHTML = items.map((e, i) => `<div class="mem" data-i="${i}">
+        <span class="k">${esc(e.title)}</span> <span class="tag">${esc(KIND[e.kind] || e.kind)}</span>
+        ${e.summary ? `<div class="sub">${esc(e.summary)}</div>` : ""}
+        ${e.take ? `<div class="sub"><b>His take:</b> ${esc(e.take)}</div>` : ""}
+        ${e.owner_reaction ? `<div class="sub"><b>You said:</b> ${esc(e.owner_reaction)}</div>` : ""}
+        ${(e.lessons || []).length ? `<div class="sub"><b>Lessons:</b> ${e.lessons.map(esc).join(" · ")}</div>` : ""}
+        <div class="row"><button class="btn" data-act="edit">Edit</button><button class="btn danger" data-act="delete">Forget</button></div></div>`).join("");
+    } else {
+      box.innerHTML = items.map((p, i) => `<div class="mem" data-i="${i}">
+        <div><span class="k">Problem:</span> ${esc(p.problem)}</div><div class="sub"><b>Fix:</b> ${esc(p.fix)}</div>
+        ${p.verified_by ? `<div class="sub">Checked: ${esc(p.verified_by)}</div>` : ""}
+        <div class="row"><button class="btn danger" data-act="delete">Forget</button></div></div>`).join("");
+    }
+  }
+  function memEditor(el, fields) {
+    el.querySelector(".row").outerHTML = fields.map(([name, label, value]) =>
+      `<div class="sub">${esc(label)}</div><textarea class="f" data-f="${name}">${esc(value)}</textarea>`).join("")
+      + '<div class="row"><button class="btn primary" data-act="save">Save</button><button class="btn" data-act="cancel">Cancel</button></div>';
+  }
+  $("memlist").onclick = (ev) => {
+    const btn = ev.target.closest("[data-act]"); if (!btn) return;
+    const el = btn.closest(".mem"), item = (memory[memTab] || [])[+el.dataset.i], act = btn.dataset.act;
+    const val = (name) => el.querySelector(`[data-f="${name}"]`).value.trim();
+    if (act === "cancel") return renderMemory();
+    if (memTab === "facts") {
+      if (act === "confirm") memPost("/api/memory/fact", {key: item.key, confirm: true});
+      else if (act === "forget") memPost("/api/memory/fact", {key: item.key, forget: true});
+      else if (act === "edit") memEditor(el, [["value", item.key.replace(/_/g, " "), item.value]]);
+      else if (act === "save") { const v = val("value"); if (v) memPost("/api/memory/fact", {key: item.key, value: v}); }
+    } else if (memTab === "experiences") {
+      if (act === "delete") memPost("/api/memory/experience", {id: item.id, delete: true});
+      else if (act === "edit") memEditor(el, [["title", "Title", item.title], ["summary", "What happened", item.summary || ""], ["take", "His take", item.take || ""],
+        ["owner_reaction", "What you thought", item.owner_reaction || ""], ["lessons", "Lessons (one per line)", (item.lessons || []).join("\n")]]);
+      else if (act === "save") memPost("/api/memory/experience", {id: item.id, title: val("title") || item.title, summary: val("summary"), take: val("take"),
+        owner_reaction: val("owner_reaction"), lessons: val("lessons").split("\n").map((x) => x.trim()).filter(Boolean)});
+    } else if (act === "delete") memPost("/api/memory/procedure", {id: item.id, delete: true});
+  };
+  document.querySelectorAll("[data-mem]").forEach((b) => b.onclick = () => { memTab = b.dataset.mem; renderMemory(); });
 
   // ---- eyes ----
   function renderEyes(eyes) {
@@ -897,6 +974,10 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
+      const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);
+      const lastWatched = watched.length ? Math.max(...watched) : 0;
+      if (lastWatchedNotice !== null && lastWatched > lastWatchedNotice) { await loadHistory(); if ($("drawer").classList.contains("on")) loadMemory(); }
+      lastWatchedNotice = lastWatched;
       renderEyes(status.eyes); renderHands(status.hands); renderVoice(status.voice); renderCamera(status.presence);
       const online = status.nodes.filter((n) => n.online).length;
       $("machines").textContent = `${online} of ${status.nodes.length} online`;
