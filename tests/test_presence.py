@@ -271,6 +271,25 @@ class PresenceTests(unittest.TestCase):
         self.clock.advance(1)
         self.assertEqual(self.presence.status()["unknown_in_view"], 0)
 
+    def test_quick_camera_toggle_does_not_re_greet_the_owner(self):
+        self.enroll_owner()
+        self.presence.set_camera(True)
+        self.matched_frame()
+        arrival = self.matched_frame()
+        self.assertEqual(arrival["greet"], {"absent_s": None})
+        last_seen = self.presence._last_seen
+
+        self.presence.set_camera(False)
+        self.assertFalse(self.presence.owner_here)
+        self.assertEqual(self.presence._last_seen, last_seen)
+        self.clock.advance(10)
+        self.presence.set_camera(True)
+        self.matched_frame()
+        quick_return = self.matched_frame()
+
+        self.assertTrue(quick_return["owner"])
+        self.assertNotIn("greet", quick_return)
+
     def test_camera_off_never_analyzes_and_clears_presence(self):
         self.enroll_owner()
         self.engine.frames = [[face((1.0, 0.0))]]

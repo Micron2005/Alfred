@@ -345,10 +345,11 @@ class Presence:
                 result.append(normalized)
         return result
 
-    def _reset_presence(self) -> None:
+    def _reset_presence(self, *, keep_last_seen: bool = False) -> None:
         self.owner_here = False
         self._owner_since = None
-        self._last_seen = None
+        if not keep_last_seen:
+            self._last_seen = None
         self._consecutive_owner = 0
         self._arrival_previous_seen = None
         self._unknown_in_view = 0
@@ -358,7 +359,7 @@ class Presence:
         self.camera = bool(value)
         self.state.set_setting("camera", "on" if self.camera else "off")
         if not self.camera:
-            self._reset_presence()
+            self._reset_presence(keep_last_seen=True)
             self.cancel_enroll()
 
     def start_enroll(self) -> None:
