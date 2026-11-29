@@ -490,7 +490,9 @@
         setMode("idle");
         if (BUSY_STOP_PHRASE.test(text)) await stopActions();
         else {
-          $("text").value = text; grow();
+          const cur = $("text").value;
+          $("text").value = cur ? cur.replace(/\s+$/, "") + " " + text : text;
+          grow();
           note("Still on the last thing. I've put that in the box; send it when I'm done.");
         }
         return;
