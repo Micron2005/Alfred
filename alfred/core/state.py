@@ -446,12 +446,16 @@ class State:
         project_id: str | None = None,
     ) -> int:
         now = time.time()
+        lessons = [
+            str(x).strip() for x in lessons
+            if isinstance(x, (str, int, float)) and str(x).strip()
+        ][:5]
         cur = self._write(
             "INSERT INTO experiences "
             "(kind,title,summary,take,owner_reaction,lessons,source,project_id,"
             "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (kind, title, summary, take, owner_reaction,
-             json.dumps(list(lessons), ensure_ascii=False), source, project_id,
+             json.dumps(lessons, ensure_ascii=False), source, project_id,
              now, now),
         )
         return int(cur.lastrowid)
@@ -471,6 +475,10 @@ class State:
             lessons = fields["lessons"]
             if not isinstance(lessons, (list, tuple)):
                 raise ValueError("lessons must be a list")
+            lessons = [
+                str(x).strip() for x in lessons
+                if isinstance(x, (str, int, float)) and str(x).strip()
+            ][:5]
             if append:
                 combined = list(current["lessons"])
                 seen = {str(item).casefold() for item in combined}
@@ -479,8 +487,8 @@ class State:
                     if value.casefold() not in seen:
                         combined.append(value)
                         seen.add(value.casefold())
-                lessons = combined
-            fields["lessons"] = json.dumps(list(lessons), ensure_ascii=False)
+                lessons = combined[:5]
+            fields["lessons"] = json.dumps(lessons, ensure_ascii=False)
 
         if append and "owner_reaction" in fields:
             reaction = str(fields["owner_reaction"] or "").strip()

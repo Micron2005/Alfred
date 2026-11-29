@@ -82,6 +82,18 @@ class StateMemoryTests(unittest.TestCase):
         )
         self.assertEqual(self.state.find_experiences("the and with"), [])
 
+    def test_experience_lessons_keep_only_clean_scalar_values(self):
+        lessons = [["nested"], {"a": 1}, " ok ", 3]
+        experience_id = self.state.add_experience(
+            "moment", "A lesson", lessons=lessons)
+        self.assertEqual(
+            self.state.experience(experience_id)["lessons"], ["ok", "3"])
+
+        self.assertTrue(self.state.update_experience(
+            experience_id, lessons=lessons))
+        self.assertEqual(
+            self.state.experience(experience_id)["lessons"], ["ok", "3"])
+
     def test_procedure_dedupe_and_search_only_problem_and_fix(self):
         project_id = self.state.create_project("Memory tests")
         first = self.state.add_procedure(
