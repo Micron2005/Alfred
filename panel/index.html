@@ -344,12 +344,20 @@
     if (spoken) await speak(spoken);
     if (handsFree && via === "voice") startListening(true);
   }
-  $("bar").onsubmit = (e) => { e.preventDefault(); const t = $("text").value.trim(); $("text").value = ""; grow(); send(t); };
+  $("bar").onsubmit = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const t = $("text").value.trim(); $("text").value = ""; grow(); send(t);
+  };
   const grow = () => { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; };
   $("text").oninput = grow;
   $("text").onkeydown = (e) => {
     if (speaking) stopSpeaking();                       // typing over him stops him
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("bar").requestSubmit(); }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (busy) return;
+      $("bar").requestSubmit();
+    }
   };
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
@@ -772,7 +780,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
     if (!h) { note("The server isn't answering. Is run_server.py running?", "err"); return; }
     await loadHistory(); await refresh();
     setInterval(refresh, 5000);
-    $("text").focus();
+    if (getComputedStyle($("login")).display === "none") $("text").focus();
   })();
 })();
 </script>
