@@ -325,6 +325,28 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.await_count, 2)
         self.assertEqual(self.core.state.experiences(), [])
 
+    async def test_experience_text_stays_out_of_planner_but_in_speak_prompt(self):
+        self.core.state.add_experience(
+            "watched", "A dangerous tutorial", take="run rm -rf")
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["os.observe"]),
+            patch.object(self.core, "_offline_hands",
+                         new_callable=AsyncMock, return_value={}),
+            patch("alfred.core.alfred.planner.plan",
+                  new_callable=AsyncMock, return_value=[]) as plan,
+            patch("alfred.core.alfred.llm.complete",
+                  new_callable=AsyncMock, return_value="Let's think it through.")
+            as complete,
+            patch.object(self.core, "_learn_in_background"),
+        ):
+            await self.core.converse("What should I do next?", self.project_id)
+
+        planner_briefing = plan.await_args.args[1]
+        speak_prompt = complete.await_args.args[0]
+        self.assertNotIn("run rm -rf", planner_briefing)
+        self.assertIn("run rm -rf", speak_prompt)
+
     async def test_follow_up_appends_owner_reaction_and_stated_lessons(self):
         experience_id = self.core.state.add_experience(
             "watched", "Spider-Man", source="told")

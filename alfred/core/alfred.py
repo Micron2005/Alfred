@@ -385,11 +385,16 @@ class Alfred:
     def _conversation_briefing(
         self, project_id: str | None, base: str | None = None, *,
         message: str = "", include_pending: bool = True,
+        for_planner: bool = False,
     ) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
             self.state.briefing(project_id) if project_id else "")
+        memory_briefing = (
+            self.memory.procedures_briefing(message, project_id)
+            if for_planner else self.memory.briefing(message, project_id)
+        )
         for part in (
-            self._owner_briefing(), self.memory.briefing(message, project_id),
+            self._owner_briefing(), memory_briefing,
             self.sight.briefing(),
             self.presence.briefing(), self.hands.briefing(),
         ):
@@ -545,8 +550,10 @@ class Alfred:
         elif self._might_need_work(message):
             available = await self._network_capabilities()
             offline = await self._offline_hands(available)
+            planner_briefing, _ = self._conversation_briefing(
+                project_id, message=message, for_planner=True)
             tasks = await planner.plan(
-                message, briefing, self.cfg, project_id,
+                message, planner_briefing, self.cfg, project_id,
                 available=sorted(set(available) | set(offline)),
                 recent_conversation=recent,
             )
@@ -940,8 +947,10 @@ class Alfred:
         planner_request = f"Next step for this project: {step_body}"
         available = await self._network_capabilities()
         offline = await self._offline_hands(available)
+        planner_briefing, _ = self._conversation_briefing(
+            pid, base=brief, message=memory_query, for_planner=True)
         tasks = await planner.plan(
-            planner_request, briefing, self.cfg, pid,
+            planner_request, planner_briefing, self.cfg, pid,
             available=sorted(set(available) | set(offline)),
             recent_conversation=recent,
             strict=True,
