@@ -801,7 +801,7 @@
   $("learnbtn").onclick = async () => {
     try {
       if (!(cam && cam.camera)) await setCamera(true, true);
-      const p = await api("/api/presence/enroll", {method: "POST", body: {}}); if (status) status.presence = p; renderCamera(p);
+      const p = await api("/api/presence/enroll", {method: "POST", body: {client: CLIENT_ID}}); if (status) status.presence = p; renderCamera(p);
       toggleDrawer(false); note("Look at the camera for a few seconds. Just you in the frame.");
     } catch (err) { note(err.message, "err"); }
   };

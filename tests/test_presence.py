@@ -169,6 +169,23 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(result["enroll"]["active"])
         self.assertIsNone(self.presence.status()["enrolling"])
 
+    def test_command_enrollment_waits_for_a_single_face_before_binding(self):
+        self.presence.set_camera(True)
+        self.presence.command("learn my face")
+
+        empty = self.presence.observe_faces([], client="panel-b")
+        self.assertEqual(empty["enroll"]["reason"], "no face")
+        self.assertFalse(self.presence._enrollment["client_bound"])
+
+        first = self.presence.observe_faces(
+            [face((1.0, 0.0))], client="panel-a")
+        other = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-b")
+
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
+        self.assertEqual(other["enroll"]["have"], 1)
+
     def test_status_timeout_is_reported_on_the_next_observed_frame(self):
         self.presence.set_camera(True)
         self.presence.start_enroll()
@@ -625,6 +642,38 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(first["enroll"]["have"], 1)
         self.assertEqual(second["enroll"]["have"], 2)
         self.assertEqual(other["enroll"]["reason"], "another camera")
+
+    def test_enrollment_endpoint_binds_to_the_starting_panel(self):
+        self.core.presence.enroll_samples = 2
+        self.engine.frames = [
+            [],
+            [face((1.0, 0.0))],
+            [face((1.0, 0.0))],
+            [face((1.0, 0.0))],
+        ]
+        start_code, started = self.post_json(
+            "/api/presence/enroll", {"client": "panel-a"})
+        image = base64.b64encode(b"jpeg").decode()
+
+        b_empty_code, b_empty = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-b"})
+        b_clear_code, b_clear = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-b"})
+        a_first_code, a_first = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-a"})
+        a_second_code, a_second = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-a"})
+
+        self.assertEqual(start_code, 200)
+        self.assertEqual(started["enrolling"]["have"], 0)
+        self.assertEqual(
+            (b_empty_code, b_clear_code, a_first_code, a_second_code),
+            (200, 200, 200, 200),
+        )
+        self.assertEqual(b_empty["enroll"]["reason"], "another camera")
+        self.assertEqual(b_clear["enroll"]["have"], 0)
+        self.assertEqual(a_first["enroll"]["have"], 1)
+        self.assertTrue(a_second["enrolled"])
 
     def test_frame_endpoint_rejects_oversized_and_unauthorized_requests(self):
         oversized = json.dumps({

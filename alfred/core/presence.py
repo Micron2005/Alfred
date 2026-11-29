@@ -364,12 +364,12 @@ class Presence:
             self._reset_presence(keep_last_seen=True)
             self.cancel_enroll()
 
-    def start_enroll(self) -> None:
+    def start_enroll(self, client: str | None = None) -> None:
         self._pending_enroll_result = None
         self._enroll_timed_out = False
         self._enrollment = {
             "started": self.clock(), "features": [],
-            "client": None, "client_bound": False,
+            "client": client, "client_bound": client is not None,
         }
 
     def cancel_enroll(self) -> None:
@@ -433,8 +433,9 @@ class Presence:
         if not self._enrollment:
             return
         if not self._enrollment["client_bound"]:
-            self._enrollment["client"] = client
-            self._enrollment["client_bound"] = True
+            if len(faces) == 1:
+                self._enrollment["client"] = client
+                self._enrollment["client_bound"] = True
         elif self._enrollment["client"] != client:
             result["enroll"] = {
                 "active": True,

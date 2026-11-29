@@ -160,12 +160,13 @@ class Bridge:
 
         return self._presence_call(_set)
 
-    def enroll_presence(self, cancel: bool = False) -> dict:
+    def enroll_presence(self, cancel: bool = False,
+                        client: str | None = None) -> dict:
         def _enroll() -> dict:
             if cancel:
                 self.alfred.presence.cancel_enroll()
             else:
-                self.alfred.presence.start_enroll()
+                self.alfred.presence.start_enroll(client)
             return self.alfred.presence.status()
 
         return self._presence_call(_enroll)
@@ -562,7 +563,12 @@ def make_handler(bridge: Bridge):
                     if not isinstance(cancel, bool):
                         self._json(400, {"error": "cancel must be a boolean"})
                         return
-                    self._json(200, bridge.enroll_presence(cancel))
+                    client = payload.get("client")
+                    if not isinstance(client, str):
+                        client = None
+                    else:
+                        client = client[:64]
+                    self._json(200, bridge.enroll_presence(cancel, client))
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
