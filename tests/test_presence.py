@@ -660,9 +660,9 @@ class PresenceHTTPTests(unittest.TestCase):
         self.core.presence.enroll_samples = 2
         self.engine.frames = [
             [],
-            [face((1.0, 0.0))],
-            [face((1.0, 0.0))],
-            [face((1.0, 0.0))],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
         ]
         start_code, started = self.post_json(
             "/api/presence/enroll", {"client": "panel-a"})
