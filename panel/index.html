@@ -444,11 +444,11 @@
     cancelled = false; heardSpeech = false; recording = true;
     rec.start(250);
     $("talk").classList.add("rec"); setMode("listening");
-    const started = Date.now(); let floor = 0, samples = 0, quietSince = 0;
+    const started = Date.now(); let floor = Infinity, samples = 0, quietSince = 0;
     vadTimer = setInterval(() => {
       const v = rmsOf(an), now = Date.now();
-      if (now - started < 350) { floor += v; samples++; return; }
-      const thresh = Math.max(0.018, (floor / Math.max(1, samples)) * 3);
+      if (now - started < 350) { floor = Math.min(floor, v); samples++; return; }
+      const thresh = Math.max(0.018, (samples ? floor : 0) * 3);
       if (v > thresh) { heardSpeech = true; quietSince = 0; }
       else if (heardSpeech && !quietSince) quietSince = now;
       if (heardSpeech && quietSince && now - quietSince > 1300) finishListening();
@@ -469,7 +469,7 @@
   }
   async function onRecorded(blob, auto) {
     teardownMic();
-    if (cancelled || !heardSpeech) { setMode("idle"); return; }
+    if (cancelled || (auto && !heardSpeech)) { setMode("idle"); return; }
     setMode("thinking");
     try {
       const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
