@@ -187,7 +187,55 @@ class OpenCVFaceEngine:
         self._models_ready = True
         self._error = None
 
+    @staticmethod
+    def jpeg_dimensions(jpeg: bytes) -> tuple[int, int]:
+        if not jpeg.startswith(b"\xff\xd8"):
+            raise ValueError("Not a JPEG frame")
+
+        offset = 2
+        while offset < len(jpeg):
+            if jpeg[offset] != 0xFF:
+                raise ValueError("Malformed JPEG marker")
+            while offset < len(jpeg) and jpeg[offset] == 0xFF:
+                offset += 1
+            if offset >= len(jpeg):
+                break
+
+            marker = jpeg[offset]
+            offset += 1
+            if marker in {0xD8, 0x01, *range(0xD0, 0xD8)}:
+                continue
+            if marker in {0xD9, 0xDA}:
+                break
+            if offset + 2 > len(jpeg):
+                raise ValueError("Truncated JPEG segment")
+
+            segment_length = int.from_bytes(jpeg[offset:offset + 2], "big")
+            if segment_length < 2 or offset + segment_length > len(jpeg):
+                raise ValueError("Malformed JPEG segment length")
+            if marker in {0xC0, 0xC1, 0xC2}:
+                if segment_length < 8:
+                    raise ValueError("Truncated JPEG frame header")
+                height = int.from_bytes(jpeg[offset + 3:offset + 5], "big")
+                width = int.from_bytes(jpeg[offset + 5:offset + 7], "big")
+                if width == 0 or height == 0:
+                    raise ValueError("Invalid JPEG dimensions")
+                return width, height
+            offset += segment_length
+
+        raise ValueError("JPEG frame has no supported SOF marker")
+
     def analyze(self, jpeg: bytes) -> list[Face]:
+        try:
+            width, height = self.jpeg_dimensions(jpeg)
+        except ValueError:
+            return []
+        if (
+            width > 8192
+            or height > 8192
+            or width * height > 4096 * 4096
+        ):
+            return []
         if not self.available:
             raise RuntimeError(self.hint)
         self._ensure_models()

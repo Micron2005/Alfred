@@ -8,16 +8,17 @@ import unittest
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 
 import run_server
 from alfred.bus.local import LocalBus
 from alfred.core.alfred import Alfred
-from alfred.core.presence import Face, Presence
+from alfred.core.presence import Face, OpenCVFaceEngine, Presence
 from alfred.core.state import State
 
 
@@ -52,6 +53,38 @@ def feature(*values):
 
 def face(values, score=0.99):
     return Face(score, feature(*values), (0.0, 0.0, 10.0, 10.0))
+
+
+class JpegHeaderTests(unittest.TestCase):
+    @staticmethod
+    def jpeg_header(width, height):
+        return (
+            b"\xff\xd8\xff\xc0\x00\x08\x08"
+            + height.to_bytes(2, "big")
+            + width.to_bytes(2, "big")
+            + b"\x01\xff\xd9"
+        )
+
+    def test_normal_jpeg_header_dimensions_are_accepted(self):
+        self.assertEqual(
+            OpenCVFaceEngine.jpeg_dimensions(self.jpeg_header(640, 480)),
+            (640, 480),
+        )
+
+    def test_oversized_header_is_rejected_before_imdecode(self):
+        engine = OpenCVFaceEngine.__new__(OpenCVFaceEngine)
+        decoder = Mock()
+        engine._cv2 = SimpleNamespace(imdecode=decoder)
+        engine._np = None
+        engine._detector = None
+        engine._recognizer = None
+
+        for width, height in ((8193, 1), (4096, 4097)):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(
+                    engine.analyze(self.jpeg_header(width, height)), [])
+
+        decoder.assert_not_called()
 
 
 class PresenceTests(unittest.TestCase):
