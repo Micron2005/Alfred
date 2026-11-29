@@ -28,6 +28,10 @@ class SplitSpokenTests(unittest.TestCase):
         reply = "# Hello **there**."
         self.assertEqual(split_spoken(reply), (reply, "Hello there."))
 
+    def test_split_spoken_ignores_marker_inside_fenced_code(self):
+        reply = "A short reply.\n\n```yaml\nkey: value\n---\nother: value\n```"
+        self.assertEqual(split_spoken(reply)[0], reply)
+
     def test_split_spoken_with_empty_head_limits_spoken_text(self):
         reply = "---\nFirst sentence. Second question? Third sentence!"
         self.assertEqual(

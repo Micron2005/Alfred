@@ -24,7 +24,16 @@ def speakable(text: str) -> str:
 
 def split_spoken(reply: str) -> tuple[str, str]:
     lines = reply.splitlines()
-    marker = next((i for i, line in enumerate(lines) if line.strip() == "---"), None)
+    marker = None
+    in_fence = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and stripped == "---":
+            marker = i
+            break
     if marker is None:
         return reply, speakable(reply)
 
