@@ -14,7 +14,7 @@ pypdf>=4.2
 # Raspberry Pi (hw.*)
 paho-mqtt>=1.6
 
-# Voice (desktop only): local ears and mouth
+# Optional voice (desktop only): pip install faster-whisper piper-tts
 faster-whisper>=1.0
 sounddevice>=0.4
 numpy>=1.26

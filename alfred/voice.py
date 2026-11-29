@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+from alfred.speech_text import speakable
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger("alfred.voice")
 
@@ -66,6 +69,7 @@ class Ears:
 
         Returns float32 mono at 16kHz, or None if nothing was said.
         """
+        import numpy as np
         import sounddevice as sd
 
         frame_len = int(SAMPLE_RATE * FRAME_MS / 1000)
@@ -122,27 +126,6 @@ def _find_player() -> list[str] | None:
     if shutil.which("ffplay"):
         return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
     return None
-
-
-def speakable(text: str) -> str:
-    """What Alfred says aloud is not identical to what he prints.
-
-    Code blocks are unreadable as speech; markdown furniture is noise. The
-    screen keeps the full reply — this is only the spoken rendition.
-    """
-    out = text
-    n_blocks = len(re.findall(r"```", out)) // 2
-    out = re.sub(r"```.*?```", " The code is on screen. ", out, flags=re.DOTALL)
-    out = re.sub(r"`([^`]*)`", r"\1", out)
-    out = re.sub(r"^#+\s*", "", out, flags=re.MULTILINE)
-    out = re.sub(r"[*_]{1,3}([^*_]+)[*_]{1,3}", r"\1", out)
-    out = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", out)          # links -> text
-    out = re.sub(r"^\s*[-•]\s*", "", out, flags=re.MULTILINE)   # bullets
-    out = re.sub(r"file://\S+", "a file on disk", out)
-    out = re.sub(r"\s+", " ", out).strip()
-    if n_blocks > 1:
-        out = out.replace(" The code is on screen. ", " ", n_blocks - 1)
-    return out
 
 
 class Mouth:

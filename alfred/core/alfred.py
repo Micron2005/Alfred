@@ -34,6 +34,7 @@ from alfred.core.hands import Hands
 from alfred.core.sight import Sight
 from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
+from alfred.speech_text import split_spoken
 from alfred.worker.handlers import registered_capabilities
 
 log = logging.getLogger("alfred.core")
@@ -44,6 +45,13 @@ STALE_PROJECT_DAYS = 7
 # Capabilities that change the owner's machine or touch his desktop: parked
 # for approval, never dispatched on Alfred's say-so.
 GATED = frozenset({"os.apply", "ui.act"})
+VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
+               "Talk the way you would face to face: natural spoken sentences, usually "
+               "one to three. No lists, headings, code, links, file paths or symbols; "
+               "say numbers the way people say them. If the real answer needs something "
+               "long, such as code, a table or a document, say the gist in a sentence "
+               "or two, then a line containing only ---, then the full detail for the "
+               "screen.")
 
 
 def hands_outcome(result: TaskResult) -> str:
@@ -362,26 +370,28 @@ class Alfred:
         return briefing, pending
 
     async def converse(self, message: str, project_id: str | None = None,
-                       attachments: list[str] | None = None) -> str:
+                       attachments: list[str] | None = None, *,
+                       via: str = "text") -> str:
         self._asked_at = time.time()
         switched = self.sight.command(message) or self.hands.command(message)
         if switched:
-            self._remember(message, switched, [], project_id)
+            self._remember(message, switched, [], project_id, via=via)
             return switched
         self._talking = True
         try:
             pending = self.state.undelivered()
-            command = await self._project_command(message, project_id)
+            command = await self._project_command(message, project_id, via=via)
             if command is not None:
                 reply, project_id_used = command
-                self._remember(message, reply, pending, project_id_used)
+                self._remember(message, reply, pending, project_id_used, via=via)
                 return reply
-            return await self._converse(message, project_id, attachments)
+            return await self._converse(message, project_id, attachments, via=via)
         finally:
             self._talking = False
 
     async def _converse(self, message: str, project_id: str | None,
-                        attachments: list[str] | None) -> str:
+                        attachments: list[str] | None, *,
+                        via: str = "text") -> str:
         recent = self._recent_conversation(project_id)
         briefing, pending = self._conversation_briefing(project_id)
 
@@ -392,8 +402,9 @@ class Alfred:
         elif self._asks_about_own_screen(message):
             # A fresh look beats a twenty-second-old glance, and the owner's
             # own screen never goes through the planner or a worker.
-            reply = await self._speak(message, briefing, recent, [await self._fresh_look(message)])
-            self._remember(message, reply, pending, project_id)
+            reply = await self._speak_via(
+                message, briefing, recent, [await self._fresh_look(message)], via)
+            self._remember(message, reply, pending, project_id, via=via)
             return reply
         elif self._might_need_work(message):
             available = await self._network_capabilities()
@@ -408,8 +419,8 @@ class Alfred:
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
-            reply = await self._speak(message, briefing, recent, [])
-            self._remember(message, reply, pending, project_id)
+            reply = await self._speak_via(message, briefing, recent, [], via)
+            self._remember(message, reply, pending, project_id, via=via)
             self._learn_in_background(message)
             return reply
 
@@ -417,8 +428,8 @@ class Alfred:
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
         reply = await self._speak_and_attach(
-            message, tasks, records, checked, briefing, recent)
-        self._remember(message, reply, pending, project_id)
+            message, tasks, records, checked, briefing, recent, via=via)
+        self._remember(message, reply, pending, project_id, via=via)
         self._learn_in_background(message)
         return reply
 
@@ -451,12 +462,21 @@ class Alfred:
     async def _speak_and_attach(
         self, message: str, tasks: list[Task],
         records: list[tuple[Task, TaskResult, str]], checked: list[str],
-        briefing: str, recent: str,
+        briefing: str, recent: str, *, via: str = "text",
     ) -> str:
-        reply = await self._speak(message, briefing, recent, checked)
+        reply = await self._speak_via(message, briefing, recent, checked, via)
         results = {task.id: result for task, result, _ in records}
         reply = self._attach_deliverables(reply, tasks, results, self.local_worker_id)
         return reply
+
+    async def _speak_via(
+        self, message: str, briefing: str, recent: str,
+        findings: list[str], via: str,
+    ) -> str:
+        if via == "voice":
+            return await self._speak(
+                message, briefing, recent, findings, via="voice")
+        return await self._speak(message, briefing, recent, findings)
 
     def _current_project_id(self, project_id: str | None) -> str | None:
         for candidate in (project_id, self.active_project):
@@ -480,7 +500,7 @@ class Alfred:
         ]
 
     async def _project_command(
-        self, message: str, project_id: str | None,
+        self, message: str, project_id: str | None, *, via: str = "text",
     ) -> tuple[str, str | None] | None:
         command = message.strip()
         command = re.sub(r"^alfred(?:,\s*|\s+)", "", command, flags=re.IGNORECASE)
@@ -492,13 +512,13 @@ class Alfred:
             r"(?:(?:working\s+on|on|with)\s+(?:project\s+)?|project\s+)(.+)",
             plain, re.IGNORECASE)
         if resume:
-            return await self._resume(resume.group(1).strip(), current_pid)
+            return await self._resume(resume.group(1).strip(), current_pid, via=via)
         resume = re.fullmatch(
             r"let(?:'|’)s continue working on\s+(.+)", plain, re.IGNORECASE)
         if resume:
-            return await self._resume(resume.group(1).strip(), current_pid)
+            return await self._resume(resume.group(1).strip(), current_pid, via=via)
         if re.fullmatch(r"continue working", plain, re.IGNORECASE):
-            return await self._resume("", current_pid)
+            return await self._resume("", current_pid, via=via)
 
         implicit_resume = re.fullmatch(r"(?:continue|resume)\s+(.+)", plain,
                                        re.IGNORECASE)
@@ -511,7 +531,7 @@ class Alfred:
                 candidates = self._project_candidates(name)
                 if ((project and project["status"] == "active")
                         or len(candidates) > 1):
-                    return await self._resume(name, current_pid)
+                    return await self._resume(name, current_pid, via=via)
 
         where_status = re.fullmatch(
             r"where did we leave off"
@@ -519,7 +539,7 @@ class Alfred:
             plain, re.IGNORECASE)
         if where_status:
             return await self._project_status(
-                (where_status.group(1) or "").strip(), current_pid)
+                (where_status.group(1) or "").strip(), current_pid, via=via)
 
         what_status = re.fullmatch(
             r"what(?:'|’)s the status"
@@ -533,7 +553,7 @@ class Alfred:
                 project = self.state.find_project(name)
                 if not project or project["status"] != "active":
                     return None
-            return await self._project_status(name, current_pid)
+            return await self._project_status(name, current_pid, via=via)
 
         next_step = re.fullmatch(r"(?:add\s+)?next step\s*:\s*(.+)", command,
                                  re.IGNORECASE | re.DOTALL)
@@ -616,7 +636,7 @@ class Alfred:
         return "Which project should I use? " + self._active_project_listing()
 
     async def _project_status(
-        self, name: str, fallback_pid: str | None,
+        self, name: str, fallback_pid: str | None, *, via: str = "text",
     ) -> tuple[str, str | None]:
         query = name or fallback_pid
         project = self.state.find_project(query) if query else None
@@ -636,15 +656,15 @@ class Alfred:
         brief = self.state.resume_brief(project["id"])
         briefing, _ = self._conversation_briefing(project["id"], base=brief)
         recent = self._recent_conversation(project["id"])
-        reply = await self._speak(
+        reply = await self._speak_via(
             f"Summarize the current status of {project['name']} from the project brief. "
             "Take no action.",
-            briefing, recent, [],
+            briefing, recent, [], via,
         )
         return reply, project["id"]
 
     async def _resume(
-        self, name: str, fallback_pid: str | None,
+        self, name: str, fallback_pid: str | None, *, via: str = "text",
     ) -> tuple[str, str | None]:
         query = name or fallback_pid
         project = self.state.find_project(query) if query else None
@@ -669,9 +689,9 @@ class Alfred:
         briefing, _ = self._conversation_briefing(pid, base=brief)
         recent = self._recent_conversation(pid)
         if not next_steps:
-            reply = await self._speak(
+            reply = await self._speak_via(
                 "Summarize this project briefly and ask what the next step should be.",
-                briefing, recent, [],
+                briefing, recent, [], via,
             )
             return reply, pid
 
@@ -687,10 +707,10 @@ class Alfred:
         )
         if not tasks:
             self.state.log_step(pid, "note", f"could not plan step: {step_body}")
-            reply = await self._speak(
+            reply = await self._speak_via(
                 f"The next step is {step_body!r}, but I couldn't plan it. Explain that "
                 "and ask for a more specific step.",
-                briefing, recent, [],
+                briefing, recent, [], via,
             )
             return reply, pid
 
@@ -760,7 +780,7 @@ class Alfred:
             state_line += " No open next step remains."
         checked.append(state_line)
         reply = await self._speak_and_attach(
-            step_body, tasks, records, checked, briefing, recent)
+            step_body, tasks, records, checked, briefing, recent, via=via)
         return reply, pid
 
     def _asks_about_own_screen(self, message: str) -> bool:
@@ -813,7 +833,7 @@ class Alfred:
         return reply if not extra else reply.rstrip() + "\n\n" + "\n\n".join(extra)
 
     async def _speak(self, message: str, briefing: str, recent: str,
-                     findings: list[str]) -> str:
+                     findings: list[str], *, via: str = "text") -> str:
         """The only place in the entire system that produces user-facing text.
 
         Workers return artifacts. Alfred does all the narrating. That is the
@@ -846,12 +866,18 @@ class Alfred:
                 "If the intended action or item is unclear, ask one specific question "
                 "rather than guessing."
             )
+        if via == "voice":
+            prompt += "\n\n" + VOICE_STYLE
         return await llm.complete(prompt, self.cfg, system=self.persona, timeout=600)
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
-                  project_id: str | None) -> None:
-        self.state.log_turn("User", message, project_id, at=self._asked_at)
-        self.state.log_turn("Alfred", reply, project_id)
+                  project_id: str | None, via: str = "text") -> None:
+        self.state.log_turn(
+            "User", message, project_id, at=self._asked_at,
+            via=via if via == "voice" else None,
+        )
+        logged_reply = split_spoken(reply)[0] if via == "voice" else reply
+        self.state.log_turn("Alfred", logged_reply, project_id)
         self.state.mark_delivered([n["id"] for n in delivered])
 
     def _learn_in_background(self, message: str) -> None:

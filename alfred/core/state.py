@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS facts (
 
 CREATE TABLE IF NOT EXISTS conversation (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id TEXT, role TEXT NOT NULL, body TEXT NOT NULL, at REAL);
+    project_id TEXT, role TEXT NOT NULL, body TEXT NOT NULL, at REAL, via TEXT);
 
 CREATE TABLE IF NOT EXISTS nodes (
     node_id TEXT PRIMARY KEY, name TEXT, hostname TEXT, profile TEXT,
@@ -104,6 +104,11 @@ class State:
         }
         if "root" not in project_columns:
             self.db.execute("ALTER TABLE projects ADD COLUMN root TEXT")
+        conversation_columns = {
+            row["name"] for row in self.db.execute("PRAGMA table_info(conversation)")
+        }
+        if "via" not in conversation_columns:
+            self.db.execute("ALTER TABLE conversation ADD COLUMN via TEXT")
         self.db.commit()
 
     def _write(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
@@ -366,9 +371,11 @@ class State:
     # ---- persisted conversation -----------------------------------------
 
     def log_turn(self, role: str, body: str, project_id: str | None = None,
-                 at: float | None = None) -> None:
-        self._write("INSERT INTO conversation (project_id,role,body,at) VALUES (?,?,?,?)",
-                    (project_id, role, body[:4000], at or time.time()))
+                 at: float | None = None, via: str | None = None) -> None:
+        self._write(
+            "INSERT INTO conversation (project_id,role,body,at,via) VALUES (?,?,?,?,?)",
+            (project_id, role, body[:4000], at or time.time(), via),
+        )
 
     def recent_turns(self, project_id: str | None, limit: int = 6) -> list[tuple[str, str]]:
         rows = self.db.execute(
@@ -377,11 +384,11 @@ class State:
         return [(r["role"], r["body"]) for r in reversed(rows)]
 
     def recent_turns_at(self, project_id: str | None,
-                        limit: int = 40) -> list[tuple[str, str, float]]:
+                        limit: int = 40) -> list[tuple[str, str, float, str | None]]:
         rows = self.db.execute(
-            "SELECT role, body, at FROM conversation WHERE project_id IS ? "
+            "SELECT role, body, at, via FROM conversation WHERE project_id IS ? "
             "ORDER BY id DESC LIMIT ?", (project_id, limit)).fetchall()
-        return [(r["role"], r["body"], r["at"]) for r in reversed(rows)]
+        return [(r["role"], r["body"], r["at"], r["via"]) for r in reversed(rows)]
 
     # ---- pending actions (owner approval gate for os.apply) --------------
 
