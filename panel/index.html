@@ -420,8 +420,10 @@
   // ---- voice in: click, speak, pause; he notices when you stop ----
   let recording = false, rec = null, recStream = null, cancelled = false, heardSpeech = false, vadTimer = null;
   let handsFree = false;
+  const HANDS_FREE_END = /^(that'?s all|bye|goodbye|good night|stop listening)\b/i;
+  const BUSY_STOP_PHRASE = /^\s*(stop|stop it|stop that|cancel|cancel that|hands off|wait)\b/i;
   async function startListening(auto = false) {
-    if (busy || recording) return;
+    if (recording) return;
     stopSpeaking();
     if (!navigator.mediaDevices || !window.MediaRecorder) {
       note("The microphone only works on this desktop's own page (127.0.0.1 or localhost)."); setHandsFree(false); return;
@@ -476,7 +478,16 @@
       if (!res.ok) { setMode("idle"); note("I can't hear yet. " + (d.hint || d.error || "")); setHandsFree(false); return; }
       const text = (d.text || "").trim();
       if (!text) { setMode("idle"); note("Sorry, I didn't catch that."); if (handsFree) startListening(true); return; }
-      if (handsFree && /^(that'?s all|bye|goodbye|good night|stop listening)\b/i.test(text)) setHandsFree(false);
+      if (busy) {
+        setMode("idle");
+        if (BUSY_STOP_PHRASE.test(text)) await stopActions();
+        else {
+          $("text").value = text; grow();
+          note("Still on the last thing. I've put that in the box; send it when I'm done.");
+        }
+        return;
+      }
+      if (handsFree && HANDS_FREE_END.test(text)) setHandsFree(false);
       setMode("idle");
       await send(text, "voice");
     } catch (err) { setMode("idle"); note("I couldn't make that out: " + err.message, "err"); }
