@@ -454,9 +454,11 @@ class Presence:
             self._enrollment["features"].append(feature)
         features = self._enrollment["features"]
         if len(features) >= self.enroll_samples:
-            self.state.forget_faces("owner")
-            for embedding in features[:self.enroll_samples]:
-                self.state.add_face("owner", embedding.tobytes())
+            self.state.replace_faces(
+                "owner",
+                [embedding.tobytes()
+                 for embedding in features[:self.enroll_samples]],
+            )
             self.cancel_enroll()
             result["enrolled"] = True
             return

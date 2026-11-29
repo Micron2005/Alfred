@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import math
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -183,6 +184,16 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(other["enroll"]["reason"], "another camera")
         self.assertEqual(other["enroll"]["have"], 1)
         self.assertTrue(second["enrolled"])
+
+    def test_replace_faces_rolls_back_on_a_failing_insert(self):
+        self.enroll_owner((0.0, 1.0))
+        old_embeddings = self.state.face_embeddings("owner")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.state.replace_faces(
+                "owner", [feature(1.0, 0.0).tobytes(), None])
+
+        self.assertEqual(self.state.face_embeddings("owner"), old_embeddings)
 
     def test_owner_match_uses_cosine_threshold_inclusive_boundary(self):
         self.enroll_owner()
