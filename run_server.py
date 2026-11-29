@@ -136,13 +136,14 @@ class Bridge:
         future = asyncio.run_coroutine_threadsafe(_call(), self.loop)
         return future.result(timeout=CHAT_TIMEOUT_S)
 
-    def presence_frame(self, jpeg: bytes, project_id: str | None) -> dict:
+    def presence_frame(self, jpeg: bytes, project_id: str | None,
+                       client: str | None = None) -> dict:
         if not self._presence_frame_lock.acquire(blocking=False):
             return {"busy": True}
         try:
             future = asyncio.run_coroutine_threadsafe(
                 self.alfred.presence_frame(
-                    jpeg, project_id or self.default_project),
+                    jpeg, project_id or self.default_project, client),
                 self.loop,
             )
             return future.result(timeout=CHAT_TIMEOUT_S)
@@ -503,8 +504,13 @@ def make_handler(bridge: Bridge):
                     if len(jpeg) > MAX_PRESENCE_FRAME_BYTES:
                         self._json(413, {"error": "frame must be under 2MB"})
                         return
+                    client = payload.get("client")
+                    if not isinstance(client, str):
+                        client = None
+                    else:
+                        client = client[:64]
                     result = bridge.presence_frame(
-                        jpeg, payload.get("project_id"))
+                        jpeg, payload.get("project_id"), client)
                     if result.get("greeting"):
                         result["spoken"] = speakable(result["greeting"])
                     self._json(200, result)

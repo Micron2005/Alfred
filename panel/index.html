@@ -704,6 +704,7 @@
   $("lookbtn").onclick = () => { toggleDrawer(false); send("What's on my screen right now?"); };
 
   // ---- camera: he sees you, frames are checked here and thrown away ----
+  const CLIENT_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
   let cam = null, camStream = null, camTimer = null, camStarting = false, frameInFlight = false, camWarned = false;
   const grab = document.createElement("canvas");
   function renderCamera(p) {
@@ -769,7 +770,7 @@
     grab.width = w; grab.height = h; grab.getContext("2d").drawImage(v, 0, 0, w, h);
     frameInFlight = true;
     try {
-      const r = await api("/api/presence/frame", {method: "POST", body: {image: grab.toDataURL("image/jpeg", 0.75)}});
+      const r = await api("/api/presence/frame", {method: "POST", body: {image: grab.toDataURL("image/jpeg", 0.75), client: CLIENT_ID}});
       if (r.busy || r.camera === false) return;
       if (r.enroll && r.enroll.active === false) { note("I didn't get a clear enough look in time. Press “Learn my face” to try again."); refresh(); }
       else if (r.enroll && cam && cam.enrolling) {

@@ -168,6 +168,22 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(result["enroll"]["active"])
         self.assertIsNone(self.presence.status()["enrolling"])
 
+    def test_enrollment_uses_the_first_camera_client_only(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll()
+
+        first = self.presence.observe_faces(
+            [face((1.0, 0.0))], client="panel-a")
+        other = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-b")
+        second = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-a")
+
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
+        self.assertEqual(other["enroll"]["have"], 1)
+        self.assertTrue(second["enrolled"])
+
     def test_owner_match_uses_cosine_threshold_inclusive_boundary(self):
         self.enroll_owner()
         self.presence.set_camera(True)
@@ -524,6 +540,32 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(result, {"busy": True})
         self.assertEqual(self.engine.calls, 0)
+
+    def test_frame_endpoint_truncates_client_id_for_enrollment(self):
+        self.core.presence.enroll_samples = 3
+        self.core.presence.start_enroll()
+        self.engine.frames = [
+            [face((1.0, 0.0))],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
+        ]
+        image = base64.b64encode(b"jpeg").decode()
+        prefix = "x" * 64
+
+        first_code, first = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": prefix + "first"})
+        second_code, second = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": prefix + "second"})
+        other_code, other = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": "another-panel"})
+
+        self.assertEqual((first_code, second_code, other_code), (200, 200, 200))
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(second["enroll"]["have"], 2)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
 
     def test_frame_endpoint_rejects_oversized_and_unauthorized_requests(self):
         oversized = json.dumps({

@@ -362,7 +362,10 @@ class Presence:
             self.cancel_enroll()
 
     def start_enroll(self) -> None:
-        self._enrollment = {"started": self.clock(), "features": []}
+        self._enrollment = {
+            "started": self.clock(), "features": [],
+            "client": None, "client_bound": False,
+        }
 
     def cancel_enroll(self) -> None:
         self._enrollment = None
@@ -418,9 +421,22 @@ class Presence:
             return progress
         return None
 
-    def _enroll(self, faces: list[Face], result: dict) -> None:
+    def _enroll(self, faces: list[Face], result: dict,
+                client: str | None) -> None:
         if not self._enrollment:
             return
+        if not self._enrollment["client_bound"]:
+            self._enrollment["client"] = client
+            self._enrollment["client_bound"] = True
+        elif self._enrollment["client"] != client:
+            result["enroll"] = {
+                "active": True,
+                "have": len(self._enrollment["features"]),
+                "need": self.enroll_samples,
+                "reason": "another camera",
+            }
+            return
+
         reason = None
         feature = None
         if not faces:
@@ -461,7 +477,8 @@ class Presence:
         )
 
     def observe_faces(self, faces: list[Face], *,
-                      last_message_at: float | None = None) -> dict:
+                      last_message_at: float | None = None,
+                      client: str | None = None) -> dict:
         if not self.can_observe:
             return {"camera": False}
 
@@ -504,7 +521,7 @@ class Presence:
         if expired_enrollment:
             result["enroll"] = expired_enrollment
         else:
-            self._enroll(faces, result)
+            self._enroll(faces, result, client)
 
         if owner:
             if self.owner_here:
