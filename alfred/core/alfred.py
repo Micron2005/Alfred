@@ -34,6 +34,7 @@ from alfred.core.hands import Hands
 from alfred.core.sight import Sight
 from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
+from alfred.speech_text import split_spoken
 from alfred.worker.handlers import registered_capabilities
 
 log = logging.getLogger("alfred.core")
@@ -875,7 +876,8 @@ class Alfred:
             "User", message, project_id, at=self._asked_at,
             via=via if via == "voice" else None,
         )
-        self.state.log_turn("Alfred", reply, project_id)
+        logged_reply = split_spoken(reply)[0] if via == "voice" else reply
+        self.state.log_turn("Alfred", logged_reply, project_id)
         self.state.mark_delivered([n["id"] for n in delivered])
 
     def _learn_in_background(self, message: str) -> None:

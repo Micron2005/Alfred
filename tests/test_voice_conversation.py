@@ -106,6 +106,24 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
             ["voice", None, None, None],
         )
 
+    async def test_voice_reply_history_omits_separator_without_changing_return(self):
+        reply = "Short gist.\n---\nFull detail."
+        with (
+            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete,
+            patch.object(self.core, "_learn_in_background"),
+        ):
+            complete.return_value = reply
+            returned = await self.core.converse("Thanks!", self.project_id, via="voice")
+
+        turns = self.core.state.recent_turns_at(self.project_id)
+        self.assertEqual(returned, reply)
+        self.assertEqual(
+            [turn[1] for turn in turns],
+            ["Thanks!", "Short gist.\n\nFull detail."],
+        )
+        self.assertEqual([turn[3] for turn in turns], ["voice", None])
+        self.assertNotIn("---", turns[1][1])
+
 
 class VoiceStateTests(unittest.TestCase):
     def test_old_conversation_schema_migrates_and_round_trips_via(self):
