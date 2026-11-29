@@ -489,11 +489,11 @@ class Alfred:
             prompt, self.cfg, system=self.persona, timeout=600)
 
     async def _converse(self, message: str, project_id: str | None,
-                        attachments: list[str] | None, *,
+        attachments: list[str] | None, *,
                         via: str = "text") -> str:
         pending = self.state.undelivered()
-        watch_path = self._watch_path(message, attachments)
-        if watch_path:
+        watch_paths = self._watch_path(message, attachments)
+        if watch_paths:
             available = await self._network_capabilities()
             if "media.watch" not in available:
                 reply = (
@@ -503,9 +503,12 @@ class Alfred:
                 )
                 self._remember(message, reply, pending, project_id, via=via)
                 return reply
-            self._schedule_watch(watch_path, message, project_id)
+            for watch_path in watch_paths:
+                self._schedule_watch(watch_path, message, project_id)
+            names = [path.name for path in watch_paths]
+            videos = " and ".join(names)
             reply = (
-                f"Okay, watching {watch_path.name} now. It'll take me a while "
+                f"Okay, watching {videos} now. It'll take me a while "
                 "for a full film. I'll tell you what I thought when I'm done."
             )
             self._remember(message, reply, pending, project_id, via=via)
@@ -578,20 +581,21 @@ class Alfred:
 
     @staticmethod
     def _watch_path(message: str,
-                    attachments: list[str] | None) -> Path | None:
+                    attachments: list[str] | None) -> list[Path]:
         plain = message.strip().rstrip(" \t\r\n.,!?")
         match = _WATCH_PATH.fullmatch(plain)
         if match:
             candidate = Path(match.group(1).strip().strip("\"'")).expanduser()
             if candidate.is_file() and candidate.suffix.lower() in _VIDEO_EXTS:
-                return candidate
-        if _WATCH_TOGETHER.search(message):
-            for raw in attachments or []:
-                candidate = Path(str(raw)).expanduser()
-                if (candidate.is_file()
-                        and candidate.suffix.lower() in _VIDEO_EXTS):
-                    return candidate
-        return None
+                return [candidate]
+        if not _WATCH_TOGETHER.search(message):
+            return []
+        return [
+            candidate
+            for raw in attachments or []
+            if (candidate := Path(str(raw)).expanduser()).is_file()
+            and candidate.suffix.lower() in _VIDEO_EXTS
+        ]
 
     @staticmethod
     def _told_watch_title(message: str,

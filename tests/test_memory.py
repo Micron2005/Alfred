@@ -472,6 +472,38 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         ))
         speak.assert_awaited_once()
 
+    async def test_together_watch_schedules_every_video_attachment(self):
+        videos = [
+            Path(self.temp_dir.name) / "a.mp4",
+            Path(self.temp_dir.name) / "b.mp4",
+        ]
+        for video in videos:
+            video.write_bytes(b"video")
+        dispatched = []
+        failure = TaskResult(
+            task_id="watch", worker_id="test", status="error",
+            error="test failure",
+        )
+
+        async def dispatch(task):
+            dispatched.append(task.inputs["path"])
+            return failure
+
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["media.watch"])
+            as capabilities,
+            patch.object(self.core, "_dispatch", side_effect=dispatch),
+        ):
+            reply = await self.core.converse(
+                "Watch these with me", self.project_id,
+                attachments=[str(video) for video in videos])
+            await asyncio.gather(*list(self.core._bg_tasks))
+
+        self.assertIn("watching a.mp4 and b.mp4 now", reply)
+        self.assertCountEqual(dispatched, [str(video) for video in videos])
+        capabilities.assert_awaited_once()
+
     async def test_background_watch_failure_is_logged_and_noticed(self):
         video = Path(self.temp_dir.name) / "broken.mp4"
         video.write_bytes(b"video")
