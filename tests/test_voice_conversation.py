@@ -14,7 +14,7 @@ import run_server
 from alfred.bus.local import LocalBus
 from alfred.core.alfred import Alfred, VOICE_STYLE
 from alfred.core.state import State
-from alfred.speech_text import speakable, split_spoken
+from alfred.speech_text import split_spoken
 
 
 class SplitSpokenTests(unittest.TestCase):
