@@ -38,8 +38,11 @@ def split_spoken(reply: str) -> tuple[str, str]:
         return reply, speakable(reply)
 
     head = "\n".join(lines[:marker])
-    tail = "\n".join(lines[marker + 1:])
-    full_reply = head.rstrip() + "\n\n" + tail.lstrip()
+    tail_lines = lines[marker + 1:]
+    while tail_lines and not tail_lines[0].strip():
+        tail_lines.pop(0)
+    tail = "\n".join(tail_lines)
+    full_reply = head.rstrip() + "\n\n" + tail
     if head.strip():
         return full_reply, speakable(head)
 

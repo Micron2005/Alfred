@@ -32,6 +32,13 @@ class SplitSpokenTests(unittest.TestCase):
         reply = "A short reply.\n\n```yaml\nkey: value\n---\nother: value\n```"
         self.assertEqual(split_spoken(reply)[0], reply)
 
+    def test_split_spoken_preserves_detail_indentation(self):
+        reply = "Short gist.\n---\n\tFirst detail line\n  continuation"
+        self.assertEqual(
+            split_spoken(reply),
+            ("Short gist.\n\n\tFirst detail line\n  continuation", "Short gist."),
+        )
+
     def test_split_spoken_with_empty_head_limits_spoken_text(self):
         reply = "---\nFirst sentence. Second question? Third sentence!"
         self.assertEqual(
