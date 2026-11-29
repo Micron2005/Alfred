@@ -277,6 +277,22 @@ class MemoryTests(unittest.TestCase):
             "Forgotten.",
         )
 
+    def test_forget_watched_is_scoped_but_memory_forget_is_not(self):
+        watched_id = self.state.add_experience("watched", "Shared")
+        moment_id = self.state.add_experience("moment", "Shared")
+
+        self.assertEqual(
+            self.memory.command("forget what we watched Shared"),
+            "Forgotten.",
+        )
+        self.assertIsNone(self.state.experience(watched_id))
+        self.assertIsNotNone(self.state.experience(moment_id))
+        self.assertEqual(
+            self.memory.command("forget the shared memory"),
+            "Forgotten.",
+        )
+        self.assertIsNone(self.state.experience(moment_id))
+
 
 class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

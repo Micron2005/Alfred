@@ -168,11 +168,11 @@ class Memory:
             lines.append(f"- {item['key']}: {item['value']}{guess}")
         return "\n".join(lines)
 
-    def _forget(self, title: str) -> str:
+    def _forget(self, title: str, kind: str | None = None) -> str:
         wanted = title.strip().casefold()
         if not wanted:
             return f"I don't have a memory called {title}."
-        candidates = self.state.experiences(limit=10000)
+        candidates = self.state.experiences(kind=kind, limit=10000)
         exact = [item for item in candidates
                  if item["title"].casefold() == wanted]
         matches = exact or [
@@ -235,6 +235,7 @@ class Memory:
             text, re.IGNORECASE,
         )
         if match:
-            title = (match.group(1) or match.group(2)).strip()
-            return self._forget(title)
+            if match.group(2):
+                return self._forget(match.group(2), kind="watched")
+            return self._forget(match.group(1))
         return None
