@@ -530,6 +530,23 @@ def make_handler(bridge: Bridge):
                     if not isinstance(camera, bool):
                         self._json(400, {"error": "camera must be a boolean"})
                         return
+                    if camera:
+                        presence = bridge.presence_status()
+                        if not presence["enabled"]:
+                            self._json(400, {
+                                "error": "Face presence is disabled in config.",
+                                "hint": "Set [presence] enabled = true to enable the camera.",
+                            })
+                            return
+                        if not presence["available"]:
+                            self._json(400, {
+                                "error": "Face recognition is unavailable.",
+                                "hint": (
+                                    presence["hint"]
+                                    or "pip install opencv-python-headless"
+                                ),
+                            })
+                            return
                     self._json(200, bridge.set_presence_camera(camera))
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})

@@ -670,6 +670,16 @@ class Presence:
                 "you want me to know it again."
             )
         if _CAMERA_ON.fullmatch(plain):
+            if not self.enabled:
+                return (
+                    "The camera is switched off in the config "
+                    "([presence] enabled = false), so I can't turn it on."
+                )
+            if not self.available:
+                return (
+                    "I can't use the camera yet: "
+                    f"{self.hint or 'pip install opencv-python-headless'}."
+                )
             self.set_camera(True)
             return "Camera on. I'll say hello when I recognise you."
         if _CAMERA_OFF.fullmatch(plain):

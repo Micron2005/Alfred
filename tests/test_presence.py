@@ -431,6 +431,10 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
             self.engine.available = False
             unavailable = await self.core.converse("learn my face")
             self.assertIn("pip install opencv-python-headless", unavailable)
+            camera_unavailable = await self.core.converse("camera on")
+            self.assertIn(
+                "pip install opencv-python-headless", camera_unavailable)
+            self.assertFalse(self.core.presence.camera)
 
             self.engine.available = True
             camera_off = await self.core.converse("learn my face")
@@ -439,6 +443,14 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
                 'Turn the camera on first — the camera button up top, or say "camera on".',
             )
             await self.core.converse("Alfred, please camera on.")
+            self.core.presence.set_camera(False)
+            self.core.presence.enabled = False
+            camera_disabled = await self.core.converse("camera on")
+            self.assertIn("[presence] enabled = false", camera_disabled)
+            self.assertFalse(self.core.presence.camera)
+            self.core.presence.enabled = True
+            camera_enabled = await self.core.converse("camera on")
+            self.assertIn("Camera on", camera_enabled)
             started = await self.core.converse("please learn what I look like")
             self.assertEqual(
                 started,
@@ -639,6 +651,23 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(camera_code, 200)
         self.assertFalse(camera["camera"])
 
+        self.core.presence.enabled = False
+        disabled_code, disabled = self.post_json(
+            "/api/presence", {"camera": True})
+        self.assertEqual(disabled_code, 400)
+        self.assertIn("[presence] enabled = true", disabled["hint"])
+        self.assertFalse(self.core.presence.camera)
+
+        self.core.presence.enabled = True
+        self.engine.available = False
+        unavailable_code, unavailable = self.post_json(
+            "/api/presence", {"camera": True})
+        self.assertEqual(unavailable_code, 400)
+        self.assertIn(
+            "pip install opencv-python-headless", unavailable["hint"])
+        self.assertFalse(self.core.presence.camera)
+
+        self.engine.available = True
         on_code, on = self.post_json("/api/presence", {"camera": True})
         self.assertEqual(on_code, 200)
         self.assertTrue(on["camera"])
