@@ -31,6 +31,7 @@ from alfred.contracts import (
 )
 from alfred.core import enrollment, planner, scheduler
 from alfred.core.hands import Hands
+from alfred.core.memory import Memory
 from alfred.core.presence import Presence
 from alfred.core.sight import Sight
 from alfred.core.state import State
@@ -42,6 +43,17 @@ log = logging.getLogger("alfred.core")
 
 PERSONA_PATH = Path(__file__).with_name("persona.md")
 STALE_PROJECT_DAYS = 7
+_VIDEO_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
+_WATCH_PATH = re.compile(
+    r"^(?:(?:let(?:'|’)s|let us)\s+)?watch\s+(.+?)\s+(?:with me|together)$",
+    re.IGNORECASE,
+)
+_WATCH_TOGETHER = re.compile(
+    r"\b(?:with me|together)\b|\blet(?:'|’)s watch\b|\blet us watch\b",
+    re.IGNORECASE,
+)
+_TOLD_WATCH = re.compile(
+    r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
 
 # Capabilities that change the owner's machine or touch his desktop: parked
 # for approval, never dispatched on Alfred's say-so.
@@ -74,6 +86,14 @@ def describe_gated(task: Task) -> str:
     return describe_action(action, args)
 
 
+def _procedure_problem(body: str, step: str) -> str:
+    prefix = f"{step} failed:"
+    if body.startswith(prefix):
+        detail = body[len(prefix):].strip()
+        return f"{step}: {detail}" if detail else step
+    return body
+
+
 class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
@@ -94,6 +114,7 @@ class Alfred:
         self._talking = False   # a reply is being composed; the eyes hold still
         self._asked_at = 0.0    # when the message being answered arrived
         self.sight = Sight(cfg, self.state, busy=lambda: self._talking)
+        self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
         self.hands = Hands()
 
@@ -296,6 +317,13 @@ class Alfred:
         for raw in attachments:
             path = str(raw)
             ext = ("." + path.rsplit(".", 1)[-1].lower()) if "." in path else ""
+            if ext in _VIDEO_EXTS and _WATCH_TOGETHER.search(message):
+                tasks.append(Task(
+                    capability="media.watch", prompt=message,
+                    inputs={"path": path, "title": Path(path).stem},
+                    timeout_s=7200,
+                ))
+                continue
             for exts, capability, timeout in self.ATTACH_ROUTES:
                 if ext in exts and (available is None or capability in available):
                     inputs = ({"paths": [path]} if capability == "research.document"
@@ -354,13 +382,15 @@ class Alfred:
             for role, text in self.state.recent_turns(project_id, limit=6)
         )
 
-    def _conversation_briefing(self, project_id: str | None,
-                               base: str | None = None, *,
-                               include_pending: bool = True) -> tuple[str, list[dict]]:
+    def _conversation_briefing(
+        self, project_id: str | None, base: str | None = None, *,
+        message: str = "", include_pending: bool = True,
+    ) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
             self.state.briefing(project_id) if project_id else "")
         for part in (
-            self._owner_briefing(), self.sight.briefing(),
+            self._owner_briefing(), self.memory.briefing(message, project_id),
+            self.sight.briefing(),
             self.presence.briefing(), self.hands.briefing(),
         ):
             if part:
@@ -382,7 +412,10 @@ class Alfred:
         sight_reply = self.sight.command(message)
         if sight_reply and not self.sight.open:
             self.presence.set_camera(False)
-        switched = sight_reply or self.presence.command(message) or self.hands.command(message)
+        switched = (
+            sight_reply or self.presence.command(message)
+            or self.memory.command(message) or self.hands.command(message)
+        )
         if switched:
             self._remember(message, switched, [], project_id, via=via)
             return switched
@@ -453,8 +486,50 @@ class Alfred:
     async def _converse(self, message: str, project_id: str | None,
                         attachments: list[str] | None, *,
                         via: str = "text") -> str:
+        pending = self.state.undelivered()
+        watch_path = self._watch_path(message, attachments)
+        if watch_path:
+            available = await self._network_capabilities()
+            if "media.watch" not in available:
+                reply = (
+                    "I can't watch videos yet. The watcher isn't switched on: "
+                    'uncomment "media.watch" in configs/desktop.toml (it needs '
+                    "ffmpeg and a vision model, e.g. ollama pull llava:7b)."
+                )
+                self._remember(message, reply, pending, project_id, via=via)
+                return reply
+            self._schedule_watch(watch_path, message, project_id)
+            reply = (
+                f"Okay, watching {watch_path.name} now. It'll take me a while "
+                "for a full film. I'll tell you what I thought when I'm done."
+            )
+            self._remember(message, reply, pending, project_id, via=via)
+            return reply
+
+        told_title = self._told_watch_title(message, attachments)
+        if told_title:
+            experience_id = self.state.add_experience(
+                "watched", told_title, source="told",
+                project_id=project_id or self.active_project,
+            )
+            self.memory.open(experience_id)
+            briefing, pending = self._conversation_briefing(
+                project_id, message=message)
+            recent = self._recent_conversation(project_id)
+            prompt = (
+                f"He just told you he watched {told_title}. If you know it, "
+                "give a brief honest take and say you know it from what you've "
+                "read, not from seeing it with him. If you don't know it, say "
+                "so. Then ask what he thought."
+            )
+            reply = await self._speak_via(
+                prompt, briefing, recent, [], via)
+            self._remember(message, reply, pending, project_id, via=via)
+            return reply
+
         recent = self._recent_conversation(project_id)
-        briefing, pending = self._conversation_briefing(project_id)
+        briefing, pending = self._conversation_briefing(
+            project_id, message=message)
 
         offline: dict[str, str] = {}
         if attachments:
@@ -493,6 +568,109 @@ class Alfred:
         self._remember(message, reply, pending, project_id, via=via)
         self._learn_in_background(message)
         return reply
+
+    @staticmethod
+    def _watch_path(message: str,
+                    attachments: list[str] | None) -> Path | None:
+        plain = message.strip().rstrip(" \t\r\n.,!?")
+        match = _WATCH_PATH.fullmatch(plain)
+        if match:
+            candidate = Path(match.group(1).strip().strip("\"'")).expanduser()
+            if candidate.is_file() and candidate.suffix.lower() in _VIDEO_EXTS:
+                return candidate
+        if _WATCH_TOGETHER.search(message):
+            for raw in attachments or []:
+                candidate = Path(str(raw)).expanduser()
+                if (candidate.is_file()
+                        and candidate.suffix.lower() in _VIDEO_EXTS):
+                    return candidate
+        return None
+
+    @staticmethod
+    def _told_watch_title(message: str,
+                          attachments: list[str] | None) -> str | None:
+        if any(Path(str(raw)).suffix.lower() in _VIDEO_EXTS
+               for raw in attachments or []):
+            return None
+        if "?" in message:
+            return None
+        plain = message.strip().rstrip(" \t\r\n.,!?")
+        match = _TOLD_WATCH.fullmatch(plain)
+        if not match:
+            return None
+        title = match.group(1).strip().strip("\"'")
+        if len(title) > 80 or len(title.split()) > 8:
+            return None
+        folded = title.casefold()
+        if any(phrase in folded for phrase in (
+                " and ", " but ", " so ", " because ", " then ", " which ", ",")):
+            return None
+        return title or None
+
+    def _schedule_watch(self, path: Path, message: str,
+                        project_id: str | None) -> None:
+        project_id = project_id or self.active_project
+        watch_task = Task(
+            capability="media.watch", prompt=message,
+            inputs={"path": str(path), "title": path.stem},
+            project_id=project_id,
+            timeout_s=7200,
+        )
+
+        async def _run() -> None:
+            try:
+                result = await self._dispatch(watch_task)
+            except Exception as exc:
+                failure = f"I couldn't watch {path.name}: {exc}"
+                self.state.notice("watch_failed", failure, project_id)
+                self.state.log_turn("Alfred", failure, project_id)
+                return
+            if not result.ok:
+                failure = (
+                    f"I couldn't watch {path.name}: "
+                    f"{result.error or result.summary or 'the task failed'}"
+                )
+                self.state.notice("watch_failed", failure, project_id)
+                self.state.log_turn("Alfred", failure, project_id)
+                return
+
+            data = result.data if isinstance(result.data, dict) else {}
+            title = str(data.get("title") or path.stem)
+            lessons = data.get("lessons", [])
+            if not isinstance(lessons, list):
+                lessons = []
+            experience_id = self.state.add_experience(
+                "watched", title,
+                summary=str(data.get("summary") or ""),
+                take=str(data.get("take") or ""),
+                lessons=lessons,
+                source=f"watched {path.name}",
+                project_id=project_id or self.active_project,
+            )
+            self.memory.open(experience_id)
+            briefing, _ = self._conversation_briefing(
+                project_id, message=title, include_pending=False)
+            recent = self._recent_conversation(project_id)
+            instruction = (
+                f"You just finished watching {title} with him. Share your "
+                "honest take in 2-4 sentences (what it's about underneath, "
+                "what worked), then ask what he thought. Do not claim to have "
+                "felt it; speak from understanding."
+            )
+            try:
+                reply = await self._speak(
+                    instruction, briefing, recent,
+                    [json.dumps(data, ensure_ascii=False)],
+                )
+            except Exception:
+                reply = f"I finished watching {title}; I'll tell you what I think shortly."
+            self.state.log_turn("Alfred", reply, project_id)
+            self.state.notice(
+                "watched", f"Finished watching {title}.", project_id)
+
+        background = asyncio.create_task(_run())
+        self._bg_tasks.add(background)
+        background.add_done_callback(self._bg_tasks.discard)
 
     async def _run_and_check(
         self, tasks: list[Task], offline: dict[str, str],
@@ -747,7 +925,9 @@ class Alfred:
         self.state.set_setting("current_project", pid)
         brief = self.state.resume_brief(pid)
         next_steps = self.state.steps(pid, "next")
-        briefing, _ = self._conversation_briefing(pid, base=brief)
+        memory_query = next_steps[0]["body"] if next_steps else name
+        briefing, _ = self._conversation_briefing(
+            pid, base=brief, message=memory_query)
         recent = self._recent_conversation(pid)
         if not next_steps:
             reply = await self._speak_via(
@@ -780,15 +960,22 @@ class Alfred:
         task_ids = [task.id for task, _, _ in records]
         if records and all(label in {"verified", "done, unverified"}
                            for _, _, label in records):
-            self.state.close_step(next_steps[0]["id"])
-            failure_prefix = f"{step_body} failed:"
-            for problem in self.state.steps(pid, "problem"):
-                if problem["body"].startswith(failure_prefix):
-                    self.state.close_step(problem["id"])
             summaries = "; ".join(
                 f"{task.capability}: {(result.summary or result.error or '')[:200]}"
                 for task, result, _ in records
             )
+            self.state.close_step(next_steps[0]["id"])
+            failure_prefix = f"{step_body} failed:"
+            for problem in self.state.steps(pid, "problem"):
+                if problem["body"].startswith(failure_prefix):
+                    if all(label == "verified" for _, _, label in records):
+                        self.state.add_procedure(
+                            pid,
+                            _procedure_problem(problem["body"], step_body),
+                            f"{step_body} — {summaries[:300]}",
+                            verified_by=labels,
+                        )
+                    self.state.close_step(problem["id"])
             self.state.log_step(
                 pid, "done", f"{step_body} — {labels}: {summaries}", task_ids)
         elif any(label == "failed" for _, _, label in records):
@@ -829,6 +1016,22 @@ class Alfred:
                                 for other_task, _, other_label in records
                                 if other_task.id != task.id
                             ),
+                        }),
+                    )
+                    self.state.set_setting(
+                        f"pending_step_meta:{change}",
+                        json.dumps({
+                            "prior_labels": [
+                                other_label
+                                for other_task, _, other_label in records
+                                if other_task.id != task.id
+                            ],
+                            "prior_summaries": [
+                                f"{other_task.capability}: "
+                                f"{(other_result.summary or other_result.error or '')[:200]}"
+                                for other_task, other_result, _ in records
+                                if other_task.id != task.id
+                            ],
                         }),
                     )
         outcomes = ", ".join(
@@ -964,9 +1167,40 @@ class Alfred:
                 if f["key"].replace("_", " ") in what or f["value"].lower() in what:
                     self.state.forget(f["key"])
             return
+        opened = self.memory.current_open()
+        if opened:
+            reaction_prompt = (
+                f"The user is talking about {opened['title']} "
+                f"({opened['kind']}). From this message only, extract "
+                '{"owner_reaction": "his thought or feeling in his words, '
+                'under 30 words, or empty", "lessons": '
+                '[lessons he states, max 2]}. User message: "'
+                + text[:600] + '"'
+            )
+            try:
+                extracted = await llm.complete_json(
+                    reaction_prompt, self.cfg, timeout=60)
+            except Exception:
+                extracted = {}
+            if isinstance(extracted, dict):
+                updates = {}
+                reaction = str(extracted.get("owner_reaction") or "").strip()
+                if reaction:
+                    updates["owner_reaction"] = " ".join(reaction.split()[:30])
+                lessons = extracted.get("lessons", [])
+                if isinstance(lessons, list):
+                    lessons = [
+                        str(lesson).strip() for lesson in lessons[:2]
+                        if str(lesson).strip()
+                    ]
+                    if lessons:
+                        updates["lessons"] = lessons
+                if updates:
+                    self.state.update_experience(
+                        opened["id"], append=True, **updates)
         schema = (
             "Extract only durable facts the user stated about THEMSELVES that "
-            "a butler should remember long-term: name or preferred form of "
+            "a friend should remember long-term: name or preferred form of "
             "address, stable preferences, standing constraints, key "
             "relationships, recurring context. Ignore anything transient, "
             "hypothetical, about the world rather than the user, or already "
@@ -1062,6 +1296,14 @@ class Alfred:
             return mapping, True
         return None, False
 
+    @staticmethod
+    def _pending_step_details(value: str) -> dict:
+        try:
+            details = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return details if isinstance(details, dict) else {}
+
     async def approve_action(self, action_id: int) -> str:
         row = self.state.take_action(action_id)   # atomic; double-click safe
         if row is None:
@@ -1075,6 +1317,9 @@ class Alfred:
         self.state.settle_action(action_id, result.ok, result.summary or result.error or "")
         setting_key = f"pending_step:{action_id}"
         mapping = self.state.setting(setting_key)
+        details_key = f"pending_step_meta:{action_id}"
+        raw_details = self.state.setting(details_key)
+        details = self._pending_step_details(raw_details) if raw_details else {}
         step_id, only = (
             self._pending_step_mapping(mapping) if mapping else (None, False))
         if step_id:
@@ -1098,6 +1343,28 @@ class Alfred:
                         for problem in self.state.steps(
                                 row["project_id"], "problem"):
                             if problem["body"].startswith(failure_prefix):
+                                prior_labels = details.get("prior_labels")
+                                if (isinstance(prior_labels, list)
+                                        and label == "verified"
+                                        and all(item == "verified"
+                                                for item in prior_labels)):
+                                    labels = [*prior_labels, label]
+                                    prior_summaries = details.get(
+                                        "prior_summaries", [])
+                                    if not isinstance(prior_summaries, list):
+                                        prior_summaries = []
+                                    summaries = "; ".join([
+                                        *prior_summaries,
+                                        f"{task.capability}: "
+                                        f"{(result.summary or result.error or '')[:200]}",
+                                    ])
+                                    self.state.add_procedure(
+                                        row["project_id"],
+                                        _procedure_problem(
+                                            problem["body"], step["body"]),
+                                        f"{step['body']} — {summaries[:300]}",
+                                        verified_by=", ".join(labels),
+                                    )
                                 self.state.close_step(problem["id"])
                     else:
                         self.state.log_step(
@@ -1112,6 +1379,7 @@ class Alfred:
                         row["project_id"], "problem",
                         f"{step['body']} failed: {error}", [task.id])
         self.state.set_setting(setting_key, "")
+        self.state.set_setting(details_key, "")
         outcome = result.summary if result.ok else f"failed: {result.error}"
         if task.capability == "ui.act":
             self.hands.record(row["description"], hands_outcome(result), result.ok)
@@ -1128,6 +1396,7 @@ class Alfred:
         )
         if self.state.decline_action(action_id):
             setting_key = f"pending_step:{action_id}"
+            details_key = f"pending_step_meta:{action_id}"
             mapping = self.state.setting(setting_key)
             step_id, _ = (
                 self._pending_step_mapping(mapping) if mapping else (None, False))
@@ -1146,7 +1415,8 @@ class Alfred:
                         f"owner declined pending change #{action_id} for: "
                         f"{step['body']}",
                     )
-                self.state.set_setting(setting_key, "")
+            self.state.set_setting(setting_key, "")
+            self.state.set_setting(details_key, "")
             return f"declined pending change #{action_id}"
         return f"pending change #{action_id} is not awaiting approval"
 

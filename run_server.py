@@ -19,6 +19,10 @@ Endpoints:
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
+    GET  /api/memory          owner facts, shared experiences and procedures
+    POST /api/memory/fact     correct, forget or confirm an owner fact
+    POST /api/memory/experience edit or delete an experience
+    POST /api/memory/procedure delete a tested procedure
     GET  /api/status          machines, projects, notices (undelivered + recent)
     GET  /api/health          liveness for systemd
 
@@ -335,6 +339,14 @@ def make_handler(bridge: Bridge):
         def _authed(self) -> bool:
             return shell_lock.token_valid(shell_lock.cookie_from(self.headers))
 
+        def _memory_payload(self) -> dict:
+            state = bridge.alfred.state
+            return {
+                "facts": state.facts_detail(),
+                "experiences": state.experiences(limit=50),
+                "procedures": state.procedures(limit=50),
+            }
+
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
             if self.path == "/api/health":
                 self._json(200, {"ok": True, "locked": shell_lock.is_set()})
@@ -356,6 +368,8 @@ def make_handler(bridge: Bridge):
                     "turns": bridge.alfred.state.recent_turns_at(
                         bridge.default_project, limit=40),
                 })
+            elif self.path == "/api/memory":
+                self._json(200, self._memory_payload())
             elif self.path == "/api/eyes":
                 self._json(200, bridge.alfred.sight.status())
             elif self.path == "/api/presence":
@@ -472,6 +486,123 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path == "/api/memory/fact":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "memory fact payload must be an object"})
+                        return
+                    key = payload.get("key")
+                    if not isinstance(key, str) or not key.strip():
+                        self._json(400, {"error": "key is required"})
+                        return
+                    state = bridge.alfred.state
+                    if "value" in payload:
+                        value = payload["value"]
+                        if not isinstance(value, str):
+                            self._json(400, {"error": "value must be a string"})
+                            return
+                        state.learn(
+                            key.strip(), value, source="corrected by owner",
+                            confidence="stated",
+                        )
+                    elif payload.get("forget") is True:
+                        state.forget(key.strip())
+                    elif payload.get("confirm") is True:
+                        state.confirm_fact(key.strip())
+                    else:
+                        self._json(400, {
+                            "error": "provide value, forget, or confirm",
+                        })
+                        return
+                    self._json(200, self._memory_payload())
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/memory/experience":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {
+                            "error": "memory experience payload must be an object",
+                        })
+                        return
+                    experience_id = payload.get("id")
+                    if (isinstance(experience_id, bool)
+                            or not isinstance(experience_id, int)):
+                        self._json(400, {"error": "id must be an integer"})
+                        return
+                    state = bridge.alfred.state
+                    if state.experience(experience_id) is None:
+                        self._json(404, {"error": "no such experience"})
+                        return
+                    delete = payload.get("delete", False)
+                    if not isinstance(delete, bool):
+                        self._json(400, {"error": "delete must be a boolean"})
+                        return
+                    if delete:
+                        state.delete_experience(experience_id)
+                    else:
+                        fields = {
+                            key: payload[key] for key in (
+                                "title", "summary", "take", "owner_reaction", "lessons"
+                            ) if key in payload
+                        }
+                        for key in ("title", "summary", "take", "owner_reaction"):
+                            if key in fields and not isinstance(fields[key], str):
+                                self._json(400, {"error": f"{key} must be a string"})
+                                return
+                        if ("lessons" in fields
+                                and (not isinstance(fields["lessons"], list)
+                                     or any(not isinstance(item, str)
+                                            for item in fields["lessons"]))):
+                            self._json(400, {"error": "lessons must be a list of strings"})
+                            return
+                        unknown = set(payload) - {
+                            "id", "delete", "title", "summary", "take",
+                            "owner_reaction", "lessons",
+                        }
+                        if unknown:
+                            self._json(400, {"error": "unsupported memory fields"})
+                            return
+                        if fields:
+                            state.update_experience(experience_id, **fields)
+                    self._json(200, self._memory_payload())
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/memory/procedure":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {
+                            "error": "memory procedure payload must be an object",
+                        })
+                        return
+                    procedure_id = payload.get("id")
+                    if (isinstance(procedure_id, bool)
+                            or not isinstance(procedure_id, int)):
+                        self._json(400, {"error": "id must be an integer"})
+                        return
+                    if payload.get("delete") is not True:
+                        self._json(400, {"error": "delete must be true"})
+                        return
+                    bridge.alfred.state.delete_procedure(procedure_id)
+                    self._json(200, self._memory_payload())
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path == "/api/presence/frame":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

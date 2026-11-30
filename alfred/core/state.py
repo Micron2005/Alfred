@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -95,9 +96,58 @@ CREATE TABLE IF NOT EXISTS faces (
     embedding BLOB NOT NULL,
     created_at REAL);
 
+CREATE TABLE IF NOT EXISTS experiences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT DEFAULT '',
+    take TEXT DEFAULT '',
+    owner_reaction TEXT DEFAULT '',
+    lessons TEXT DEFAULT '[]',
+    source TEXT DEFAULT '',
+    project_id TEXT,
+    created_at REAL,
+    updated_at REAL);
+
+CREATE TABLE IF NOT EXISTS procedures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT,
+    problem TEXT NOT NULL,
+    fix TEXT NOT NULL,
+    verified_by TEXT DEFAULT '',
+    created_at REAL);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_notices_undelivered ON notices(delivered_at);
 """
+
+_EXPERIENCE_FIELDS = frozenset({
+    "kind", "title", "summary", "take", "owner_reaction", "lessons",
+    "source", "project_id",
+})
+_MEMORY_STOPWORDS = frozenset({
+    "about", "after", "again", "been", "before", "being", "could", "from",
+    "have", "into", "just", "that", "them", "there", "these", "they",
+    "this", "those", "through", "together", "what", "when", "where",
+    "which", "while", "with", "would", "your",
+})
+
+
+def _search_terms(query: str) -> list[str]:
+    return [
+        word for word in dict.fromkeys(re.findall(r"[a-z0-9]{4,}", query.lower()))
+        if word not in _MEMORY_STOPWORDS
+    ]
+
+
+def _decode_experience(row: sqlite3.Row | dict) -> dict:
+    item = dict(row)
+    try:
+        lessons = json.loads(item.get("lessons") or "[]")
+    except (TypeError, json.JSONDecodeError):
+        lessons = []
+    item["lessons"] = lessons if isinstance(lessons, list) else []
+    return item
 
 
 class State:
@@ -373,6 +423,199 @@ class State:
             "SELECT value FROM facts WHERE subject=? AND key=? AND superseded_by IS NULL "
             "AND value NOT LIKE '(forgotten%'", (subject, key)).fetchone()
         return row["value"] if row else None
+
+    def facts_detail(self, subject: str = "owner") -> list[dict]:
+        return [dict(row) for row in self.db.execute(
+            "SELECT id,key,value,confidence,source,learned_at FROM facts "
+            "WHERE subject=? AND superseded_by IS NULL "
+            "AND value NOT LIKE '(forgotten%' ORDER BY key",
+            (subject,),
+        )]
+
+    def confirm_fact(self, key: str) -> int | None:
+        value = self.recall_fact(key)
+        if value is None:
+            return None
+        return self.learn(key, value, source="confirmed", confidence="stated")
+
+    # ---- shared experiences and tested procedures -----------------------
+
+    def add_experience(
+        self, kind: str, title: str, *, summary: str = "", take: str = "",
+        owner_reaction: str = "", lessons=(), source: str = "",
+        project_id: str | None = None,
+    ) -> int:
+        now = time.time()
+        cur = self._write(
+            "INSERT INTO experiences "
+            "(kind,title,summary,take,owner_reaction,lessons,source,project_id,"
+            "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (kind, title, summary, take, owner_reaction,
+             json.dumps(list(lessons), ensure_ascii=False), source, project_id,
+             now, now),
+        )
+        return int(cur.lastrowid)
+
+    def update_experience(self, experience_id: int, **fields) -> bool:
+        append = fields.pop("append", False)
+        unknown = set(fields) - _EXPERIENCE_FIELDS
+        if unknown:
+            raise ValueError(f"unsupported experience fields: {', '.join(sorted(unknown))}")
+        if not fields:
+            return False
+        current = self.experience(experience_id)
+        if current is None:
+            return False
+
+        if "lessons" in fields:
+            lessons = fields["lessons"]
+            if not isinstance(lessons, (list, tuple)):
+                raise ValueError("lessons must be a list")
+            if append:
+                combined = list(current["lessons"])
+                seen = {str(item).casefold() for item in combined}
+                for lesson in lessons:
+                    value = str(lesson)
+                    if value.casefold() not in seen:
+                        combined.append(value)
+                        seen.add(value.casefold())
+                lessons = combined
+            fields["lessons"] = json.dumps(list(lessons), ensure_ascii=False)
+
+        if append and "owner_reaction" in fields:
+            reaction = str(fields["owner_reaction"] or "").strip()
+            prior = current["owner_reaction"]
+            fields["owner_reaction"] = (
+                f"{prior} / {reaction}" if prior and reaction
+                else reaction or prior
+            )
+
+        assignments = [f"{name}=?" for name in fields]
+        params = list(fields.values())
+        assignments.append("updated_at=?")
+        params.extend((time.time(), experience_id))
+        cur = self._write(
+            f"UPDATE experiences SET {', '.join(assignments)} WHERE id=?",
+            tuple(params),
+        )
+        return cur.rowcount > 0
+
+    def experience(self, experience_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM experiences WHERE id=?", (experience_id,)
+        ).fetchone()
+        return _decode_experience(row) if row else None
+
+    def experiences(self, kind: str | None = None,
+                    limit: int = 20) -> list[dict]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+        if kind is None:
+            rows = self.db.execute(
+                "SELECT * FROM experiences ORDER BY created_at DESC,id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM experiences WHERE kind=? "
+                "ORDER BY created_at DESC,id DESC LIMIT ?",
+                (kind, limit),
+            ).fetchall()
+        return [_decode_experience(row) for row in rows]
+
+    def find_experiences(self, query: str, limit: int = 3) -> list[dict]:
+        terms = _search_terms(query)
+        limit = max(0, int(limit))
+        if not terms or not limit:
+            return []
+        clauses = " OR ".join(
+            "(lower(title) LIKE ? OR lower(summary) LIKE ? OR lower(lessons) LIKE ?)"
+            for _ in terms
+        )
+        params = tuple(f"%{term}%" for term in terms for _ in range(3))
+        rows = self.db.execute(
+            f"SELECT * FROM experiences WHERE {clauses}", params
+        ).fetchall()
+        ranked = []
+        for row in rows:
+            item = _decode_experience(row)
+            fields = (
+                str(item.get("title") or "").lower(),
+                str(item.get("summary") or "").lower(),
+                " ".join(str(lesson) for lesson in item["lessons"]).lower(),
+            )
+            score = sum(
+                1 for term in terms
+                if any(term in value for value in fields)
+            )
+            if score:
+                ranked.append((score, item))
+        ranked.sort(key=lambda pair: (
+            -pair[0], -(pair[1].get("created_at") or 0), -pair[1]["id"]))
+        return [item for _, item in ranked[:limit]]
+
+    def delete_experience(self, experience_id: int) -> bool:
+        cur = self._write("DELETE FROM experiences WHERE id=?", (experience_id,))
+        return cur.rowcount > 0
+
+    def add_procedure(
+        self, project_id: str | None, problem: str, fix: str,
+        verified_by: str = "",
+    ) -> int:
+        row = self.db.execute(
+            "SELECT id FROM procedures WHERE project_id IS ? AND problem=? AND fix=?",
+            (project_id, problem, fix),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+        cur = self._write(
+            "INSERT INTO procedures "
+            "(project_id,problem,fix,verified_by,created_at) VALUES (?,?,?,?,?)",
+            (project_id, problem, fix, verified_by, time.time()),
+        )
+        return int(cur.lastrowid)
+
+    def procedures(
+        self, project_id: str | None = None, query: str | None = None,
+        limit: int = 5,
+    ) -> list[dict]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+        sql = "SELECT * FROM procedures"
+        params: list = []
+        if project_id is not None:
+            sql += " WHERE project_id=?"
+            params.append(project_id)
+        rows = self.db.execute(
+            sql + " ORDER BY created_at DESC,id DESC", tuple(params)
+        ).fetchall()
+        if not query:
+            return [dict(row) for row in rows[:limit]]
+        terms = _search_terms(query)
+        if not terms:
+            return []
+        ranked = []
+        for row in rows:
+            item = dict(row)
+            fields = tuple(
+                str(item.get(name) or "").lower()
+                for name in ("problem", "fix")
+            )
+            score = sum(
+                1 for term in terms
+                if any(term in value for value in fields)
+            )
+            if score:
+                ranked.append((score, item))
+        ranked.sort(key=lambda pair: (
+            -pair[0], -(pair[1].get("created_at") or 0), -pair[1]["id"]))
+        return [item for _, item in ranked[:limit]]
+
+    def delete_procedure(self, procedure_id: int) -> bool:
+        cur = self._write("DELETE FROM procedures WHERE id=?", (procedure_id,))
+        return cur.rowcount > 0
 
     # ---- persisted conversation -----------------------------------------
 

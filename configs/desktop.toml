@@ -76,7 +76,7 @@ capabilities = [
     "ui.windows", "ui.act",
     "media.inspect",
     # Image and video work once llava:7b is pulled; uncomment then:
-    # "vision.describe", "media.video",
+    # "vision.describe", "media.video", "media.watch",
     # screen.view is for looking at OTHER machines' screens on request; the
     # owner's own screen is [sight] above, not a worker capability.
 ]

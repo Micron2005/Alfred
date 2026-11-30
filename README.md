@@ -25,6 +25,15 @@ conversation. For local voice support, install `faster-whisper` and `piper-tts`
 with `pip install faster-whisper piper-tts`. Speech recognition and synthesis
 stay on this machine.
 
+## Shared memories and watching together
+
+Say “we just watched …” to save something you watched, or attach a video and
+ask Alfred to watch it “with me” or “together”. He reviews it in short
+segments; the tested `media.watch` worker is enabled by uncommenting it next
+to `media.video` in `configs/desktop.toml`. Saved experiences, owner facts and
+tested procedures can be inspected through `GET /api/memory` and corrected or
+deleted through its authenticated `/api/memory/*` endpoints.
+
 ## Alfred can see you
 
 Use the camera button on his page, then say “learn my face” to enroll or
