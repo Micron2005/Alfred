@@ -22,6 +22,8 @@ DEFAULTS: dict = {
         "id": None,  # defaults to the hostname
         "capabilities": [],
         "concurrency": 1,
+        "long_capabilities": ["media.watch"],
+        "long_concurrency": 1,
         "heartbeat_s": 5,
         "software": [],  # probed at startup if left empty
     },

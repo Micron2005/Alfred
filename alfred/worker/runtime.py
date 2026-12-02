@@ -67,6 +67,10 @@ class WorkerRuntime:
         wcfg = cfg["worker"]
         self.worker_id: str = wcfg["id"]
         self.concurrency: int = wcfg["concurrency"]
+        self.long_capabilities: set[str] = set(
+            wcfg.get("long_capabilities", ["media.watch"])
+        )
+        self.long_concurrency: int = int(wcfg.get("long_concurrency", 1))
         self.heartbeat_s: int = wcfg["heartbeat_s"]
         self.software: list[str] = wcfg["software"]
 
@@ -83,6 +87,7 @@ class WorkerRuntime:
             log.warning("declared but unimplemented, not advertising: %s", sorted(missing))
 
         self._running = 0
+        self._running_long = 0
         self._done_keys: dict[str, TaskResult] = {}
         self._stop = asyncio.Event()
 
@@ -107,7 +112,7 @@ class WorkerRuntime:
             host=platform.node(),
             node_id=self.profile.node_id,
             capabilities=self.capabilities,
-            queue_depth=self._running,
+            queue_depth=self._running + self._running_long,
             vram_free_gb=vram_free_gb(),
             software=self.software,
             **telemetry(),
@@ -207,14 +212,21 @@ class WorkerRuntime:
         return result
 
     async def _run_one(self, task: Task) -> None:
-        self._running += 1
+        is_long = task.capability in self.long_capabilities
+        if is_long:
+            self._running_long += 1
+        else:
+            self._running += 1
         try:
             log.info("claimed %s (%s)", task.id, task.capability)
             result = await self._execute(task)
             await self.bus.complete(result)
             log.info("finished %s -> %s in %ss", task.id, result.status, result.duration_s)
         finally:
-            self._running -= 1
+            if is_long:
+                self._running_long -= 1
+            else:
+                self._running -= 1
 
     async def _connect_patiently(self) -> None:
         """A worker that starts before the desktop is normal. Say so once a
@@ -249,14 +261,37 @@ class WorkerRuntime:
         inflight: set[asyncio.Task] = set()
         try:
             while not self._stop.is_set():
-                if self._running >= self.concurrency:
+                claimable = []
+                long_available = self._running_long < self.long_concurrency
+                normal_available = self._running < self.concurrency
+                if long_available:
+                    claimable.extend(
+                        capability for capability in self.capabilities
+                        if capability in self.long_capabilities
+                    )
+                if normal_available:
+                    claimable.extend(
+                        capability for capability in self.capabilities
+                        if capability not in self.long_capabilities
+                    )
+                if not claimable:
                     await asyncio.sleep(0.2)
                     continue
                 if self.claim_delay_s:
                     # Approximate but effective: anything still queued after
                     # this nap is work nobody else wanted.
                     await asyncio.sleep(self.claim_delay_s)
-                task = await self.bus.claim(self.capabilities, self.worker_id, wait_s=5.0)
+                blocked_long = (
+                    not long_available
+                    and any(c in self.long_capabilities for c in self.capabilities)
+                )
+                blocked_normal = (
+                    not normal_available
+                    and any(c not in self.long_capabilities for c in self.capabilities)
+                )
+                wait_s = 0.2 if blocked_long or blocked_normal else 5.0
+                task = await self.bus.claim(
+                    claimable, self.worker_id, wait_s=wait_s)
                 if task is None:
                     continue
                 runner = asyncio.create_task(self._run_one(task))

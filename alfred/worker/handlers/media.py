@@ -48,6 +48,39 @@ def _vision_model(cfg: dict) -> str:
     return llm.vision_model(cfg)
 
 
+def _local_watch_cfg(cfg: dict) -> dict:
+    core = cfg.get("core") or {}
+    worker = cfg.get("worker") or {}
+    local_core = {
+        "provider": "ollama",
+        "ollama_url": (
+            worker.get("ollama_url")
+            or core.get("ollama_url")
+            or "http://127.0.0.1:11434"
+        ),
+        "model": worker.get("watch_model") or (
+            core.get("model")
+            if core.get("provider") == "ollama"
+            else "qwen2.5:7b"
+        ),
+    }
+    for key in ("keep_alive", "num_ctx", "num_predict"):
+        if key in core:
+            local_core[key] = core[key]
+
+    local = dict(cfg)
+    local["core"] = local_core
+    local["worker"] = {
+        **worker,
+        "vision_model": (
+            worker.get("vision_model")
+            or core.get("vision_model")
+            or "llava:7b"
+        ),
+    }
+    return local
+
+
 def _b64(path: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode()
 
@@ -262,6 +295,9 @@ async def media_watch(task: Task, cfg: dict) -> TaskResult:
     if path.suffix.lower() not in VIDEO_EXTS:
         return fail(task, f"{path.suffix} is not a video type I can watch")
 
+    watch_cfg = _local_watch_cfg(cfg)
+    watch_vision_model = watch_cfg["worker"]["vision_model"]
+
     try:
         duration = await _ffprobe_duration(path)
     except Exception as exc:
@@ -328,8 +364,8 @@ async def media_watch(task: Task, cfg: dict) -> TaskResult:
             )
             try:
                 note = await llm.complete(
-                    prompt, cfg, system=VISION_SYSTEM, images=frames,
-                    model=_vision_model(cfg), timeout=300,
+                    prompt, watch_cfg, system=VISION_SYSTEM, images=frames,
+                    model=watch_vision_model, timeout=300,
                 )
             except Exception:
                 note = "(could not see this part)"
@@ -353,7 +389,7 @@ async def media_watch(task: Task, cfg: dict) -> TaskResult:
     )
     try:
         synthesis = await llm.complete_json(
-            synthesis_prompt, cfg, system=llm.WORKER_SYSTEM)
+            synthesis_prompt, watch_cfg, system=llm.WORKER_SYSTEM)
     except Exception as exc:
         return fail(task, f"could not synthesize the video notes: {exc}")
 
