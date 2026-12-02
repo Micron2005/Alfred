@@ -20,6 +20,7 @@ class SpellTest(unittest.TestCase):
     def test_own_words_are_accepted(self):
         self.assertEqual(spell.check("that's bussin", own_words={"bussin"}), [])
         self.assertEqual(spell.check("that's bussin")[0]["word"], "bussin")
+        self.assertEqual(spell.check("Mukarram\u2019s and Mukarram's", own_words={"mukarram"}), [])
 
     def test_whole_words_with_accents_and_curly_apostrophes(self):
         self.assertEqual(spell.check("a café and I couldn\u2019t"), [])

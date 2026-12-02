@@ -46,7 +46,8 @@ def check(text: str, own_words: set[str] | frozenset[str] = frozenset(),
             continue                               # café, names: English list can't judge
         if word.isupper() and len(word) <= 5:      # acronyms: GPU, ESP, NATS
             continue
-        if low in sc or (low.endswith("'s") and low[:-2] in sc):
+        if low in sc or (low.endswith("'s")
+                         and (low[:-2] in sc or low[:-2] in own_words)):
             continue
         cands = sorted(sc.candidates(low) or (),
                        key=lambda c: (-sc.word_usage_frequency(c), c))
