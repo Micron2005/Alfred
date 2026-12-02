@@ -361,7 +361,7 @@ class Alfred:
                 names.setdefault(name.casefold(), (name, name))
         names[self.local_worker_id.casefold()] = (
             self.local_worker_id, self.local_worker_id)
-        for alias in ("desktop", "computer", "this computer"):
+        for alias in ("desktop", "this computer", "my computer"):
             names[alias] = (alias, self.local_worker_id)
         return names
 
@@ -475,7 +475,7 @@ class Alfred:
 
     async def _pending_reroute_reply(
         self, message: str, via: str,
-    ) -> str | None:
+    ) -> tuple[str, str | None] | None:
         raw = self.state.setting("pending_reroute", "")
         if not raw:
             return None
@@ -492,20 +492,28 @@ class Alfred:
             return None
         if self._is_reroute_yes(message):
             self.state.set_setting("pending_reroute", "")
+            project_id = pending.get("project_id")
+            if pending.get("kind") == "resume" and project_id:
+                return await self._resume(
+                    str(project_id), str(project_id), via=via,
+                    request_message=str(pending["message"]),
+                    forced_target=self.local_worker_id,
+                )
             rerouted = await self._converse(
-                str(pending["message"]), pending.get("project_id"), None,
+                str(pending["message"]), project_id, None,
                 via=via, forced_target=self.local_worker_id, remember=False,
             )
-            return rerouted
+            return rerouted, project_id
         if self._is_reroute_no(message):
             self.state.set_setting("pending_reroute", "")
-            return f"Okay, I'll leave it for the {machine}."
+            return f"Okay, I'll leave it for the {machine}.", pending.get("project_id")
         self.state.set_setting("pending_reroute", "")
         return None
 
     async def _route_tasks(
         self, tasks: list[Task], message: str, project_id: str | None,
         workers: list[WorkerAdvert], *, forced_target: str | None = None,
+        kind: str | None = None,
     ) -> str | None:
         project = self.state.project(project_id) if project_id else None
         named = self._named_machine(message)
@@ -530,7 +538,7 @@ class Alfred:
             capability = ""
             if advert is None:
                 reason = "offline"
-            elif all(task.capability in advert.full for task in planned):
+            elif all(advert.is_full(task.capability) for task in planned):
                 reason = "busy"
             else:
                 unsupported = next(
@@ -543,10 +551,13 @@ class Alfred:
                     capability = unsupported
             if not reason:
                 continue
-            self.state.set_setting("pending_reroute", json.dumps({
+            pending = {
                 "message": message, "project_id": project_id,
                 "machine": machine, "reason": reason, "at": time.time(),
-            }))
+            }
+            if kind:
+                pending["kind"] = kind
+            self.state.set_setting("pending_reroute", json.dumps(pending))
             if reason == "offline":
                 reply = f"The {machine}'s offline right now."
             elif reason == "busy":
@@ -636,8 +647,10 @@ class Alfred:
             pending = self.state.undelivered()
             reroute_reply = await self._pending_reroute_reply(message, via)
             if reroute_reply is not None:
-                self._remember(message, reroute_reply, pending, project_id, via=via)
-                return reroute_reply
+                reply, reroute_project_id = reroute_reply
+                self._remember(
+                    message, reply, pending, reroute_project_id, via=via)
+                return reply
             sight_reply = self.sight.command(message)
             if sight_reply and not self.sight.open:
                 self.presence.set_camera(False)
@@ -1200,7 +1213,7 @@ class Alfred:
 
     async def _resume(
         self, name: str, fallback_pid: str | None, *, via: str = "text",
-        request_message: str = "",
+        request_message: str = "", forced_target: str | None = None,
     ) -> tuple[str, str | None]:
         query = name or fallback_pid
         project = self.state.find_project(query) if query else None
@@ -1258,7 +1271,8 @@ class Alfred:
             return reply, pid
 
         reroute = await self._route_tasks(
-            tasks, request_message or planner_request, pid, machine_adverts)
+            tasks, request_message or planner_request, pid, machine_adverts,
+            forced_target=forced_target, kind="resume")
         if reroute:
             return reroute, pid
 

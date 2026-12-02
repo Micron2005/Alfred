@@ -107,6 +107,10 @@ class MachineContractTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(worker.advert().full, ["code.test", "media.watch"])
 
+        family = advert("zenbook", ["code.*"], full=["code.*"])
+        self.assertTrue(family.can("code.test"))
+        self.assertTrue(family.is_full("code.test"))
+
     def test_scheduler_never_falls_back_from_a_named_remote_target(self):
         task = Task(capability="code.test", prompt="test", target="zenbook")
         self.assertFalse(
@@ -218,6 +222,23 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         run.assert_not_awaited()
         plan.assert_awaited()
 
+    async def test_busy_check_matches_full_capability_families(self):
+        self.add_machine()
+        plan, _ = self.plan_task()
+        run = self.mock_execution()
+        await self.bus.heartbeat(advert(
+            "zenbook", ["code.*"], full=["code.*"]))
+
+        reply = await self.core.converse("Run tests on my zenbook")
+
+        self.assertEqual(
+            reply,
+            "The zenbook's busy with something else right now. "
+            "Want me to do it on the desktop instead?",
+        )
+        run.assert_not_awaited()
+        plan.assert_awaited_once()
+
     async def test_yes_reroutes_to_desktop_but_no_leaves_it(self):
         self.add_machine()
         plan, _ = self.plan_task()
@@ -277,6 +298,9 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.await_args.args[0][0].target, "desktop")
         self.assertTrue(self.core._might_need_work("on my zenbook"))
         self.assertEqual(task.target, "zenbook")
+        self.assertIsNone(self.core._named_machine("what's up with the computer"))
+        self.assertEqual(self.core._named_machine("Run it on my computer"), "desktop")
+        self.assertEqual(self.core._named_machine("Run it on this computer"), "desktop")
 
     async def test_machine_roles_listing_and_project_pinning(self):
         self.add_machine()
@@ -338,6 +362,57 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply, "Done.")
         self.assertEqual(run.await_args.args[0][0].target, "zenbook")
         plan.assert_awaited_once()
+
+    async def test_approved_resume_reroute_completes_project_step_on_desktop(self):
+        self.add_machine()
+        project_id = self.core.state.create_project("Rover")
+        self.core.state.set_project_machine(project_id, "zenbook")
+        self.core.state.log_step(project_id, "next", "Calculate the next value")
+        plan, _ = self.plan_task(Task(
+            capability="calc.eval", prompt="calculate", inputs={"expression": "2+2"},
+        ))
+
+        async def complete_on_desktop(tasks, _offline):
+            task = tasks[0]
+            self.assertEqual(task.target, "desktop")
+            return {
+                task.id: TaskResult(
+                    task_id=task.id, worker_id="desktop", status="ok",
+                    summary="4",
+                )
+            }
+
+        run = self.enterContext(
+            patch.object(self.core, "_run_graph", new_callable=AsyncMock,
+                         side_effect=complete_on_desktop)
+        )
+        self.enterContext(
+            patch.object(self.core, "_speak_and_attach",
+                         new_callable=AsyncMock, return_value="Done.")
+        )
+
+        question = await self.core.converse(
+            "continue working on Rover", project_id=project_id)
+        pending = json.loads(self.core.state.setting("pending_reroute"))
+        self.assertIn("Want me to do it on the desktop instead?", question)
+        self.assertEqual(pending["kind"], "resume")
+        self.assertEqual(pending["project_id"], project_id)
+        self.assertEqual(self.core.state.steps(project_id, "next")[0]["body"],
+                         "Calculate the next value")
+
+        reply = await self.core.converse("yes")
+
+        self.assertEqual(reply, "Done.")
+        self.assertEqual(self.core.state.setting("pending_reroute"), "")
+        self.assertEqual(self.core.state.steps(project_id, "next"), [])
+        done = self.core.state.steps(project_id, "done")
+        self.assertEqual(
+            done[0]["body"],
+            "Calculate the next value — verified: calc.eval: 4",
+        )
+        self.assertEqual(run.await_count, 1)
+        self.assertEqual(plan.await_count, 2)
+        self.assertIn(("User", "yes"), self.core.state.recent_turns(project_id))
 
     async def test_planner_machine_is_accepted_only_when_online_and_capable(self):
         entries = [

@@ -151,6 +151,13 @@ class WorkerAdvert:
             for c in self.capabilities
         )
 
+    def is_full(self, capability: str) -> bool:
+        """Return whether a slot is full for this capability or its family."""
+        return any(
+            capability == c or (c.endswith(".*") and capability.startswith(c[:-1]))
+            for c in self.full
+        )
+
     def meets(self, requires: dict[str, Any]) -> bool:
         if requires.get("min_ram_gb", 0) > self.ram_free_gb:
             return False
