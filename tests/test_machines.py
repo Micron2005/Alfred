@@ -484,6 +484,38 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.await_args.args[0][0].target, "desktop")
         self.assertEqual(run.await_count, 1)
 
+    async def test_accepted_image_reroute_uses_desktop_capabilities(self):
+        self.add_machine()
+        await self.bus.heartbeat(advert(
+            "zenbook", ["vision.describe"], full=["vision.describe"]))
+        await self.bus.heartbeat(advert("desktop", ["media.inspect"]))
+
+        async def network_capabilities(*, only=None):
+            return await Alfred._network_capabilities(self.core, only=only)
+
+        self.network.side_effect = network_capabilities
+        run = self.mock_execution()
+        image = "/tmp/photo.png"
+
+        question = await self.core.converse(
+            "On my zenbook, what's in this?", attachments=[image])
+        self.assertIn("The zenbook's busy", question)
+        self.assertEqual(
+            json.loads(self.core.state.setting("pending_reroute"))["attachments"],
+            [image],
+        )
+
+        reply = await self.core.converse("yes")
+
+        self.assertEqual(reply, "Done.")
+        task = run.await_args.args[0][0]
+        self.assertEqual(task.capability, "media.inspect")
+        self.assertEqual(task.target, "desktop")
+        self.assertEqual(
+            [call.kwargs["only"] for call in self.network.await_args_list],
+            [None, "desktop"],
+        )
+
     async def test_planner_machine_is_accepted_only_when_online_and_capable(self):
         entries = [
             {"ref": "good", "capability": "code.test", "prompt": "test",

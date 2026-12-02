@@ -285,7 +285,9 @@ class Alfred:
 
     # ---- conversation loop ----------------------------------------------
 
-    async def _network_capabilities(self) -> list[str]:
+    async def _network_capabilities(
+        self, *, only: str | None = None,
+    ) -> list[str]:
         """What the network can do right now, from live heartbeats.
 
         A sleeping Zenbook removes code.write from the menu, so Alfred plans
@@ -294,6 +296,8 @@ class Alfred:
         implemented = registered_capabilities()
         available: set[str] = set()
         for worker in await self.bus.workers():
+            if only is not None and worker.worker_id.casefold() != only.casefold():
+                continue
             for cap in worker.capabilities:
                 if cap.endswith(".*"):
                     available |= {c for c in implemented if c.startswith(cap[:-1])}
@@ -826,7 +830,7 @@ class Alfred:
         offline: dict[str, str] = {}
         machine_adverts: list[WorkerAdvert] = []
         if attachments:
-            available = await self._network_capabilities()
+            available = await self._network_capabilities(only=forced_target)
             tasks = self._attachment_tasks(attachments, message, available=set(available))
         elif self._asks_about_own_screen(message):
             # A fresh look beats a twenty-second-old glance, and the owner's
