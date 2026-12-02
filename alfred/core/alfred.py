@@ -353,6 +353,211 @@ class Alfred:
                     out.setdefault(cap, row.get("name") or row["node_id"])
         return out
 
+    def _known_machines(self) -> dict[str, tuple[str, str]]:
+        names = {}
+        for row in self.state.all_nodes():
+            name = (row.get("name") or "").strip()
+            if name:
+                names.setdefault(name.casefold(), (name, name))
+        names[self.local_worker_id.casefold()] = (
+            self.local_worker_id, self.local_worker_id)
+        for alias in ("desktop", "computer", "this computer"):
+            names[alias] = (alias, self.local_worker_id)
+        return names
+
+    def _machine_name_pattern(self, names: dict[str, tuple[str, str]]) -> str:
+        return "|".join(
+            re.escape(name) for name in sorted(names, key=len, reverse=True))
+
+    def _named_machine(self, message: str) -> str | None:
+        names = self._known_machines()
+        if not names:
+            return None
+        match = re.search(
+            r"\b(?:on|using|with)\s+(?:my\s+|the\s+)?("
+            + self._machine_name_pattern(names) + r")\b",
+            message, re.IGNORECASE,
+        )
+        return names[match.group(1).casefold()][1] if match else None
+
+    async def _machine_context(
+        self,
+    ) -> tuple[str, list[WorkerAdvert]]:
+        workers = [w for w in await self.bus.workers() if w.capabilities]
+        lines = []
+        for worker in sorted(workers, key=lambda item: item.worker_id.casefold()):
+            role = self.state.setting(
+                f"machine_role:{worker.worker_id.casefold()}", "")
+            description = f"- {worker.worker_id}"
+            if role:
+                description += f" — {role}"
+            description += (
+                f"; capabilities: {', '.join(worker.capabilities)}"
+                f"; full: {', '.join(worker.full) or 'none'}"
+            )
+            lines.append(description)
+        return "\n".join(lines), workers
+
+    async def _machine_command(self, message: str) -> str | None:
+        plain = re.sub(
+            r"^alfred(?:,\s*|\s+)", "", message.strip(), flags=re.IGNORECASE
+        ).rstrip(" \t\r\n.,!?;:").strip()
+        names = self._known_machines()
+        pattern = self._machine_name_pattern(names)
+        if re.fullmatch(
+                r"what are my machines|what(?:'|’)s each machine doing|machines",
+                plain, re.IGNORECASE):
+            workers = {
+                worker.worker_id.casefold(): worker
+                for worker in await self.bus.workers()
+                if worker.capabilities
+            }
+            actual = {
+                row["name"].strip().casefold(): row["name"].strip()
+                for row in self.state.all_nodes() if row.get("name")
+            }
+            actual[self.local_worker_id.casefold()] = self.local_worker_id
+            lines = []
+            for display in sorted(actual.values(), key=str.casefold):
+                target = display
+                worker = workers.get(target.casefold())
+                status = (
+                    "offline" if worker is None
+                    else "busy" if worker.queue_depth or worker.full
+                    else "online"
+                )
+                line = f"{display}: {status}"
+                if worker:
+                    line += f" ({', '.join(worker.capabilities)})"
+                role = self.state.setting(f"machine_role:{target.casefold()}", "")
+                if role:
+                    line += f" — {role}"
+                lines.append(line)
+            return "\n".join(lines) or "No machines are known yet."
+
+        role = re.fullmatch(
+            rf"(?:the\s+|my\s+)?({pattern})\s+is\s+(?:for|my)\s+(.+)",
+            plain, re.IGNORECASE,
+        ) if pattern else None
+        if role:
+            display, target = names[role.group(1).casefold()]
+            purpose = role.group(2).strip()
+            self.state.set_setting(
+                f"machine_role:{target.casefold()}", purpose)
+            return f"Got it, the {display} is for {purpose}."
+
+        pin = re.fullmatch(
+            rf"(?:project\s+)?(.+?)\s+(?:is|lives)\s+on\s+"
+            rf"(?:my\s+|the\s+)?({pattern})",
+            plain, re.IGNORECASE,
+        ) if pattern else None
+        if pin:
+            project = self.state.find_project(pin.group(1).strip())
+            if project:
+                display, target = names[pin.group(2).casefold()]
+                self.state.set_project_machine(project["id"], target)
+                return f"Okay, {project['name']} lives on the {display}."
+        return None
+
+    @staticmethod
+    def _is_reroute_yes(message: str) -> bool:
+        plain = message.strip().casefold().rstrip(" \t\r\n.,!?")
+        return bool(re.fullmatch(
+            r"(?:yes|yeah|yep|sure|ok|okay|do it|go ahead)(?: please)?",
+            plain,
+        ))
+
+    @staticmethod
+    def _is_reroute_no(message: str) -> bool:
+        plain = message.strip().casefold().rstrip(" \t\r\n.,!?")
+        return bool(re.fullmatch(
+            r"(?:no|nope|wait|never mind|never-mind|not now)", plain))
+
+    async def _pending_reroute_reply(
+        self, message: str, via: str,
+    ) -> str | None:
+        raw = self.state.setting("pending_reroute", "")
+        if not raw:
+            return None
+        try:
+            pending = json.loads(raw)
+            created_at = float(pending["at"])
+            machine = str(pending["machine"])
+        except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+            self.state.set_setting("pending_reroute", "")
+            return None
+        age = time.time() - created_at
+        if age < 0 or age >= 10 * 60:
+            self.state.set_setting("pending_reroute", "")
+            return None
+        if self._is_reroute_yes(message):
+            self.state.set_setting("pending_reroute", "")
+            rerouted = await self._converse(
+                str(pending["message"]), pending.get("project_id"), None,
+                via=via, forced_target=self.local_worker_id, remember=False,
+            )
+            return rerouted
+        if self._is_reroute_no(message):
+            self.state.set_setting("pending_reroute", "")
+            return f"Okay, I'll leave it for the {machine}."
+        self.state.set_setting("pending_reroute", "")
+        return None
+
+    async def _route_tasks(
+        self, tasks: list[Task], message: str, project_id: str | None,
+        workers: list[WorkerAdvert], *, forced_target: str | None = None,
+    ) -> str | None:
+        project = self.state.project(project_id) if project_id else None
+        named = self._named_machine(message)
+        project_target = project.get("machine") if project else None
+        target = forced_target or named or project_target
+        if target:
+            for task in tasks:
+                task.target = target
+
+        by_target: dict[str, list[Task]] = {}
+        for task in tasks:
+            if (task.target
+                    and task.target.casefold() != self.local_worker_id.casefold()):
+                by_target.setdefault(task.target, []).append(task)
+        for machine, planned in by_target.items():
+            advert = next(
+                (worker for worker in workers
+                 if worker.worker_id.casefold() == machine.casefold()),
+                None,
+            )
+            reason = ""
+            capability = ""
+            if advert is None:
+                reason = "offline"
+            elif all(task.capability in advert.full for task in planned):
+                reason = "busy"
+            else:
+                unsupported = next(
+                    (task.capability for task in planned
+                     if not advert.can(task.capability)),
+                    None,
+                )
+                if unsupported:
+                    reason = "capability"
+                    capability = unsupported
+            if not reason:
+                continue
+            self.state.set_setting("pending_reroute", json.dumps({
+                "message": message, "project_id": project_id,
+                "machine": machine, "reason": reason, "at": time.time(),
+            }))
+            if reason == "offline":
+                reply = f"The {machine}'s offline right now."
+            elif reason == "busy":
+                reply = f"The {machine}'s busy with something else right now."
+            else:
+                reply = f"The {machine} isn't set up for that ({capability})."
+            if project and project_target and not named and not forced_target:
+                reply = f"{project['name']} lives on the {machine}. {reply}"
+            return reply + " Want me to do it on the desktop instead?"
+        return None
+
     def _owner_briefing(self) -> str:
         """What Alfred currently knows about his friend. The fresh-start
         persona promises he learns you over time; this is where that memory
@@ -375,7 +580,10 @@ class Alfred:
     })
 
     def _might_need_work(self, message: str) -> bool:
-        return message.casefold().strip().rstrip(".!?") not in self._CHAT_ONLY
+        return (
+            self._named_machine(message) is not None
+            or message.casefold().strip().rstrip(".!?") not in self._CHAT_ONLY
+        )
 
     def _recent_conversation(self, project_id: str | None) -> str:
         return "\n".join(
@@ -423,25 +631,33 @@ class Alfred:
                        attachments: list[str] | None = None, *,
                        via: str = "text") -> str:
         self._asked_at = time.time()
-        sight_reply = self.sight.command(message)
-        if sight_reply and not self.sight.open:
-            self.presence.set_camera(False)
-        recent_turns = self.state.recent_turns(project_id, limit=6)
-        last_reply = next(
-            (body for role, body in reversed(recent_turns) if role == "Alfred"),
-            None,
-        )
-        switched = (
-            sight_reply or self.presence.command(message)
-            or self.memory.command(message, last_reply=last_reply)
-            or self.hands.command(message)
-        )
-        if switched:
-            self._remember(message, switched, [], project_id, via=via)
-            return switched
         self._talking = True
         try:
             pending = self.state.undelivered()
+            reroute_reply = await self._pending_reroute_reply(message, via)
+            if reroute_reply is not None:
+                self._remember(message, reroute_reply, pending, project_id, via=via)
+                return reroute_reply
+            sight_reply = self.sight.command(message)
+            if sight_reply and not self.sight.open:
+                self.presence.set_camera(False)
+            recent_turns = self.state.recent_turns(project_id, limit=6)
+            last_reply = next(
+                (body for role, body in reversed(recent_turns) if role == "Alfred"),
+                None,
+            )
+            switched = (
+                sight_reply or self.presence.command(message)
+                or self.memory.command(message, last_reply=last_reply)
+                or self.hands.command(message)
+            )
+            if switched:
+                self._remember(message, switched, [], project_id, via=via)
+                return switched
+            machine_reply = await self._machine_command(message)
+            if machine_reply is not None:
+                self._remember(message, machine_reply, pending, project_id, via=via)
+                return machine_reply
             command = await self._project_command(message, project_id, via=via)
             if command is not None:
                 reply, project_id_used = command
@@ -506,28 +722,52 @@ class Alfred:
 
     async def _converse(self, message: str, project_id: str | None,
                         attachments: list[str] | None, *,
-                        via: str = "text") -> str:
+                        via: str = "text", forced_target: str | None = None,
+                        remember: bool = True) -> str:
         pending = self.state.undelivered()
+
+        def remember_reply(reply: str) -> None:
+            if remember:
+                self._remember(message, reply, pending, project_id, via=via)
+
         watch_paths = self._watch_path(message, attachments)
         if watch_paths:
             available = await self._network_capabilities()
+            watch_tasks = [
+                Task(
+                    capability="media.watch", prompt=message,
+                    inputs={"path": str(path), "title": path.stem},
+                    project_id=project_id or self.active_project,
+                    timeout_s=7200,
+                )
+                for path in watch_paths
+            ]
+            _, machine_adverts = await self._machine_context()
+            reroute = await self._route_tasks(
+                watch_tasks, message, project_id, machine_adverts,
+                forced_target=forced_target,
+            )
+            if reroute:
+                remember_reply(reroute)
+                return reroute
             if "media.watch" not in available:
                 reply = (
                     "I can't watch videos yet. The watcher isn't switched on: "
                     'uncomment "media.watch" in configs/desktop.toml (it needs '
                     "ffmpeg and a vision model, e.g. ollama pull llava:7b)."
                 )
-                self._remember(message, reply, pending, project_id, via=via)
+                remember_reply(reply)
                 return reply
-            for watch_path in watch_paths:
-                self._schedule_watch(watch_path, message, project_id)
+            for watch_path, watch_task in zip(watch_paths, watch_tasks):
+                self._schedule_watch(
+                    watch_path, message, project_id, target=watch_task.target)
             names = [path.name for path in watch_paths]
             videos = " and ".join(names)
             reply = (
                 f"Okay, watching {videos} now. It'll take me a while "
                 "for a full film. I'll tell you what I thought when I'm done."
             )
-            self._remember(message, reply, pending, project_id, via=via)
+            remember_reply(reply)
             return reply
 
         told_title = self._told_watch_title(message, attachments)
@@ -548,7 +788,7 @@ class Alfred:
             )
             reply = await self._speak_via(
                 prompt, briefing, recent, [], via)
-            self._remember(message, reply, pending, project_id, via=via)
+            remember_reply(reply)
             return reply
 
         recent = self._recent_conversation(project_id)
@@ -556,6 +796,7 @@ class Alfred:
             project_id, message=message)
 
         offline: dict[str, str] = {}
+        machine_adverts: list[WorkerAdvert] = []
         if attachments:
             available = await self._network_capabilities()
             tasks = self._attachment_tasks(attachments, message, available=set(available))
@@ -564,17 +805,20 @@ class Alfred:
             # own screen never goes through the planner or a worker.
             reply = await self._speak_via(
                 message, briefing, recent, [await self._fresh_look(message)], via)
-            self._remember(message, reply, pending, project_id, via=via)
+            remember_reply(reply)
             return reply
         elif self._might_need_work(message):
             available = await self._network_capabilities()
             offline = await self._offline_hands(available)
+            machine_briefing, machine_adverts = await self._machine_context()
             planner_briefing, _ = self._conversation_briefing(
                 project_id, message=message, for_planner=True)
             tasks = await planner.plan(
                 message, planner_briefing, self.cfg, project_id,
                 available=sorted(set(available) | set(offline)),
                 recent_conversation=recent,
+                machines=machine_briefing,
+                machine_adverts=machine_adverts,
             )
         else:
             tasks = []
@@ -582,16 +826,26 @@ class Alfred:
         if not tasks:
             # Nothing worth delegating. Answer directly.
             reply = await self._speak_via(message, briefing, recent, [], via)
-            self._remember(message, reply, pending, project_id, via=via)
+            remember_reply(reply)
             self._learn_in_background(message)
             return reply
+
+        if not machine_adverts:
+            _, machine_adverts = await self._machine_context()
+        reroute = await self._route_tasks(
+            tasks, message, project_id, machine_adverts,
+            forced_target=forced_target,
+        )
+        if reroute:
+            remember_reply(reroute)
+            return reroute
 
         log.info("plan: %d tasks across %s", len(tasks),
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
         reply = await self._speak_and_attach(
             message, tasks, records, checked, briefing, recent, via=via)
-        self._remember(message, reply, pending, project_id, via=via)
+        remember_reply(reply)
         self._learn_in_background(message)
         return reply
 
@@ -635,13 +889,15 @@ class Alfred:
         return title or None
 
     def _schedule_watch(self, path: Path, message: str,
-                        project_id: str | None) -> None:
+                        project_id: str | None, *,
+                        target: str | None = None) -> None:
         project_id = project_id or self.active_project
         watch_task = Task(
             capability="media.watch", prompt=message,
             inputs={"path": str(path), "title": path.stem},
             project_id=project_id,
             timeout_s=7200,
+            target=target,
         )
 
         async def _run() -> None:
@@ -711,8 +967,12 @@ class Alfred:
             label = planner.outcome(task, result)
             _, note = planner.verify(task, result)
             records.append((task, result, label))
+            machine = f"; worker_id={result.worker_id}"
+            if result.worker_id not in {
+                    self.local_worker_id, "owner-approval", "owner-stop", "none", ""}:
+                machine += f" (done on {result.worker_id})"
             checked.append(
-                f"[{task.capability}] {label} ({note})\n"
+                f"[{task.capability}] {label}{machine} ({note})\n"
                 f"{result.summary or result.error}"
             )
             if label == "failed":
@@ -778,13 +1038,18 @@ class Alfred:
             r"(?:(?:working\s+on|on|with)\s+(?:project\s+)?|project\s+)(.+)",
             plain, re.IGNORECASE)
         if resume:
-            return await self._resume(resume.group(1).strip(), current_pid, via=via)
+            return await self._resume(
+                resume.group(1).strip(), current_pid, via=via,
+                request_message=message)
         resume = re.fullmatch(
             r"let(?:'|’)s continue working on\s+(.+)", plain, re.IGNORECASE)
         if resume:
-            return await self._resume(resume.group(1).strip(), current_pid, via=via)
+            return await self._resume(
+                resume.group(1).strip(), current_pid, via=via,
+                request_message=message)
         if re.fullmatch(r"continue working", plain, re.IGNORECASE):
-            return await self._resume("", current_pid, via=via)
+            return await self._resume(
+                "", current_pid, via=via, request_message=message)
 
         implicit_resume = re.fullmatch(r"(?:continue|resume)\s+(.+)", plain,
                                        re.IGNORECASE)
@@ -797,7 +1062,8 @@ class Alfred:
                 candidates = self._project_candidates(name)
                 if ((project and project["status"] == "active")
                         or len(candidates) > 1):
-                    return await self._resume(name, current_pid, via=via)
+                    return await self._resume(
+                        name, current_pid, via=via, request_message=message)
 
         where_status = re.fullmatch(
             r"where did we leave off"
@@ -890,7 +1156,10 @@ class Alfred:
                     return (f"I didn't create {name}: {root} isn't an existing "
                             "directory."), current_pid
                 root = str(root_path.resolve())
-            pid = self.state.create_project(name, goal, root=root)
+            pid = self.state.create_project(
+                name, goal, root=root,
+                machine=self.local_worker_id if root else None,
+            )
             self.active_project = pid
             self.state.set_setting("current_project", pid)
             suffix = f" Root: {root}." if root else ""
@@ -931,6 +1200,7 @@ class Alfred:
 
     async def _resume(
         self, name: str, fallback_pid: str | None, *, via: str = "text",
+        request_message: str = "",
     ) -> tuple[str, str | None]:
         query = name or fallback_pid
         project = self.state.find_project(query) if query else None
@@ -967,6 +1237,7 @@ class Alfred:
         planner_request = f"Next step for this project: {step_body}"
         available = await self._network_capabilities()
         offline = await self._offline_hands(available)
+        machine_briefing, machine_adverts = await self._machine_context()
         planner_briefing, _ = self._conversation_briefing(
             pid, base=brief, message=memory_query, for_planner=True)
         tasks = await planner.plan(
@@ -974,6 +1245,8 @@ class Alfred:
             available=sorted(set(available) | set(offline)),
             recent_conversation=recent,
             strict=True,
+            machines=machine_briefing,
+            machine_adverts=machine_adverts,
         )
         if not tasks:
             self.state.log_step(pid, "note", f"could not plan step: {step_body}")
@@ -983,6 +1256,11 @@ class Alfred:
                 briefing, recent, [], via,
             )
             return reply, pid
+
+        reroute = await self._route_tasks(
+            tasks, request_message or planner_request, pid, machine_adverts)
+        if reroute:
+            return reroute, pid
 
         records, checked = await self._run_and_check(tasks, offline)
         labels = ", ".join(label for _, _, label in records)
@@ -1142,7 +1420,8 @@ class Alfred:
                 "failed or is unverified — do not paper over it; if nothing did, "
                 "say nothing about failures at all. Older failures "
                 "and earlier topics were already reported; do not repeat them "
-                "unless the user asks. If a decision was made, say what it was "
+                "unless the user asks. Mention which machine did the work when "
+                "it was not the desktop. If a decision was made, say what it was "
                 "and why."
             )
         else:
