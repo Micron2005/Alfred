@@ -491,6 +491,39 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path in ("/api/spell", "/api/spell/word"):
+                from alfred import spell
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "payload must be an object"}); return
+                    st = bridge.alfred.state
+                    try:
+                        own = json.loads(st.setting("spell_words", "[]"))
+                    except ValueError:
+                        own = []
+                    if self.path == "/api/spell/word":
+                        word = str(payload.get("word", "")).strip().lower()
+                        if not _re.fullmatch(r"[a-z]+(?:'[a-z]+)*", word) or len(word) > 40:
+                            self._json(400, {"error": "not a word"}); return
+                        if word not in own:
+                            own = (own + [word])[-2000:]
+                            st.set_setting("spell_words", json.dumps(own))
+                        self._json(200, {"ok": True}); return
+                    if not spell.available():
+                        self._json(200, {"ok": False,
+                                         "hint": "pip install pyspellchecker"}); return
+                    text = payload.get("text", "")
+                    if not isinstance(text, str):
+                        self._json(400, {"error": "text must be a string"}); return
+                    self._json(200, {"ok": True,
+                                     "misspelled": spell.check(text, set(own))})
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path == "/api/memory/fact":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

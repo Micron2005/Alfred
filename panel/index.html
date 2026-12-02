@@ -95,6 +95,17 @@
   #text { flex: 1; background: transparent; border: 0; color: var(--text); font: inherit; resize: none; outline: none;
           max-height: 160px; min-height: 24px; padding: 8px 0; line-height: 1.45; }
   #text::placeholder { color: var(--faint); }
+  #textwrap { flex: 1; position: relative; display: flex; min-width: 0; }
+  #text { position: relative; z-index: 1; }
+  #spellmarks { position: absolute; inset: 0; padding: 8px 0; line-height: 1.45; font: inherit; color: transparent;
+                white-space: pre-wrap; overflow-wrap: break-word; overflow: hidden; pointer-events: none; }
+  #spellmarks mark { background: transparent; color: transparent; text-decoration: underline wavy #ff5d5d;
+                     text-decoration-skip-ink: none; text-underline-offset: 3px; }
+  #spellpop { display: none; width: 100%; max-width: 760px; margin: 0 auto 6px; gap: 6px; flex-wrap: wrap; align-items: center;
+              font-size: 13px; }
+  #spellpop.on { display: flex; }
+  #spellpop .sw { color: #ff8a8a; text-decoration: underline wavy #ff5d5d; text-underline-offset: 3px; margin-right: 4px; }
+  #spellpop .pill.fix { color: var(--text); border-color: var(--line2); }
   .round { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line2); background: transparent;
            display: flex; align-items: center; justify-content: center; color: var(--dim); }
   .round:hover:not(:disabled) { color: var(--text); border-color: var(--brass-dim); }
@@ -209,8 +220,9 @@
 
 <div id="composer">
   <button id="needs"></button>
+  <div id="spellpop" aria-live="polite"></div>
   <form id="bar">
-    <textarea id="text" rows="1" placeholder="Talk to Alfred…" spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea>
+    <div id="textwrap"><div id="spellmarks" aria-hidden="true"></div><textarea id="text" rows="1" placeholder="Talk to Alfred…" spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea></div>
     <button type="button" class="round" id="talk" title="Talk (click, speak, pause)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
     </button>
@@ -388,10 +400,74 @@
   $("bar").onsubmit = (e) => {
     e.preventDefault();
     if (busy) return;
-    const t = $("text").value.trim(); $("text").value = ""; grow(); send(t);
+    const t = $("text").value.trim(); $("text").value = ""; grow(); resetSpell(); send(t);
   };
   const grow = () => { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; };
-  $("text").oninput = grow;
+  $("text").oninput = () => { grow(); scheduleSpell(); };
+
+  // ---- spelling: Alfred checks it himself, so it works in any window ----
+  const marks = $("spellmarks"), spellPop = $("spellpop");
+  let spellOn = true, spellMiss = [], spellTimer = null, spellSeq = 0;
+  function drawSpell() {
+    const t = $("text").value; let html = "", at = 0;
+    for (const m of spellMiss) { html += esc(t.slice(at, m.start)) + "<mark>" + esc(t.slice(m.start, m.end)) + "</mark>"; at = m.end; }
+    marks.innerHTML = html + esc(t.slice(at)) + "\n";
+    marks.scrollTop = $("text").scrollTop;
+  }
+  function resetSpell() { clearTimeout(spellTimer); spellSeq++; spellMiss = []; drawSpell(); hideSpellPop(); }
+  async function checkSpell() {
+    if (!spellOn) return;
+    const text = $("text").value, seq = ++spellSeq;
+    if (!/[A-Za-z]{2}/.test(text)) { spellMiss = []; drawSpell(); hideSpellPop(); return; }
+    try {
+      const r = await api("/api/spell", {method: "POST", body: {text}});
+      if (seq !== spellSeq || $("text").value !== text) return;
+      if (!r.ok) { spellOn = false; spellMiss = []; drawSpell(); return; }   // checker not installed: leave the box alone
+      $("text").spellcheck = false;                                           // ours replaces the host's, no double lines
+      spellMiss = r.misspelled || []; drawSpell(); showSpellPop();
+    } catch (e) { /* locked or offline: try again on the next keystroke */ }
+  }
+  function scheduleSpell() {
+    const t = $("text").value;
+    spellMiss = spellMiss.filter((m) => t.slice(m.start, m.end) === m.word);
+    drawSpell(); if (!spellMiss.length) hideSpellPop();
+    clearTimeout(spellTimer); spellTimer = setTimeout(checkSpell, 350);
+  }
+  function spellTarget() {
+    const c = $("text").selectionStart;
+    return spellMiss.find((m) => c >= m.start && c <= m.end) || [...spellMiss].reverse().find((m) => m.end <= c);
+  }
+  function hideSpellPop() { spellPop.classList.remove("on"); spellPop.innerHTML = ""; }
+  function showSpellPop() {
+    const m = spellTarget(); if (!m) { hideSpellPop(); return; }
+    spellPop.innerHTML = `<span class="sw">${esc(m.word)}</span>` +
+      (m.suggestions.length ? m.suggestions.map((s, i) => `<button type="button" class="pill fix" data-i="${i}">${esc(s)}</button>`).join("")
+                            : `<span class="sub">no suggestions</span>`) +
+      `<button type="button" class="pill add">add to my words</button>`;
+    spellPop.classList.add("on");
+    spellPop.querySelectorAll("[data-i]").forEach((b) => b.onmousedown = (e) => { e.preventDefault(); fixWord(m, m.suggestions[+b.dataset.i]); });
+    spellPop.querySelector(".add").onmousedown = async (e) => {
+      e.preventDefault();
+      try { await api("/api/spell/word", {method: "POST", body: {word: m.word}}); } catch (_) {}
+      spellMiss = spellMiss.filter((x) => x.word.toLowerCase() !== m.word.toLowerCase()); drawSpell(); showSpellPop();
+    };
+  }
+  function fixWord(m, s) {
+    const t = $("text"); if (t.value.slice(m.start, m.end) !== m.word) return;
+    t.value = t.value.slice(0, m.start) + s + t.value.slice(m.end);
+    const d = s.length - m.word.length, c = m.end + d;
+    t.focus(); t.setSelectionRange(c, c);
+    spellMiss = spellMiss.filter((x) => x !== m).map((x) => x.start > m.start ? {...x, start: x.start + d, end: x.end + d} : x);
+    grow(); drawSpell(); showSpellPop();
+  }
+  $("text").addEventListener("scroll", () => { marks.scrollTop = $("text").scrollTop; });
+  $("text").addEventListener("click", () => { if (spellMiss.length) showSpellPop(); });
+  $("text").addEventListener("keyup", (e) => { if (e.key.startsWith("Arrow") && spellMiss.length) showSpellPop(); });
+  $("text").addEventListener("keydown", (e) => {     // Tab takes the first suggestion
+    if (e.key !== "Tab" || e.shiftKey || !spellPop.classList.contains("on")) return;
+    const m = spellTarget(); if (!m || !m.suggestions.length) return;
+    e.preventDefault(); fixWord(m, m.suggestions[0]);
+  });
   $("text").onkeydown = (e) => {
     if (speaking) stopSpeaking();                       // typing over him stops him
     if (e.key === "Enter" && !e.shiftKey) {
@@ -538,7 +614,7 @@
         else {
           const cur = $("text").value;
           $("text").value = cur ? cur.replace(/\s+$/, "") + " " + text : text;
-          grow();
+          grow(); scheduleSpell();
           note("Still on the last thing. I've put that in the box; send it when I'm done.");
         }
         return;
