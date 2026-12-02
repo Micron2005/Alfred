@@ -45,16 +45,24 @@ def _save_registry(registry: dict) -> None:
 
 def _document_text(document: dict) -> tuple[str, int]:
     content = (document.get("body") or {}).get("content") or []
-    pieces = []
-    for item in content:
-        paragraph = item.get("paragraph") or {}
-        for element in paragraph.get("elements") or []:
-            text_run = element.get("textRun") or {}
-            text = text_run.get("content")
-            if isinstance(text, str):
-                pieces.append(text)
+
+    def collect(elements: list[dict]) -> str:
+        pieces = []
+        for item in elements:
+            paragraph = item.get("paragraph") or {}
+            for element in paragraph.get("elements") or []:
+                text_run = element.get("textRun") or {}
+                text = text_run.get("content")
+                if isinstance(text, str):
+                    pieces.append(text)
+            table = item.get("table") or {}
+            for row in table.get("tableRows") or []:
+                for cell in row.get("tableCells") or []:
+                    pieces.append(collect(cell.get("content") or []))
+        return "".join(pieces)
+
     end = content[-1].get("endIndex", 1) if content else 1
-    return "".join(pieces), end
+    return collect(content), end
 
 
 def _safe_title(title: str) -> str:

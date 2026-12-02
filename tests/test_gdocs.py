@@ -253,6 +253,74 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(batch_updates), 1)
 
+    async def test_table_text_is_in_prompt_and_local_copy(self):
+        self.registry.write_text(json.dumps({
+            "table doc": {"id": "doc-1", "title": "Table doc"},
+        }))
+        document = {
+            "revisionId": "r-table",
+            "body": {"content": [
+                {
+                    "paragraph": {"elements": [
+                        {"textRun": {"content": "Top paragraph.\n"}}
+                    ]},
+                    "endIndex": 16,
+                },
+                {
+                    "table": {"tableRows": [{
+                        "tableCells": [
+                            {"content": [{
+                                "paragraph": {"elements": [
+                                    {"textRun": {"content": "Left cell.\n"}}
+                                ]},
+                                "endIndex": 10,
+                            }]},
+                            {"content": [{
+                                "paragraph": {"elements": [
+                                    {"textRun": {"content": "Right cell.\n"}}
+                                ]},
+                                "endIndex": 11,
+                            }]},
+                        ],
+                    }]},
+                    "endIndex": 42,
+                },
+            ]},
+        }
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=document)
+            return httpx.Response(200, json={})
+
+        transport = httpx.MockTransport(respond)
+        with patch.object(
+            gdocs, "_client",
+            side_effect=lambda: httpx.AsyncClient(transport=transport),
+        ):
+            result = await gdocs.docs_google(
+                Task(capability="docs.google", prompt="Add a summary", inputs={
+                    "title": "Table doc", "instruction": "Summarize the document",
+                    "open": False,
+                }),
+                self.cfg,
+            )
+
+        prompt = self.complete_mock.await_args.args[0]
+        for text in ("Top paragraph.", "Left cell.", "Right cell."):
+            self.assertIn(text, prompt)
+        self.assertEqual(
+            json.loads(requests[-1].content)["requests"][0]["insertText"]
+            ["location"]["index"],
+            41,
+        )
+        artifact = Path(unquote(urlparse(result.artifacts[0]).path))
+        saved = artifact.read_text()
+        for text in ("Top paragraph.", "Left cell.", "Right cell."):
+            self.assertIn(text, saved)
+
     async def test_missing_credentials_is_rejected_with_setup_hint(self):
         with (
             patch.object(gdocs.google_auth, "credentials", return_value=None),
