@@ -489,7 +489,7 @@ class Alfred:
             prompt, self.cfg, system=self.persona, timeout=600)
 
     async def _converse(self, message: str, project_id: str | None,
-        attachments: list[str] | None, *,
+                        attachments: list[str] | None, *,
                         via: str = "text") -> str:
         pending = self.state.undelivered()
         watch_paths = self._watch_path(message, attachments)
