@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import math
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -9,16 +10,17 @@ from contextlib import ExitStack
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 
 import run_server
 from alfred.bus.local import LocalBus
 from alfred.core.alfred import Alfred
-from alfred.core.presence import Face, Presence
+from alfred.core.presence import Face, OpenCVFaceEngine, Presence
 from alfred.core.state import State
 
 
@@ -53,6 +55,38 @@ def feature(*values):
 
 def face(values, score=0.99):
     return Face(score, feature(*values), (0.0, 0.0, 10.0, 10.0))
+
+
+class JpegHeaderTests(unittest.TestCase):
+    @staticmethod
+    def jpeg_header(width, height):
+        return (
+            b"\xff\xd8\xff\xc0\x00\x08\x08"
+            + height.to_bytes(2, "big")
+            + width.to_bytes(2, "big")
+            + b"\x01\xff\xd9"
+        )
+
+    def test_normal_jpeg_header_dimensions_are_accepted(self):
+        self.assertEqual(
+            OpenCVFaceEngine.jpeg_dimensions(self.jpeg_header(640, 480)),
+            (640, 480),
+        )
+
+    def test_oversized_header_is_rejected_before_imdecode(self):
+        engine = OpenCVFaceEngine.__new__(OpenCVFaceEngine)
+        decoder = Mock()
+        engine._cv2 = SimpleNamespace(imdecode=decoder)
+        engine._np = None
+        engine._detector = None
+        engine._recognizer = None
+
+        for width, height in ((8193, 1), (4096, 4097)):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(
+                    engine.analyze(self.jpeg_header(width, height)), [])
+
+        decoder.assert_not_called()
 
 
 class PresenceTests(unittest.TestCase):
@@ -136,6 +170,79 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(result["enroll"]["active"])
         self.assertIsNone(self.presence.status()["enrolling"])
 
+    def test_command_enrollment_waits_for_a_single_face_before_binding(self):
+        self.presence.set_camera(True)
+        self.presence.command("learn my face")
+
+        empty = self.presence.observe_faces([], client="panel-b")
+        self.assertEqual(empty["enroll"]["reason"], "no face")
+        self.assertFalse(self.presence._enrollment["client_bound"])
+
+        first = self.presence.observe_faces(
+            [face((1.0, 0.0))], client="panel-a")
+        other = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-b")
+
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
+        self.assertEqual(other["enroll"]["have"], 1)
+
+    def test_status_timeout_is_reported_on_the_next_observed_frame(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll()
+        self.clock.advance(60)
+
+        timed_out = self.presence.status()
+        self.assertTrue(timed_out["enroll_timed_out"])
+        self.assertIsNone(timed_out["enrolling"])
+
+        result = self.presence.observe_faces([])
+        self.assertEqual(result["enroll"]["reason"], "timed out")
+        self.assertFalse(result["enroll"]["active"])
+        self.assertTrue(self.presence.status()["enroll_timed_out"])
+
+        self.presence.start_enroll()
+        self.assertFalse(self.presence.status()["enroll_timed_out"])
+
+    def test_status_timeout_is_delivered_only_to_the_bound_camera(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll(client="panel-a")
+        self.clock.advance(60)
+        self.assertTrue(self.presence.status()["enroll_timed_out"])
+
+        other = self.presence.observe_faces([], client="panel-b")
+        self.assertNotIn("enroll", other)
+
+        bound = self.presence.observe_faces([], client="panel-a")
+        self.assertEqual(bound["enroll"]["reason"], "timed out")
+        self.assertFalse(bound["enroll"]["active"])
+
+    def test_enrollment_uses_the_first_camera_client_only(self):
+        self.presence.set_camera(True)
+        self.presence.start_enroll()
+
+        first = self.presence.observe_faces(
+            [face((1.0, 0.0))], client="panel-a")
+        other = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-b")
+        second = self.presence.observe_faces(
+            [face((0.0, 1.0))], client="panel-a")
+
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
+        self.assertEqual(other["enroll"]["have"], 1)
+        self.assertTrue(second["enrolled"])
+
+    def test_replace_faces_rolls_back_on_a_failing_insert(self):
+        self.enroll_owner((0.0, 1.0))
+        old_embeddings = self.state.face_embeddings("owner")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.state.replace_faces(
+                "owner", [feature(1.0, 0.0).tobytes(), None])
+
+        self.assertEqual(self.state.face_embeddings("owner"), old_embeddings)
+
     def test_owner_match_uses_cosine_threshold_inclusive_boundary(self):
         self.enroll_owner()
         self.presence.set_camera(True)
@@ -211,6 +318,25 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(self.presence.status()["unknown_in_view"], 1)
         self.clock.advance(1)
         self.assertEqual(self.presence.status()["unknown_in_view"], 0)
+
+    def test_quick_camera_toggle_does_not_re_greet_the_owner(self):
+        self.enroll_owner()
+        self.presence.set_camera(True)
+        self.matched_frame()
+        arrival = self.matched_frame()
+        self.assertEqual(arrival["greet"], {"absent_s": None})
+        last_seen = self.presence._last_seen
+
+        self.presence.set_camera(False)
+        self.assertFalse(self.presence.owner_here)
+        self.assertEqual(self.presence._last_seen, last_seen)
+        self.clock.advance(10)
+        self.presence.set_camera(True)
+        self.matched_frame()
+        quick_return = self.matched_frame()
+
+        self.assertTrue(quick_return["owner"])
+        self.assertNotIn("greet", quick_return)
 
     def test_camera_off_never_analyzes_and_clears_presence(self):
         self.enroll_owner()
@@ -291,7 +417,7 @@ class PresenceTests(unittest.TestCase):
             {
                 "enabled", "available", "hint", "camera", "models_ready",
                 "enrolled", "enrolling", "owner_here", "owner_since_s",
-                "last_seen_s", "unknown_in_view",
+                "last_seen_s", "unknown_in_view", "enroll_timed_out",
             },
         )
         self.assertTrue(status["enabled"])
@@ -336,6 +462,10 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
             self.engine.available = False
             unavailable = await self.core.converse("learn my face")
             self.assertIn("pip install opencv-python-headless", unavailable)
+            camera_unavailable = await self.core.converse("camera on")
+            self.assertIn(
+                "pip install opencv-python-headless", camera_unavailable)
+            self.assertFalse(self.core.presence.camera)
 
             self.engine.available = True
             camera_off = await self.core.converse("learn my face")
@@ -344,6 +474,14 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
                 'Turn the camera on first — the camera button up top, or say "camera on".',
             )
             await self.core.converse("Alfred, please camera on.")
+            self.core.presence.set_camera(False)
+            self.core.presence.enabled = False
+            camera_disabled = await self.core.converse("camera on")
+            self.assertIn("[presence] enabled = false", camera_disabled)
+            self.assertFalse(self.core.presence.camera)
+            self.core.presence.enabled = True
+            camera_enabled = await self.core.converse("camera on")
+            self.assertIn("Camera on", camera_enabled)
             started = await self.core.converse("please learn what I look like")
             self.assertEqual(
                 started,
@@ -493,6 +631,64 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(result, {"busy": True})
         self.assertEqual(self.engine.calls, 0)
 
+    def test_frame_endpoint_truncates_client_id_for_enrollment(self):
+        self.core.presence.enroll_samples = 3
+        self.core.presence.start_enroll()
+        self.engine.frames = [
+            [face((1.0, 0.0))],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
+        ]
+        image = base64.b64encode(b"jpeg").decode()
+        prefix = "x" * 64
+
+        first_code, first = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": prefix + "first"})
+        second_code, second = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": prefix + "second"})
+        other_code, other = self.post_json(
+            "/api/presence/frame",
+            {"image": image, "client": "another-panel"})
+
+        self.assertEqual((first_code, second_code, other_code), (200, 200, 200))
+        self.assertEqual(first["enroll"]["have"], 1)
+        self.assertEqual(second["enroll"]["have"], 2)
+        self.assertEqual(other["enroll"]["reason"], "another camera")
+
+    def test_enrollment_endpoint_binds_to_the_starting_panel(self):
+        self.core.presence.enroll_samples = 2
+        self.engine.frames = [
+            [],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
+            [face((0.0, 1.0))],
+        ]
+        start_code, started = self.post_json(
+            "/api/presence/enroll", {"client": "panel-a"})
+        image = base64.b64encode(b"jpeg").decode()
+
+        b_empty_code, b_empty = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-b"})
+        b_clear_code, b_clear = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-b"})
+        a_first_code, a_first = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-a"})
+        a_second_code, a_second = self.post_json(
+            "/api/presence/frame", {"image": image, "client": "panel-a"})
+
+        self.assertEqual(start_code, 200)
+        self.assertEqual(started["enrolling"]["have"], 0)
+        self.assertEqual(
+            (b_empty_code, b_clear_code, a_first_code, a_second_code),
+            (200, 200, 200, 200),
+        )
+        self.assertEqual(b_empty["enroll"]["reason"], "another camera")
+        self.assertEqual(b_clear["enroll"]["have"], 0)
+        self.assertEqual(a_first["enroll"]["have"], 1)
+        self.assertTrue(a_second["enrolled"])
+
     def test_frame_endpoint_rejects_oversized_and_unauthorized_requests(self):
         connection = HTTPConnection(
             "127.0.0.1", self.server.server_port, timeout=5)
@@ -529,6 +725,23 @@ class PresenceHTTPTests(unittest.TestCase):
         self.assertEqual(camera_code, 200)
         self.assertFalse(camera["camera"])
 
+        self.core.presence.enabled = False
+        disabled_code, disabled = self.post_json(
+            "/api/presence", {"camera": True})
+        self.assertEqual(disabled_code, 400)
+        self.assertIn("[presence] enabled = true", disabled["hint"])
+        self.assertFalse(self.core.presence.camera)
+
+        self.core.presence.enabled = True
+        self.engine.available = False
+        unavailable_code, unavailable = self.post_json(
+            "/api/presence", {"camera": True})
+        self.assertEqual(unavailable_code, 400)
+        self.assertIn(
+            "pip install opencv-python-headless", unavailable["hint"])
+        self.assertFalse(self.core.presence.camera)
+
+        self.engine.available = True
         on_code, on = self.post_json("/api/presence", {"camera": True})
         self.assertEqual(on_code, 200)
         self.assertTrue(on["camera"])

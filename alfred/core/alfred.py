@@ -437,7 +437,8 @@ class Alfred:
             self._talking = False
 
     async def presence_frame(self, jpeg: bytes,
-                             project_id: str | None = None) -> dict:
+                             project_id: str | None = None,
+                             client: str | None = None) -> dict:
         if not self.presence.can_observe:
             return {"camera": False}
         try:
@@ -453,7 +454,7 @@ class Alfred:
         last_message_at = row["at"] if row and row["at"] is not None else None
         project_id = project_id or self.active_project
         result = self.presence.observe_faces(
-            faces, last_message_at=last_message_at)
+            faces, last_message_at=last_message_at, client=client)
         if result.get("greet") and not self._talking:
             greeting = await self.greet(
                 result["greet"].get("absent_s"), project_id)

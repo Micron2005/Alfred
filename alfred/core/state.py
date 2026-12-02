@@ -764,6 +764,15 @@ class State:
         ).fetchall()
         return [bytes(row["embedding"]) for row in rows]
 
+    def replace_faces(self, subject: str, blobs: list[bytes]) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM faces WHERE subject=?", (subject,))
+            self.db.executemany(
+                "INSERT INTO faces (subject,embedding,created_at) "
+                "VALUES (?,?,?)",
+                ((subject, blob, time.time()) for blob in blobs),
+            )
+
     def forget_faces(self, subject: str) -> int:
         cur = self._write("DELETE FROM faces WHERE subject=?", (subject,))
         return cur.rowcount

@@ -187,7 +187,55 @@ class OpenCVFaceEngine:
         self._models_ready = True
         self._error = None
 
+    @staticmethod
+    def jpeg_dimensions(jpeg: bytes) -> tuple[int, int]:
+        if not jpeg.startswith(b"\xff\xd8"):
+            raise ValueError("Not a JPEG frame")
+
+        offset = 2
+        while offset < len(jpeg):
+            if jpeg[offset] != 0xFF:
+                raise ValueError("Malformed JPEG marker")
+            while offset < len(jpeg) and jpeg[offset] == 0xFF:
+                offset += 1
+            if offset >= len(jpeg):
+                break
+
+            marker = jpeg[offset]
+            offset += 1
+            if marker in {0xD8, 0x01, *range(0xD0, 0xD8)}:
+                continue
+            if marker in {0xD9, 0xDA}:
+                break
+            if offset + 2 > len(jpeg):
+                raise ValueError("Truncated JPEG segment")
+
+            segment_length = int.from_bytes(jpeg[offset:offset + 2], "big")
+            if segment_length < 2 or offset + segment_length > len(jpeg):
+                raise ValueError("Malformed JPEG segment length")
+            if marker in {0xC0, 0xC1, 0xC2}:
+                if segment_length < 8:
+                    raise ValueError("Truncated JPEG frame header")
+                height = int.from_bytes(jpeg[offset + 3:offset + 5], "big")
+                width = int.from_bytes(jpeg[offset + 5:offset + 7], "big")
+                if width == 0 or height == 0:
+                    raise ValueError("Invalid JPEG dimensions")
+                return width, height
+            offset += segment_length
+
+        raise ValueError("JPEG frame has no supported SOF marker")
+
     def analyze(self, jpeg: bytes) -> list[Face]:
+        try:
+            width, height = self.jpeg_dimensions(jpeg)
+        except ValueError:
+            return []
+        if (
+            width > 8192
+            or height > 8192
+            or width * height > 4096 * 4096
+        ):
+            return []
         if not self.available:
             raise RuntimeError(self.hint)
         self._ensure_models()
@@ -251,6 +299,10 @@ class Presence:
         self._unknown_in_view = 0
         self._unknown_at: float | None = None
         self._enrollment: dict[str, Any] | None = None
+        self._pending_enroll_result: dict | None = None
+        self._pending_enroll_client: str | None = None
+        self._pending_enroll_client_bound = False
+        self._enroll_timed_out = False
         self._last_hint = ""
         self._np = None
 
@@ -297,10 +349,11 @@ class Presence:
                 result.append(normalized)
         return result
 
-    def _reset_presence(self) -> None:
+    def _reset_presence(self, *, keep_last_seen: bool = False) -> None:
         self.owner_here = False
         self._owner_since = None
-        self._last_seen = None
+        if not keep_last_seen:
+            self._last_seen = None
         self._consecutive_owner = 0
         self._arrival_previous_seen = None
         self._unknown_in_view = 0
@@ -310,11 +363,18 @@ class Presence:
         self.camera = bool(value)
         self.state.set_setting("camera", "on" if self.camera else "off")
         if not self.camera:
-            self._reset_presence()
+            self._reset_presence(keep_last_seen=True)
             self.cancel_enroll()
 
-    def start_enroll(self) -> None:
-        self._enrollment = {"started": self.clock(), "features": []}
+    def start_enroll(self, client: str | None = None) -> None:
+        self._pending_enroll_result = None
+        self._pending_enroll_client = None
+        self._pending_enroll_client_bound = False
+        self._enroll_timed_out = False
+        self._enrollment = {
+            "started": self.clock(), "features": [],
+            "client": client, "client_bound": client is not None,
+        }
 
     def cancel_enroll(self) -> None:
         self._enrollment = None
@@ -366,13 +426,31 @@ class Presence:
                 "need": self.enroll_samples,
                 "reason": "timed out",
             }
+            self._pending_enroll_client = self._enrollment["client"]
+            self._pending_enroll_client_bound = self._enrollment["client_bound"]
             self.cancel_enroll()
+            self._pending_enroll_result = progress
+            self._enroll_timed_out = True
             return progress
         return None
 
-    def _enroll(self, faces: list[Face], result: dict) -> None:
+    def _enroll(self, faces: list[Face], result: dict,
+                client: str | None) -> None:
         if not self._enrollment:
             return
+        if not self._enrollment["client_bound"]:
+            if len(faces) == 1:
+                self._enrollment["client"] = client
+                self._enrollment["client_bound"] = True
+        elif self._enrollment["client"] != client:
+            result["enroll"] = {
+                "active": True,
+                "have": len(self._enrollment["features"]),
+                "need": self.enroll_samples,
+                "reason": "another camera",
+            }
+            return
+
         reason = None
         feature = None
         if not faces:
@@ -390,9 +468,11 @@ class Presence:
             self._enrollment["features"].append(feature)
         features = self._enrollment["features"]
         if len(features) >= self.enroll_samples:
-            self.state.forget_faces("owner")
-            for embedding in features[:self.enroll_samples]:
-                self.state.add_face("owner", embedding.tobytes())
+            self.state.replace_faces(
+                "owner",
+                [embedding.tobytes()
+                 for embedding in features[:self.enroll_samples]],
+            )
             self.cancel_enroll()
             result["enrolled"] = True
             return
@@ -413,13 +493,15 @@ class Presence:
         )
 
     def observe_faces(self, faces: list[Face], *,
-                      last_message_at: float | None = None) -> dict:
+                      last_message_at: float | None = None,
+                      client: str | None = None) -> dict:
         if not self.can_observe:
             return {"camera": False}
 
         now = self.clock()
         self._expire(now)
-        expired_enrollment = self._expire_enrollment(now)
+        self._expire_enrollment(now)
+        pending_enrollment = self._pending_enroll_result
         stored = self._stored_features()
         owner_flags = []
         similarities = []
@@ -453,10 +535,15 @@ class Presence:
             "owner_score": owner_score,
             "unknown": unknown,
         }
-        if expired_enrollment:
-            result["enroll"] = expired_enrollment
+        if pending_enrollment is not None:
+            if (not self._pending_enroll_client_bound
+                    or client == self._pending_enroll_client):
+                result["enroll"] = pending_enrollment
+                self._pending_enroll_result = None
+                self._pending_enroll_client = None
+                self._pending_enroll_client_bound = False
         else:
-            self._enroll(faces, result)
+            self._enroll(faces, result, client)
 
         if owner:
             if self.owner_here:
@@ -507,6 +594,7 @@ class Presence:
             "models_ready": self.models_ready,
             "enrolled": bool(self.state.face_embeddings("owner")),
             "enrolling": enrolling,
+            "enroll_timed_out": self._enroll_timed_out,
             "owner_here": self.owner_here,
             "owner_since_s": (
                 max(0, int(now - self._owner_since))
@@ -592,6 +680,16 @@ class Presence:
                 "you want me to know it again."
             )
         if _CAMERA_ON.fullmatch(plain):
+            if not self.enabled:
+                return (
+                    "The camera is switched off in the config "
+                    "([presence] enabled = false), so I can't turn it on."
+                )
+            if not self.available:
+                return (
+                    "I can't use the camera yet: "
+                    f"{self.hint or 'pip install opencv-python-headless'}."
+                )
             self.set_camera(True)
             return "Camera on. I'll say hello when I recognise you."
         if _CAMERA_OFF.fullmatch(plain):

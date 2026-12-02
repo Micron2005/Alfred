@@ -140,13 +140,14 @@ class Bridge:
         future = asyncio.run_coroutine_threadsafe(_call(), self.loop)
         return future.result(timeout=CHAT_TIMEOUT_S)
 
-    def presence_frame(self, jpeg: bytes, project_id: str | None) -> dict:
+    def presence_frame(self, jpeg: bytes, project_id: str | None,
+                       client: str | None = None) -> dict:
         if not self._presence_frame_lock.acquire(blocking=False):
             return {"busy": True}
         try:
             future = asyncio.run_coroutine_threadsafe(
                 self.alfred.presence_frame(
-                    jpeg, project_id or self.default_project),
+                    jpeg, project_id or self.default_project, client),
                 self.loop,
             )
             return future.result(timeout=CHAT_TIMEOUT_S)
@@ -163,12 +164,13 @@ class Bridge:
 
         return self._presence_call(_set)
 
-    def enroll_presence(self, cancel: bool = False) -> dict:
+    def enroll_presence(self, cancel: bool = False,
+                        client: str | None = None) -> dict:
         def _enroll() -> dict:
             if cancel:
                 self.alfred.presence.cancel_enroll()
             else:
-                self.alfred.presence.start_enroll()
+                self.alfred.presence.start_enroll(client)
             return self.alfred.presence.status()
 
         return self._presence_call(_enroll)
@@ -634,8 +636,13 @@ def make_handler(bridge: Bridge):
                     if len(jpeg) > MAX_PRESENCE_FRAME_BYTES:
                         self._json(413, {"error": "frame must be under 2MB"})
                         return
+                    client = payload.get("client")
+                    if not isinstance(client, str):
+                        client = None
+                    else:
+                        client = client[:64]
                     result = bridge.presence_frame(
-                        jpeg, payload.get("project_id"))
+                        jpeg, payload.get("project_id"), client)
                     if result.get("greeting"):
                         result["spoken"] = speakable(result["greeting"])
                     self._json(200, result)
@@ -655,6 +662,23 @@ def make_handler(bridge: Bridge):
                     if not isinstance(camera, bool):
                         self._json(400, {"error": "camera must be a boolean"})
                         return
+                    if camera:
+                        presence = bridge.presence_status()
+                        if not presence["enabled"]:
+                            self._json(400, {
+                                "error": "Face presence is disabled in config.",
+                                "hint": "Set [presence] enabled = true to enable the camera.",
+                            })
+                            return
+                        if not presence["available"]:
+                            self._json(400, {
+                                "error": "Face recognition is unavailable.",
+                                "hint": (
+                                    presence["hint"]
+                                    or "pip install opencv-python-headless"
+                                ),
+                            })
+                            return
                     self._json(200, bridge.set_presence_camera(camera))
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
@@ -670,7 +694,12 @@ def make_handler(bridge: Bridge):
                     if not isinstance(cancel, bool):
                         self._json(400, {"error": "cancel must be a boolean"})
                         return
-                    self._json(200, bridge.enroll_presence(cancel))
+                    client = payload.get("client")
+                    if not isinstance(client, str):
+                        client = None
+                    else:
+                        client = client[:64]
+                    self._json(200, bridge.enroll_presence(cancel, client))
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
