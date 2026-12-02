@@ -353,7 +353,7 @@ class Alfred:
         return out
 
     def _owner_briefing(self) -> str:
-        """What Alfred currently knows about his employer. The fresh-start
+        """What Alfred currently knows about his friend. The fresh-start
         persona promises he learns you over time; this is where that memory
         actually enters his context."""
         facts = self.state.known_facts("owner")
@@ -364,7 +364,7 @@ class Alfred:
             label = f["key"].replace("_", " ")
             tag = " (inferred)" if f["confidence"] == "inferred" else ""
             lines.append(f"  - {label}: {f['value']}{tag}")
-        return ("What you know about your employer (learned over time; use "
+        return ("What you know about him (learned over time; use "
                 "it naturally, do not recite it):\n" + "\n".join(lines))
 
     _CHAT_ONLY = frozenset({
