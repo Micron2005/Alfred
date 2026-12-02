@@ -257,7 +257,7 @@
     <div class="sec">
       <h3>Memory</h3>
       <div class="hint">What he remembers about you and what you've been through together. Fix anything that's wrong.</div>
-      <div class="memtabs"><button class="pill on" data-mem="facts">About you</button><button class="pill" data-mem="experiences">Together</button><button class="pill" data-mem="procedures">How-tos</button></div>
+      <div class="memtabs"><button class="pill on" data-mem="facts">About you</button><button class="pill" data-mem="style">How we talk</button><button class="pill" data-mem="experiences">Together</button><button class="pill" data-mem="procedures">How-tos</button></div>
       <div id="memlist"><div class="empty">…</div></div>
     </div>
     <div class="sec"><h3>Machines <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
@@ -706,13 +706,16 @@
     const box = $("memlist");
     document.querySelectorAll("[data-mem]").forEach((b) => b.classList.toggle("on", b.dataset.mem === memTab));
     if (!memory) return;
-    const items = memory[memTab] || [];
+    const items = memItems();
     if (!items.length) {
-      box.innerHTML = `<div class="empty">${{facts: "Nothing yet. He learns as you talk.", experiences: "Nothing yet. Watch something with him, or tell him about a mistake.", procedures: "None yet. When a fix is verified, he keeps how it was done."}[memTab]}</div>`;
+      box.innerHTML = `<div class="empty">${{facts: "Nothing yet. He learns as you talk.", style: "Nothing yet. He picks up how you talk as you chat. You can also tell him things like \"keep it short\" or \"don't say that\".", experiences: "Nothing yet. Watch something with him, or tell him about a mistake.", procedures: "None yet. When a fix is verified, he keeps how it was done."}[memTab]}</div>`;
       return;
     }
-    if (memTab === "facts") {
-      box.innerHTML = items.map((f, i) => `<div class="mem" data-i="${i}">
+    if (memTab === "facts" || memTab === "style") {
+      box.innerHTML = items.map((f, i) => f.topic !== undefined ? `<div class="mem" data-i="${i}">
+        <span class="k">Ask about:</span> <span class="v">${esc(f.topic)}</span>${f.asked_at ? '<span class="tag">asked</span>' : ""}
+        ${f.detail ? `<div class="sub">${esc(f.detail)}</div>` : ""}
+        <div class="row"><button class="btn danger" data-act="forget">Forget</button></div></div>` : `<div class="mem" data-i="${i}">
         <span class="k">${esc(f.key.replace(/_/g, " "))}</span>: <span class="v">${esc(f.value)}</span>${f.confidence === "inferred" ? '<span class="guess">my guess</span>' : ""}
         <div class="row">${f.confidence === "inferred" ? '<button class="btn" data-act="confirm">That\'s right</button>' : ""}<button class="btn" data-act="edit">Correct</button><button class="btn danger" data-act="forget">Forget</button></div></div>`).join("");
     } else if (memTab === "experiences") {
@@ -730,6 +733,11 @@
         <div class="row"><button class="btn danger" data-act="delete">Forget</button></div></div>`).join("");
     }
   }
+  function memItems() {
+    if (!memory) return [];
+    if (memTab === "style") return (memory.style || []).concat(memory.followups || []);
+    return memory[memTab] || [];
+  }
   function memEditor(el, fields) {
     el.querySelector(".row").outerHTML = fields.map(([name, label, value]) =>
       `<div class="sub">${esc(label)}</div><textarea class="f" data-f="${name}">${esc(value)}</textarea>`).join("")
@@ -737,14 +745,17 @@
   }
   $("memlist").onclick = (ev) => {
     const btn = ev.target.closest("[data-act]"); if (!btn) return;
-    const el = btn.closest(".mem"), item = (memory[memTab] || [])[+el.dataset.i], act = btn.dataset.act;
+    const el = btn.closest(".mem"), item = memItems()[+el.dataset.i], act = btn.dataset.act;
     const val = (name) => el.querySelector(`[data-f="${name}"]`).value.trim();
     if (act === "cancel") return renderMemory();
-    if (memTab === "facts") {
-      if (act === "confirm") memPost("/api/memory/fact", {key: item.key, confirm: true});
-      else if (act === "forget") memPost("/api/memory/fact", {key: item.key, forget: true});
+    if (item.topic !== undefined) {
+      if (act === "forget") memPost("/api/memory/followup", {id: item.id, delete: true});
+    } else if (memTab === "facts" || memTab === "style") {
+      const subject = memTab === "style" ? "style" : "owner";
+      if (act === "confirm") memPost("/api/memory/fact", {key: item.key, subject, confirm: true});
+      else if (act === "forget") memPost("/api/memory/fact", {key: item.key, subject, forget: true});
       else if (act === "edit") memEditor(el, [["value", item.key.replace(/_/g, " "), item.value]]);
-      else if (act === "save") { const v = val("value"); if (v) memPost("/api/memory/fact", {key: item.key, value: v}); }
+      else if (act === "save") { const v = val("value"); if (v) memPost("/api/memory/fact", {key: item.key, subject, value: v}); }
     } else if (memTab === "experiences") {
       if (act === "delete") memPost("/api/memory/experience", {id: item.id, delete: true});
       else if (act === "edit") memEditor(el, [["title", "Title", item.title], ["summary", "What happened", item.summary || ""], ["take", "His take", item.take || ""],
