@@ -114,6 +114,7 @@ async def docs_google(task: Task, cfg: dict) -> TaskResult:
     existed = bool(doc_id)
     current_text: str | None = None
     insert_index = 1
+    revision_id: str | None = None
 
     try:
         async with _client() as client:
@@ -131,6 +132,9 @@ async def docs_google(task: Task, cfg: dict) -> TaskResult:
                     if failure:
                         return failure
                     document = response.json()
+                    revision_id = document.get("revisionId")
+                    if not isinstance(revision_id, str) or not revision_id:
+                        revision_id = None
                     current_text, end = _document_text(document)
                     if not isinstance(end, int):
                         return fail(task, "Google Docs returned an invalid document end index.")
@@ -162,16 +166,23 @@ async def docs_google(task: Task, cfg: dict) -> TaskResult:
 
             text_to_insert = ("\n" if existed else "") + new_text
             batch_url = f"{DOCUMENTS_URL}/{quote(doc_id, safe='')}:batchUpdate"
+            batch_body = {"requests": [{
+                "insertText": {
+                    "location": {"index": insert_index},
+                    "text": text_to_insert,
+                }
+            }]}
+            if revision_id:
+                batch_body["writeControl"] = {
+                    "requiredRevisionId": revision_id,
+                }
             response = await client.post(
                 batch_url,
                 headers=headers,
-                json={"requests": [{
-                    "insertText": {
-                        "location": {"index": insert_index},
-                        "text": text_to_insert,
-                    }
-                }]},
+                json=batch_body,
             )
+            if revision_id and response.status_code == 400:
+                return fail(task, "The doc changed while I was writing; try again.")
             failure = _status_failure(task, response)
             if failure:
                 return failure

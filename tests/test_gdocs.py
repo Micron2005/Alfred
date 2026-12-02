@@ -55,6 +55,7 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={"documentId": "doc-1"})
             if request.method == "GET":
                 return httpx.Response(200, json={
+                    "revisionId": "r1",
                     "body": {"content": [
                         {
                             "paragraph": {"elements": [
@@ -131,6 +132,10 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
             json.loads(requests[-1].content)["requests"][0]["insertText"],
             {"location": {"index": 27}, "text": "\nScene two."},
         )
+        self.assertEqual(
+            json.loads(requests[-1].content)["writeControl"],
+            {"requiredRevisionId": "r1"},
+        )
         self.assertIn("The requested text.", self.complete_mock.await_args.args[0])
         self.assertIn("Added to", second.summary)
         self.assertTrue(first.artifacts)
@@ -165,6 +170,41 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([request.method for request in requests], ["GET", "POST", "POST"])
         self.assertIn("/new-doc/edit", result.summary)
         self.assertEqual(json.loads(self.registry.read_text())["lost title"]["id"], "new-doc")
+
+    async def test_revision_conflict_fails_without_saving_artifact(self):
+        self.registry.write_text(json.dumps({
+            "existing doc": {"id": "doc-1", "title": "Existing doc"},
+        }))
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json={
+                    "revisionId": "r1",
+                    "body": {"content": [{
+                        "paragraph": {"elements": [
+                            {"textRun": {"content": "Existing text.\n"}}
+                        ]},
+                        "endIndex": 16,
+                    }]},
+                })
+            return httpx.Response(400, json={"error": "revision conflict"})
+
+        transport = httpx.MockTransport(respond)
+        task = Task(capability="docs.google", prompt="Append", inputs={
+            "title": "Existing doc", "instruction": "Add a sentence", "open": False,
+        })
+        with patch.object(
+            gdocs, "_client",
+            side_effect=lambda: httpx.AsyncClient(transport=transport),
+        ):
+            result = await gdocs.docs_google(task, self.cfg)
+
+        self.assertEqual([request.method for request in requests], ["GET", "POST"])
+        self.assertEqual(result.status, "error")
+        self.assertEqual(result.error, "The doc changed while I was writing; try again.")
+        self.assertFalse((self.artifacts / task.id).exists())
 
     async def test_missing_credentials_is_rejected_with_setup_hint(self):
         with (
