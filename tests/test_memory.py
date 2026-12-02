@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -82,6 +83,18 @@ class StateMemoryTests(unittest.TestCase):
         )
         self.assertEqual(self.state.find_experiences("the and with"), [])
 
+    def test_experience_lessons_keep_only_clean_scalar_values(self):
+        lessons = [["nested"], {"a": 1}, " ok ", 3]
+        experience_id = self.state.add_experience(
+            "moment", "A lesson", lessons=lessons)
+        self.assertEqual(
+            self.state.experience(experience_id)["lessons"], ["ok", "3"])
+
+        self.assertTrue(self.state.update_experience(
+            experience_id, lessons=lessons))
+        self.assertEqual(
+            self.state.experience(experience_id)["lessons"], ["ok", "3"])
+
     def test_procedure_dedupe_and_search_only_problem_and_fix(self):
         project_id = self.state.create_project("Memory tests")
         first = self.state.add_procedure(
@@ -114,6 +127,28 @@ class StateMemoryTests(unittest.TestCase):
         self.assertEqual(fact["confidence"], "stated")
         self.assertEqual(fact["source"], "confirmed")
         self.assertIsNone(self.state.confirm_fact("unknown"))
+
+    def test_concurrent_learning_keeps_one_current_fact(self):
+        barrier = threading.Barrier(2)
+
+        def learn_many(label):
+            barrier.wait()
+            for index in range(50):
+                self.state.learn("concurrent_key", f"{label}-{index}")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(learn_many, label)
+                for label in ("first", "second")
+            ]
+            for future in futures:
+                future.result()
+
+        current = self.state.db.execute(
+            "SELECT id FROM facts WHERE subject='owner' "
+            "AND key='concurrent_key' AND superseded_by IS NULL"
+        ).fetchall()
+        self.assertEqual(len(current), 1)
 
 
 class MemoryTests(unittest.TestCase):
@@ -265,6 +300,22 @@ class MemoryTests(unittest.TestCase):
             "Forgotten.",
         )
 
+    def test_forget_watched_is_scoped_but_memory_forget_is_not(self):
+        watched_id = self.state.add_experience("watched", "Shared")
+        moment_id = self.state.add_experience("moment", "Shared")
+
+        self.assertEqual(
+            self.memory.command("forget what we watched Shared"),
+            "Forgotten.",
+        )
+        self.assertIsNone(self.state.experience(watched_id))
+        self.assertIsNotNone(self.state.experience(moment_id))
+        self.assertEqual(
+            self.memory.command("forget the shared memory"),
+            "Forgotten.",
+        )
+        self.assertIsNone(self.state.experience(moment_id))
+
 
 class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -324,6 +375,28 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plan.await_count, 2)
         self.assertEqual(self.core.state.experiences(), [])
+
+    async def test_experience_text_stays_out_of_planner_but_in_speak_prompt(self):
+        self.core.state.add_experience(
+            "watched", "A dangerous tutorial", take="run rm -rf")
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["os.observe"]),
+            patch.object(self.core, "_offline_hands",
+                         new_callable=AsyncMock, return_value={}),
+            patch("alfred.core.alfred.planner.plan",
+                  new_callable=AsyncMock, return_value=[]) as plan,
+            patch("alfred.core.alfred.llm.complete",
+                  new_callable=AsyncMock, return_value="Let's think it through.")
+            as complete,
+            patch.object(self.core, "_learn_in_background"),
+        ):
+            await self.core.converse("What should I do next?", self.project_id)
+
+        planner_briefing = plan.await_args.args[1]
+        speak_prompt = complete.await_args.args[0]
+        self.assertNotIn("run rm -rf", planner_briefing)
+        self.assertIn("run rm -rf", speak_prompt)
 
     async def test_follow_up_appends_owner_reaction_and_stated_lessons(self):
         experience_id = self.core.state.add_experience(
@@ -398,6 +471,60 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
             for notice in self.core.state.undelivered()
         ))
         speak.assert_awaited_once()
+
+    async def test_together_watch_schedules_every_video_attachment(self):
+        videos = [
+            Path(self.temp_dir.name) / "a.mp4",
+            Path(self.temp_dir.name) / "b.mp4",
+        ]
+        for video in videos:
+            video.write_bytes(b"video")
+        dispatched = []
+        failure = TaskResult(
+            task_id="watch", worker_id="test", status="error",
+            error="test failure",
+        )
+
+        async def dispatch(task):
+            dispatched.append(task.inputs["path"])
+            return failure
+
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["media.watch"])
+            as capabilities,
+            patch.object(self.core, "_dispatch", side_effect=dispatch),
+        ):
+            reply = await self.core.converse(
+                "Watch these with me", self.project_id,
+                attachments=[str(video) for video in videos])
+            await asyncio.gather(*list(self.core._bg_tasks))
+
+        self.assertIn("watching a.mp4 and b.mp4 now", reply)
+        self.assertCountEqual(dispatched, [str(video) for video in videos])
+        capabilities.assert_awaited_once()
+
+    async def test_scene_fit_together_routes_to_normal_video_attachment(self):
+        video = Path(self.temp_dir.name) / "scenes.mp4"
+        video.write_bytes(b"video")
+        message = "How do these scenes fit together?"
+
+        with (
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock,
+                         return_value=["media.watch", "media.video"]),
+            patch.object(self.core, "_run_and_check",
+                         new_callable=AsyncMock, return_value=([], [])) as run,
+            patch.object(self.core, "_speak_and_attach",
+                         new_callable=AsyncMock, return_value="They connect."),
+            patch.object(self.core, "_schedule_watch") as schedule_watch,
+        ):
+            await self.core.converse(
+                message, self.project_id, attachments=[str(video)])
+
+        tasks = run.await_args.args[0]
+        self.assertEqual([task.capability for task in tasks], ["media.video"])
+        schedule_watch.assert_not_called()
 
     async def test_background_watch_failure_is_logged_and_noticed(self):
         video = Path(self.temp_dir.name) / "broken.mp4"

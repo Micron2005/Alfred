@@ -49,7 +49,7 @@ _WATCH_PATH = re.compile(
     re.IGNORECASE,
 )
 _WATCH_TOGETHER = re.compile(
-    r"\b(?:with me|together)\b|\blet(?:'|’)s watch\b|\blet us watch\b",
+    r"\b(?:let(?:'|’)s|let us)\s+watch\b|\bwatch\b.{0,40}\b(?:with me|together)\b",
     re.IGNORECASE,
 )
 _TOLD_WATCH = re.compile(
@@ -385,11 +385,16 @@ class Alfred:
     def _conversation_briefing(
         self, project_id: str | None, base: str | None = None, *,
         message: str = "", include_pending: bool = True,
+        for_planner: bool = False,
     ) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
             self.state.briefing(project_id) if project_id else "")
+        memory_briefing = (
+            self.memory.procedures_briefing(message, project_id)
+            if for_planner else self.memory.briefing(message, project_id)
+        )
         for part in (
-            self._owner_briefing(), self.memory.briefing(message, project_id),
+            self._owner_briefing(), memory_briefing,
             self.sight.briefing(),
             self.presence.briefing(), self.hands.briefing(),
         ):
@@ -487,8 +492,8 @@ class Alfred:
                         attachments: list[str] | None, *,
                         via: str = "text") -> str:
         pending = self.state.undelivered()
-        watch_path = self._watch_path(message, attachments)
-        if watch_path:
+        watch_paths = self._watch_path(message, attachments)
+        if watch_paths:
             available = await self._network_capabilities()
             if "media.watch" not in available:
                 reply = (
@@ -498,9 +503,12 @@ class Alfred:
                 )
                 self._remember(message, reply, pending, project_id, via=via)
                 return reply
-            self._schedule_watch(watch_path, message, project_id)
+            for watch_path in watch_paths:
+                self._schedule_watch(watch_path, message, project_id)
+            names = [path.name for path in watch_paths]
+            videos = " and ".join(names)
             reply = (
-                f"Okay, watching {watch_path.name} now. It'll take me a while "
+                f"Okay, watching {videos} now. It'll take me a while "
                 "for a full film. I'll tell you what I thought when I'm done."
             )
             self._remember(message, reply, pending, project_id, via=via)
@@ -545,8 +553,10 @@ class Alfred:
         elif self._might_need_work(message):
             available = await self._network_capabilities()
             offline = await self._offline_hands(available)
+            planner_briefing, _ = self._conversation_briefing(
+                project_id, message=message, for_planner=True)
             tasks = await planner.plan(
-                message, briefing, self.cfg, project_id,
+                message, planner_briefing, self.cfg, project_id,
                 available=sorted(set(available) | set(offline)),
                 recent_conversation=recent,
             )
@@ -571,20 +581,21 @@ class Alfred:
 
     @staticmethod
     def _watch_path(message: str,
-                    attachments: list[str] | None) -> Path | None:
+                    attachments: list[str] | None) -> list[Path]:
         plain = message.strip().rstrip(" \t\r\n.,!?")
         match = _WATCH_PATH.fullmatch(plain)
         if match:
             candidate = Path(match.group(1).strip().strip("\"'")).expanduser()
             if candidate.is_file() and candidate.suffix.lower() in _VIDEO_EXTS:
-                return candidate
-        if _WATCH_TOGETHER.search(message):
-            for raw in attachments or []:
-                candidate = Path(str(raw)).expanduser()
-                if (candidate.is_file()
-                        and candidate.suffix.lower() in _VIDEO_EXTS):
-                    return candidate
-        return None
+                return [candidate]
+        if not _WATCH_TOGETHER.search(message):
+            return []
+        return [
+            candidate
+            for raw in attachments or []
+            if (candidate := Path(str(raw)).expanduser()).is_file()
+            and candidate.suffix.lower() in _VIDEO_EXTS
+        ]
 
     @staticmethod
     def _told_watch_title(message: str,
@@ -940,8 +951,10 @@ class Alfred:
         planner_request = f"Next step for this project: {step_body}"
         available = await self._network_capabilities()
         offline = await self._offline_hands(available)
+        planner_briefing, _ = self._conversation_briefing(
+            pid, base=brief, message=memory_query, for_planner=True)
         tasks = await planner.plan(
-            planner_request, briefing, self.cfg, pid,
+            planner_request, planner_briefing, self.cfg, pid,
             available=sorted(set(available) | set(offline)),
             recent_conversation=recent,
             strict=True,
