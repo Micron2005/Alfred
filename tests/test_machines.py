@@ -196,6 +196,42 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
                          "offline")
         plan.assert_awaited_once()
 
+    async def test_desktop_target_without_capability_is_not_dispatched(self):
+        self.add_machine()
+        await self.bus.heartbeat(advert("zenbook", ["code.test"]))
+        await self.bus.heartbeat(advert("desktop", ["os.observe"]))
+        self.plan_task()
+        run = self.mock_execution()
+        submit = self.enterContext(
+            patch.object(self.bus, "submit", new_callable=AsyncMock)
+        )
+
+        reply = await self.core.converse("Run tests on the desktop")
+
+        self.assertEqual(
+            reply, "The desktop isn't set up for that (code.test).")
+        self.assertEqual(self.core.state.setting("pending_reroute"), "")
+        run.assert_not_awaited()
+        submit.assert_not_awaited()
+
+    async def test_yes_reroute_rejects_missing_desktop_worker(self):
+        self.add_machine()
+        plan, _ = self.plan_task()
+        run = self.mock_execution()
+        submit = self.enterContext(
+            patch.object(self.bus, "submit", new_callable=AsyncMock)
+        )
+
+        await self.core.converse("Run tests on my zenbook")
+        reply = await self.core.converse("yes")
+
+        self.assertEqual(
+            reply, "The desktop isn't set up for that (code.test).")
+        self.assertEqual(self.core.state.setting("pending_reroute"), "")
+        self.assertEqual(plan.await_count, 2)
+        run.assert_not_awaited()
+        submit.assert_not_awaited()
+
     async def test_busy_and_unsupported_machines_do_not_dispatch(self):
         self.add_machine()
         run = self.mock_execution()
@@ -241,6 +277,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_yes_reroutes_to_desktop_but_no_leaves_it(self):
         self.add_machine()
+        await self.bus.heartbeat(advert("desktop", ["code.test"]))
         plan, _ = self.plan_task()
         run = self.mock_execution()
         await self.core.converse("Run tests on my zenbook")
@@ -287,6 +324,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
     async def test_online_named_machine_and_desktop_alias_set_targets(self):
         self.add_machine()
         await self.bus.heartbeat(advert("zenbook", ["code.test"]))
+        await self.bus.heartbeat(advert("desktop", ["code.test"]))
         plan, task = self.plan_task()
         run = self.mock_execution()
         await self.core.converse("Run tests on my zenbook")
@@ -365,6 +403,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_approved_resume_reroute_completes_project_step_on_desktop(self):
         self.add_machine()
+        await self.bus.heartbeat(advert("desktop", ["calc.eval"]))
         project_id = self.core.state.create_project("Rover")
         self.core.state.set_project_machine(project_id, "zenbook")
         self.core.state.log_step(project_id, "next", "Calculate the next value")

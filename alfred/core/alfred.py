@@ -525,8 +525,7 @@ class Alfred:
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:
-            if (task.target
-                    and task.target.casefold() != self.local_worker_id.casefold()):
+            if task.target:
                 by_target.setdefault(task.target, []).append(task)
         for machine, planned in by_target.items():
             advert = next(
@@ -534,6 +533,16 @@ class Alfred:
                  if worker.worker_id.casefold() == machine.casefold()),
                 None,
             )
+            if machine.casefold() == self.local_worker_id.casefold():
+                unsupported = next(
+                    (task.capability for task in planned
+                     if advert is None or not advert.can(task.capability)),
+                    None,
+                )
+                if unsupported:
+                    return (
+                        f"The desktop isn't set up for that ({unsupported}).")
+                continue
             reason = ""
             capability = ""
             if advert is None:
