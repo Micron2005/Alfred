@@ -19,9 +19,11 @@ ollama_url = "http://127.0.0.1:11434"
 [worker]
 id = "zenbook"
 concurrency = 1
+# See README.md's "Zenbook jobs" section for Google Docs setup.
 capabilities = [
     "code.write", "code.test", "calc.engineering",
     "cad.generate", "cad.inspect",     # FreeCAD: CPU-bound, needs the horsepower
+    "media.play", "docs.google",
 ]
 
 # cad.generate will not be advertised unless FreeCAD is actually installed:

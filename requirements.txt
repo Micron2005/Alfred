@@ -25,3 +25,6 @@ opencv-python-headless>=4.8
 
 # Spell checking in the message box (desktop): pip install pyspellchecker
 pyspellchecker>=0.8
+
+# Google Docs on the Zenbook: pip install google-auth-oauthlib
+google-auth-oauthlib>=1.2

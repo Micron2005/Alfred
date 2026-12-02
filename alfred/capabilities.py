@@ -114,6 +114,16 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         min_ram_gb=0.5, weight="light",
     ),
     Capability(
+        "media.play", "Find a video on YouTube and play it in this machine's browser",
+        python_pkgs=["httpx"], min_ram_gb=0.5, weight="light", owner_only=True,
+    ),
+    Capability(
+        "docs.google", "Write or add to a Google Doc the owner asked for "
+        "(keeps editing the same doc by title)",
+        python_pkgs=["httpx", "google_auth_oauthlib"], min_ram_gb=1,
+        needs_model=True, weight="light", owner_only=True,
+    ),
+    Capability(
         "speech.transcribe", "Turn spoken audio into text (the household's ears)",
         python_pkgs=["faster_whisper"], min_ram_gb=1, weight="medium",
     ),

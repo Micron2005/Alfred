@@ -34,6 +34,8 @@ HANDLER_MODULES = [
     "alfred.worker.handlers.cad_freecad",
     "alfred.worker.handlers.oscontrol",
     "alfred.worker.handlers.media",
+    "alfred.worker.handlers.web",
+    "alfred.worker.handlers.gdocs",
     "alfred.worker.handlers.screen",
     "alfred.worker.handlers.hands",
     "alfred.worker.handlers.speech",
