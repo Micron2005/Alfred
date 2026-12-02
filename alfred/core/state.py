@@ -27,7 +27,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT,
     status TEXT DEFAULT 'active', created_at REAL, updated_at REAL,
-    root TEXT);
+    root TEXT, machine TEXT);
 
 CREATE TABLE IF NOT EXISTS project_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -170,6 +170,8 @@ class State:
         }
         if "root" not in project_columns:
             self.db.execute("ALTER TABLE projects ADD COLUMN root TEXT")
+        if "machine" not in project_columns:
+            self.db.execute("ALTER TABLE projects ADD COLUMN machine TEXT")
         conversation_columns = {
             row["name"] for row in self.db.execute("PRAGMA table_info(conversation)")
         }
@@ -185,18 +187,23 @@ class State:
     # ---- projects --------------------------------------------------------
 
     def create_project(self, name: str, goal: str = "",
-                       root: str | None = None) -> str:
+                       root: str | None = None,
+                       machine: str | None = None) -> str:
         pid = f"proj_{uuid.uuid4().hex[:8]}"
         now = time.time()
         self._write(
-            "INSERT INTO projects (id,name,goal,created_at,updated_at,root) "
-            "VALUES (?,?,?,?,?,?)",
-            (pid, name, goal, now, now, root),
+            "INSERT INTO projects "
+            "(id,name,goal,created_at,updated_at,root,machine) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (pid, name, goal, now, now, root, machine),
         )
         return pid
 
     def set_project_root(self, pid: str, root: str | None) -> None:
         self._write("UPDATE projects SET root=? WHERE id=?", (root, pid))
+
+    def set_project_machine(self, pid: str, machine: str | None) -> None:
+        self._write("UPDATE projects SET machine=? WHERE id=?", (machine, pid))
 
     def project(self, project_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()

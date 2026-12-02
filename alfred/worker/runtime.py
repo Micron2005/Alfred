@@ -107,11 +107,23 @@ class WorkerRuntime:
     # ---- liveness --------------------------------------------------------
 
     def advert(self) -> WorkerAdvert:
+        full = []
+        if self._running >= self.concurrency:
+            full.extend(
+                capability for capability in self.capabilities
+                if capability not in self.long_capabilities
+            )
+        if self._running_long >= self.long_concurrency:
+            full.extend(
+                capability for capability in self.capabilities
+                if capability in self.long_capabilities
+            )
         return WorkerAdvert(
             worker_id=self.worker_id,
             host=platform.node(),
             node_id=self.profile.node_id,
             capabilities=self.capabilities,
+            full=sorted(set(full)),
             queue_depth=self._running + self._running_long,
             vram_free_gb=vram_free_gb(),
             software=self.software,

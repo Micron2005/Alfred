@@ -10,7 +10,7 @@ import json
 import logging
 
 from alfred import llm
-from alfred.contracts import Task, TaskResult
+from alfred.contracts import Task, TaskResult, WorkerAdvert
 from alfred.worker.handlers import registered_capabilities
 from alfred.worker.handlers.marketing import list_briefs
 
@@ -44,6 +44,9 @@ Recent conversation (reference only):
 Latest user request:
 {request}
 
+Online machines (name, role, capabilities, and full slots):
+{machines}
+
 Available capabilities (use ONLY these, exactly as written): {caps}
 
 Required "inputs" keys per capability (always fill them in):
@@ -54,6 +57,8 @@ Return JSON: {{"tasks": [...]}}. Each task object:
   "prompt": self-contained instruction; the worker sees no conversation
   "inputs": object of parameters, {{}} if none
   "depends_on": list of refs that must finish first, [] if independent
+  "machine": optional exact online machine name; omit unless the request
+             names one or its role makes the choice clearly necessary
   "timeout_s": integer seconds, 30 to 3600
 
 Anything that must not be run twice (moving hardware, writing to CAD, sending
@@ -126,6 +131,8 @@ async def plan(
     *,
     recent_conversation: str = "",
     strict: bool = False,
+    machines: str = "",
+    machine_adverts: list[WorkerAdvert] | None = None,
 ) -> list[Task]:
     """Ask for a plan, then assume the answer is wrong until it validates.
 
@@ -151,6 +158,7 @@ async def plan(
         request=request,
         briefing=briefing or "(new project, no history)",
         recent_conversation=recent_conversation or "(no prior turns)",
+        machines=machines or "(no other machines online)",
         caps=", ".join(caps),
         hints=hints,
     )
@@ -170,7 +178,8 @@ async def plan(
             log.warning("plan attempt %d was not a list", attempt + 1)
             continue
 
-        tasks, rejected = _build(entries, request, project_id, caps)
+        tasks, rejected = _build(
+            entries, request, project_id, caps, machine_adverts)
         if rejected and attempt < 2:
             # Tell it exactly what it got wrong. Small models correct well
             # from specific feedback and not at all from being asked again.
@@ -190,7 +199,8 @@ async def plan(
 
 
 def _build(
-    entries: list, request: str, project_id: str | None, caps: list[str]
+    entries: list, request: str, project_id: str | None, caps: list[str],
+    machine_adverts: list[WorkerAdvert] | None = None,
 ) -> tuple[list[Task], list[str]]:
     by_ref: dict[str, Task] = {}
     rejected: list[str] = []
@@ -218,6 +228,15 @@ def _build(
             inputs=inputs if isinstance(inputs, dict) else {},
             timeout_s=_int(entry.get("timeout_s"), 300, 30, 3600),
         )
+        machine = entry.get("machine")
+        if isinstance(machine, str) and machine.strip():
+            advert = next(
+                (worker for worker in machine_adverts or []
+                 if worker.worker_id.casefold() == machine.strip().casefold()),
+                None,
+            )
+            if advert and advert.can(capability):
+                task.target = advert.worker_id
         if (entry.get("needs_idempotency") or capability in ("os.apply", "ui.act")
                 or capability.startswith(("hw.", "cad."))):
             task.idempotency_key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"

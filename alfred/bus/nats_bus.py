@@ -11,7 +11,9 @@ the KV bucket gives you heartbeats with automatic expiry.
 
 Subject layout mirrors the capability namespace exactly, so a worker that
 advertises "code.*" subscribes to "alfred.task.code.*" and NATS does the
-routing for free.
+routing for free. Direct targets use a separate
+"alfred.task.direct.<worker>.<capability>" branch. Those filters do not
+overlap the shared capability filters, preserving JetStream's work-queue rule.
 """
 
 from __future__ import annotations
@@ -103,13 +105,9 @@ def unreachable_hint(url: str) -> str:
 def _durable_name(capability: str) -> str:
     """NATS durable names allow no dots, spaces or wildcards.
 
-    Keyed on the CAPABILITY, deliberately not on the worker. A work-queue
-    stream permits exactly one consumer per subject, so every worker offering
-    `code.write` must share one durable consumer and let NATS hand out
-    messages between them. Putting the worker id in this name makes the
-    second worker's subscription fail with a filter-subject overlap error —
-    which is to say, it works perfectly until the moment you add the machine
-    the whole design exists for.
+    Shared capability durables are keyed on capability, not worker, because
+    their filters overlap. Direct-target filters occupy a disjoint subject
+    branch, so their durable names may include the target worker.
     """
     return re.sub(r"[^A-Za-z0-9_-]", "_", f"cap_{capability}")
 
@@ -202,8 +200,12 @@ class NatsBus(Bus):
         await self.connect()
         loop = asyncio.get_running_loop()
         self._results.setdefault(task.id, loop.create_future())
+        subject = (
+            f"{TASK_SUBJECT}.direct.{task.target}.{task.capability}"
+            if task.target else f"{TASK_SUBJECT}.{task.capability}"
+        )
         await self._js.publish(
-            f"{TASK_SUBJECT}.{task.capability}",
+            subject,
             task.to_json().encode(),
             headers={"Nats-Msg-Id": task.idempotency_key or task.id},
         )
@@ -238,6 +240,13 @@ class NatsBus(Bus):
     ) -> Task | None:
         await self.connect()
         for cap in capabilities:
+            direct_key = f"direct.{worker_id}.{cap}"
+            if direct_key not in self._subs:
+                self._subs[direct_key] = await self._js.pull_subscribe(
+                    f"{TASK_SUBJECT}.direct.{worker_id}.{cap}",
+                    durable=_durable_name(direct_key),
+                    stream=STREAM,
+                )
             if cap not in self._subs:
                 self._subs[cap] = await self._js.pull_subscribe(
                     f"{TASK_SUBJECT}.{cap}",
@@ -246,12 +255,15 @@ class NatsBus(Bus):
                 )
 
         # Round-robin so one busy capability cannot starve the others.
-        per_cap = max(wait_s / max(len(capabilities), 1), 0.5)
+        per_cap = max(wait_s / max(len(capabilities) * 2, 1), 0.25)
         deadline = time.time() + wait_s
         while time.time() < deadline:
-            for cap in capabilities:
+            filters = [
+                (f"direct.{worker_id}.{cap}", cap) for cap in capabilities
+            ] + [(cap, cap) for cap in capabilities]
+            for key, _cap in filters:
                 try:
-                    msgs = await self._subs[cap].fetch(1, timeout=per_cap)
+                    msgs = await self._subs[key].fetch(1, timeout=per_cap)
                 except Exception:
                     continue  # normal: nothing waiting on this subject
                 if msgs:

@@ -58,6 +58,8 @@ def should_run_locally(
     qualified shows up before the deadline and the desktop's own worker can
     do the job, the desktop does the job.
     """
+    if task.target and task.target != local_id:
+        return False
     remote = [w for w in eligible(task, workers) if w.worker_id != local_id]
     if remote:
         return False
