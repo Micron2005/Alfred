@@ -61,7 +61,8 @@ model_dir = "~/.alfred/models"
 
 [worker]
 id = "desktop"
-concurrency = 1          # 1, not 2: the worker shares the GPU with Alfred
+concurrency = 1          # normal work; media.watch gets a separate long slot
+# long_concurrency = 1    # one long task alongside normal work
 claim_delay_s = 15       # the zenbook gets first claim on shared work
 capabilities = [
     "code.write", "code.test", "calc.engineering",
