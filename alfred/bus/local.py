@@ -57,7 +57,8 @@ class LocalBus(Bus):
         while True:
             async with self._lock:
                 for i, task in enumerate(self._pending):
-                    if probe.can(task.capability):
+                    if (probe.can(task.capability)
+                            and task.target in (None, worker_id)):
                         return self._pending.pop(i)
                 self._arrived.clear()
             remaining = deadline - time.time()

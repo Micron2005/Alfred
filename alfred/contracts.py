@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, fields
 from typing import Any
 
 
@@ -18,6 +18,14 @@ def _now() -> float:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _from_json(cls, raw: str | bytes):
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("contract payload must be a JSON object")
+    allowed = {item.name for item in fields(cls)}
+    return cls(**{key: value for key, value in payload.items() if key in allowed})
 
 
 # --------------------------------------------------------------------------
@@ -73,13 +81,14 @@ class Task:
     idempotency_key: str | None = None
 
     created_at: float = field(default_factory=_now)
+    target: str | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
     @staticmethod
     def from_json(raw: str | bytes) -> "Task":
-        return Task(**json.loads(raw))
+        return _from_json(Task, raw)
 
 
 @dataclass
@@ -110,7 +119,7 @@ class TaskResult:
 
     @staticmethod
     def from_json(raw: str | bytes) -> "TaskResult":
-        return TaskResult(**json.loads(raw))
+        return _from_json(TaskResult, raw)
 
 
 @dataclass
@@ -133,6 +142,7 @@ class WorkerAdvert:
     software: list[str] = field(default_factory=list)
     sent_at: float = field(default_factory=_now)
     node_id: str = ""  # the machine this worker runs on; ties it to a NodeProfile
+    full: list[str] = field(default_factory=list)
 
     def can(self, capability: str) -> bool:
         """Exact match, or prefix match if the worker advertised a family."""
@@ -158,7 +168,7 @@ class WorkerAdvert:
 
     @staticmethod
     def from_json(raw: str | bytes) -> "WorkerAdvert":
-        return WorkerAdvert(**json.loads(raw))
+        return _from_json(WorkerAdvert, raw)
 
 
 @dataclass
