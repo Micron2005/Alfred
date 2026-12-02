@@ -493,6 +493,11 @@ class Alfred:
         if self._is_reroute_yes(message):
             self.state.set_setting("pending_reroute", "")
             project_id = pending.get("project_id")
+            attachments = pending.get("attachments", [])
+            if not isinstance(attachments, list):
+                attachments = []
+            else:
+                attachments = [str(path) for path in attachments]
             if pending.get("kind") == "resume" and project_id:
                 return await self._resume(
                     str(project_id), str(project_id), via=via,
@@ -500,7 +505,7 @@ class Alfred:
                     forced_target=self.local_worker_id,
                 )
             rerouted = await self._converse(
-                str(pending["message"]), project_id, None,
+                str(pending["message"]), project_id, attachments,
                 via=via, forced_target=self.local_worker_id, remember=False,
             )
             return rerouted, project_id
@@ -513,7 +518,7 @@ class Alfred:
     async def _route_tasks(
         self, tasks: list[Task], message: str, project_id: str | None,
         workers: list[WorkerAdvert], *, forced_target: str | None = None,
-        kind: str | None = None,
+        kind: str | None = None, attachments: list[str] | None = None,
     ) -> str | None:
         project = self.state.project(project_id) if project_id else None
         named = self._named_machine(message)
@@ -563,6 +568,7 @@ class Alfred:
             pending = {
                 "message": message, "project_id": project_id,
                 "machine": machine, "reason": reason, "at": time.time(),
+                "attachments": [str(path) for path in attachments or []],
             }
             if kind:
                 pending["kind"] = kind
@@ -767,7 +773,7 @@ class Alfred:
             _, machine_adverts = await self._machine_context()
             reroute = await self._route_tasks(
                 watch_tasks, message, project_id, machine_adverts,
-                forced_target=forced_target,
+                forced_target=forced_target, attachments=attachments,
             )
             if reroute:
                 remember_reply(reroute)
@@ -856,7 +862,7 @@ class Alfred:
             _, machine_adverts = await self._machine_context()
         reroute = await self._route_tasks(
             tasks, message, project_id, machine_adverts,
-            forced_target=forced_target,
+            forced_target=forced_target, attachments=attachments,
         )
         if reroute:
             remember_reply(reroute)

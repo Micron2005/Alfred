@@ -453,6 +453,37 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.await_count, 2)
         self.assertIn(("User", "yes"), self.core.state.recent_turns(project_id))
 
+    async def test_accepted_machine_reroute_replays_attachment_paths(self):
+        self.add_machine()
+        await self.bus.heartbeat(advert("desktop", ["research.document"]))
+        attachments = ["/tmp/notes.txt", "/tmp/diagram.pdf"]
+        attachment_calls = []
+
+        def attachment_tasks(paths, message, available):
+            attachment_calls.append(list(paths))
+            return [Task(
+                capability="research.document", prompt=message,
+                inputs={"paths": list(paths)},
+            )]
+
+        self.enterContext(
+            patch.object(self.core, "_attachment_tasks",
+                         side_effect=attachment_tasks)
+        )
+        run = self.mock_execution()
+
+        await self.core.converse(
+            "Summarize these on my zenbook", attachments=attachments)
+        pending = json.loads(self.core.state.setting("pending_reroute"))
+        self.assertEqual(pending["attachments"], attachments)
+
+        reply = await self.core.converse("yes")
+
+        self.assertEqual(reply, "Done.")
+        self.assertEqual(attachment_calls, [attachments, attachments])
+        self.assertEqual(run.await_args.args[0][0].target, "desktop")
+        self.assertEqual(run.await_count, 1)
+
     async def test_planner_machine_is_accepted_only_when_online_and_capable(self):
         entries = [
             {"ref": "good", "capability": "code.test", "prompt": "test",
