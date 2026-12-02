@@ -28,10 +28,15 @@ def _get():
         return _checker
 
 
+def _utf16_len(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
 def check(text: str, own_words: set[str] | frozenset[str] = frozenset(),
           limit: int = 5) -> list[dict]:
-    """Misspelled words in ``text`` with their character offsets and up to
-    ``limit`` suggestions, most common first."""
+    """Misspelled words in ``text`` with up to ``limit`` suggestions, most
+    common first. ``start``/``end`` are UTF-16 offsets, which is how the
+    panel's JavaScript indexes the text (an emoji counts as two)."""
     sc = _get()
     out: list[dict] = []
     for m in _WORD.finditer(text[:_MAX_TEXT]):
@@ -50,6 +55,7 @@ def check(text: str, own_words: set[str] | frozenset[str] = frozenset(),
             cands = [c[:1].upper() + c[1:] for c in cands]
         if "\u2019" in word:
             cands = [c.replace("'", "\u2019") for c in cands]
-        out.append({"word": word, "start": m.start(), "end": m.end(),
+        start = _utf16_len(text[:m.start()])
+        out.append({"word": word, "start": start, "end": start + _utf16_len(word),
                     "suggestions": cands})
     return out

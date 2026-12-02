@@ -27,6 +27,13 @@ class SpellTest(unittest.TestCase):
         self.assertEqual(out[0]["word"], "could\u2019nt")
         self.assertTrue(all("'" not in c for c in out[0]["suggestions"]))
 
+    def test_offsets_are_utf16_after_emoji(self):
+        text = "\U0001F60A recieve"
+        m = spell.check(text)[0]
+        self.assertEqual((m["start"], m["end"]), (3, 10))
+        utf16 = text.encode("utf-16-le")
+        self.assertEqual(utf16[m["start"] * 2:m["end"] * 2].decode("utf-16-le"), "recieve")
+
     def test_keeps_capital_in_suggestions(self):
         self.assertEqual(spell.check("Tommorow works")[0]["suggestions"][0], "Tomorrow")
 
