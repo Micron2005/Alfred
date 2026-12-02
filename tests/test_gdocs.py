@@ -206,6 +206,53 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.error, "The doc changed while I was writing; try again.")
         self.assertFalse((self.artifacts / task.id).exists())
 
+    async def test_long_emoji_title_is_capped_to_100_utf8_bytes(self):
+        title = "🦊" * 200
+        client_factory = self._transport_client([])
+        with patch.object(gdocs, "_client", side_effect=client_factory):
+            result = await gdocs.docs_google(
+                Task(capability="docs.google", prompt="Write a story", inputs={
+                    "title": title, "instruction": "Write a story", "open": False,
+                }),
+                self.cfg,
+            )
+
+        self.assertEqual(result.status, "ok")
+        filename = Path(unquote(urlparse(result.artifacts[0]).path)).stem
+        self.assertLessEqual(len(filename.encode("utf-8")), 100)
+
+    async def test_artifact_write_failure_does_not_repeat_update(self):
+        self.registry.write_text(json.dumps({
+            "existing doc": {"id": "doc-1", "title": "Existing doc"},
+        }))
+        requests = []
+        client_factory = self._transport_client(requests)
+        write_text = Path.write_text
+
+        def fail_artifact(path, data, *args, **kwargs):
+            if path.suffix == ".md":
+                raise OSError("artifact directory is read-only")
+            return write_text(path, data, *args, **kwargs)
+
+        with (
+            patch.object(gdocs, "_client", side_effect=client_factory),
+            patch.object(Path, "write_text", fail_artifact),
+        ):
+            result = await gdocs.docs_google(
+                Task(capability="docs.google", prompt="Append", inputs={
+                    "title": "Existing doc", "instruction": "Add a line", "open": False,
+                }),
+                self.cfg,
+            )
+
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(result.artifacts, [])
+        batch_updates = [
+            request for request in requests
+            if request.method == "POST" and request.url.path.endswith(":batchUpdate")
+        ]
+        self.assertEqual(len(batch_updates), 1)
+
     async def test_missing_credentials_is_rejected_with_setup_hint(self):
         with (
             patch.object(gdocs.google_auth, "credentials", return_value=None),

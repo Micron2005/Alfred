@@ -59,7 +59,10 @@ def _document_text(document: dict) -> tuple[str, int]:
 
 def _safe_title(title: str) -> str:
     safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")
-    return (safe or "Google Doc")[:120]
+    safe = safe or "Google Doc"
+    while len(safe.encode("utf-8")) > 100:
+        safe = safe[:-1]
+    return safe
 
 
 def _status_failure(task: Task, response: httpx.Response) -> TaskResult | None:
@@ -195,13 +198,15 @@ async def docs_google(task: Task, cfg: dict) -> TaskResult:
         (current_text + "\n" + new_text) if existed and current_text is not None
         else new_text
     )
-    registry[key] = {"id": doc_id, "title": title}
-    _save_registry(registry)
-
-    directory = Path(cfg["core"]["artifact_dir"]).expanduser() / task.id
-    directory.mkdir(parents=True, exist_ok=True)
-    artifact = directory / f"{_safe_title(title)}.md"
-    artifact.write_text(full_text, encoding="utf-8")
+    artifacts = []
+    try:
+        directory = Path(cfg["core"]["artifact_dir"]).expanduser() / task.id
+        directory.mkdir(parents=True, exist_ok=True)
+        artifact = directory / f"{_safe_title(title)}.md"
+        artifact.write_text(full_text, encoding="utf-8")
+        artifacts.append(artifact.resolve().as_uri())
+    except OSError:
+        pass
 
     edit_url = f"https://docs.google.com/document/d/{doc_id}/edit"
     if should_open:
@@ -210,5 +215,5 @@ async def docs_google(task: Task, cfg: dict) -> TaskResult:
     return ok(
         task,
         f'{action} "{title}" in Google Docs ({len(full_text.split())} words): {edit_url}',
-        artifacts=[artifact.as_uri()],
+        artifacts=artifacts,
     )
