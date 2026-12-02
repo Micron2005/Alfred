@@ -20,6 +20,7 @@ import os
 import re
 import time
 from dataclasses import replace
+from datetime import date, datetime, time as dt_time
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -393,8 +394,16 @@ class Alfred:
             self.memory.procedures_briefing(message, project_id)
             if for_planner else self.memory.briefing(message, project_id)
         )
+        talk_briefings = (
+            ()
+            if for_planner
+            else (
+                self.memory.style_briefing(),
+                self.memory.followups_briefing(),
+            )
+        )
         for part in (
-            self._owner_briefing(), memory_briefing,
+            self._owner_briefing(), memory_briefing, *talk_briefings,
             self.sight.briefing(),
             self.presence.briefing(), self.hands.briefing(),
         ):
@@ -417,9 +426,15 @@ class Alfred:
         sight_reply = self.sight.command(message)
         if sight_reply and not self.sight.open:
             self.presence.set_camera(False)
+        recent_turns = self.state.recent_turns(project_id, limit=6)
+        last_reply = next(
+            (body for role, body in reversed(recent_turns) if role == "Alfred"),
+            None,
+        )
         switched = (
             sight_reply or self.presence.command(message)
-            or self.memory.command(message) or self.hands.command(message)
+            or self.memory.command(message, last_reply=last_reply)
+            or self.hands.command(message)
         )
         if switched:
             self._remember(message, switched, [], project_id, via=via)
@@ -1157,6 +1172,9 @@ class Alfred:
         logged_reply = split_spoken(reply)[0] if via == "voice" else reply
         self.state.log_turn("Alfred", logged_reply, project_id)
         self.state.mark_delivered([n["id"] for n in delivered])
+        self.memory.note_asked(reply)
+        if self.state.count_turns("User") % 20 == 0:
+            self._learn_style_in_background()
 
     def _learn_in_background(self, message: str) -> None:
         async def _run():
@@ -1167,6 +1185,46 @@ class Alfred:
         task = asyncio.ensure_future(_run())
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
+
+    def _learn_style_in_background(self) -> None:
+        async def _run():
+            try:
+                await self._learn_style()
+            except Exception:
+                pass
+        task = asyncio.ensure_future(_run())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _learn_style(self) -> None:
+        messages = self.state.recent_user_messages(limit=20)
+        if not messages:
+            return
+        prompt = (
+            "Infer only how this person writes to a friend from these user "
+            "messages. Return strict JSON with length, tone, slang, and humor; "
+            "each value must be at most 80 characters and empty when unclear. "
+            "Do not infer demographics or imitate slang unnaturally.\n\n"
+            + "\n".join(f"- {message[:1000]}" for message in messages)
+        )
+        data = await llm.complete_json(prompt, self.cfg, timeout=60)
+        if not isinstance(data, dict):
+            return
+        for field, key in (
+            ("length", "his_length"),
+            ("tone", "his_tone"),
+            ("slang", "his_slang"),
+            ("humor", "his_humor"),
+        ):
+            value = data.get(field)
+            if not isinstance(value, str):
+                continue
+            value = value.strip()[:80]
+            if value:
+                self.state.learn(
+                    key, value, source="inferred from conversation",
+                    subject="style", confidence="inferred",
+                )
 
     async def _learn_from(self, message: str) -> None:
         """Notice durable facts the owner stated about himself and file
@@ -1212,27 +1270,62 @@ class Alfred:
                 if updates:
                     self.state.update_experience(
                         opened["id"], append=True, **updates)
+        today = date.today().isoformat()
         schema = (
             "Extract only durable facts the user stated about THEMSELVES that "
             "a friend should remember long-term: name or preferred form of "
             "address, stable preferences, standing constraints, key "
             "relationships, recurring context. Ignore anything transient, "
             "hypothetical, about the world rather than the user, or already "
-            "obvious. Return strict JSON "
+            "obvious. Also identify at most two upcoming or ongoing things in "
+            "his own life that a friend would check on later, such as an exam, "
+            "interview, trip, illness, or deadline. Do not include ordinary "
+            "plans or things about other people. Return strict JSON "
             "{\"facts\":[{\"key\":\"snake_case\",\"value\":\"short\","
-            "\"confidence\":\"stated|inferred\"}]} with an empty list if "
-            "nothing qualifies. User message: \"" + text[:600] + "\""
+            "\"confidence\":\"stated|inferred\"}],\"followups\":[{"
+            "\"topic\":\"short\",\"detail\":\"under 20 words\","
+            "\"when\":\"YYYY-MM-DD or empty\"}]} with empty lists where "
+            "nothing qualifies. Today's local date is " + today
+            + ". User message: \"" + text[:600] + "\""
         )
         try:
             data = await llm.complete_json(schema, self.cfg, timeout=60)
         except Exception:
             return
-        for fact in (data or {}).get("facts", [])[:3]:
-            key = str(fact.get("key", "")).strip()
-            value = str(fact.get("value", "")).strip()
-            if key and value and len(value) < 200:
-                self.state.learn(key, value, source=text[:200],
-                                 confidence=fact.get("confidence", "stated"))
+        if not isinstance(data, dict):
+            return
+        facts = data.get("facts", [])
+        if isinstance(facts, list):
+            for fact in facts[:3]:
+                if not isinstance(fact, dict):
+                    continue
+                key = str(fact.get("key", "")).strip()
+                value = str(fact.get("value", "")).strip()
+                if key and value and len(value) < 200:
+                    self.state.learn(
+                        key, value, source=text[:200],
+                        confidence=fact.get("confidence", "stated"),
+                    )
+        followups = data.get("followups", [])
+        if not isinstance(followups, list):
+            return
+        for item in followups[:2]:
+            if not isinstance(item, dict):
+                continue
+            topic = str(item.get("topic") or "").strip()[:80]
+            if not topic:
+                continue
+            detail = " ".join(str(item.get("detail") or "").split()[:20])
+            due_at = None
+            when = str(item.get("when") or "").strip()
+            if when:
+                try:
+                    due = date.fromisoformat(when)
+                except ValueError:
+                    pass
+                else:
+                    due_at = datetime.combine(due, dt_time(18, 0)).timestamp()
+            self.state.add_followup(topic, detail, due_at=due_at)
 
     # ---- enrollment ------------------------------------------------------
 

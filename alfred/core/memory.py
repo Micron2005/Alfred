@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import Callable
 
-from alfred.core.state import State
+from alfred.core.state import State, _search_terms
 
 _OPEN_TTL_S = 3 * 60 * 60
 _PREFIX = re.compile(r"^alfred[,:]?\s*", re.IGNORECASE)
@@ -30,6 +30,40 @@ class Memory:
                 self.procedures_briefing(message, project_id),
             ) if section
         )
+
+    def style_briefing(self) -> str:
+        facts = sorted(
+            self.state.known_facts("style"),
+            key=lambda fact: fact["confidence"] != "stated",
+        )
+        if not facts:
+            return ""
+        return (
+            "How he talks, and how he wants you to talk with him "
+            "(match his register; his stated preferences beat what you "
+            "inferred; never force his slang):\n"
+            + "\n".join(f"- {fact['key']}: {fact['value']}" for fact in facts)
+        )
+
+    def followups_briefing(self) -> str:
+        followups = self.state.open_followups(self.clock())
+        if not followups:
+            return ""
+        return (
+            "Things he mentioned that a friend would ask about "
+            "(bring up at most one, naturally, only if the moment fits; "
+            "not while he's in the middle of a task):\n"
+            + "\n".join(
+                f"- {item['topic']}: {item['detail']}" for item in followups
+            )
+        )
+
+    def note_asked(self, reply: str) -> None:
+        lowered = reply.casefold()
+        now = self.clock()
+        for item in self.state.open_followups(now):
+            if any(token in lowered for token in _search_terms(item["topic"])):
+                self.state.mark_followup_asked(item["id"], now)
 
     def experiences_briefing(self, message: str) -> str:
         experiences = self.state.find_experiences(message, limit=3)
@@ -107,14 +141,20 @@ class Memory:
 
     def _owner_facts(self) -> str:
         facts = self.state.facts_detail()
-        if facts:
+        style_facts = self.state.facts_detail("style")
+        if facts or style_facts:
             lines = ["Here's what I know about you:"]
             for fact in facts:
                 guess = " (my guess)" if fact["confidence"] == "inferred" else ""
                 lines.append(f"- {fact['key']}: {fact['value']}{guess}")
-            answer = "\n".join(lines)
         else:
-            answer = "Not much yet. Tell me about yourself and I'll remember it."
+            lines = ["Not much yet. Tell me about yourself and I'll remember it."]
+        if style_facts:
+            lines.append("How we talk:")
+            for fact in style_facts:
+                guess = " (my guess)" if fact["confidence"] == "inferred" else ""
+                lines.append(f"- {fact['key']}: {fact['value']}{guess}")
+        answer = "\n".join(lines)
         return answer + "\nYou can correct any of it, or open More → Memory."
 
     def _watched(self) -> str:
@@ -183,8 +223,80 @@ class Memory:
             return "Forgotten."
         return f"I don't have a memory called {title}."
 
-    def command(self, message: str) -> str | None:
+    def command(self, message: str,
+                last_reply: str | None = None) -> str | None:
         text = _PREFIX.sub("", message.strip(), count=1).rstrip(" \t\r\n.,!?;:")
+        match = re.fullmatch(
+            r"(?:don['’]?t|do not|stop)\s+(?:say|saying)\s+[\"“']?(.+?)[\"”']?",
+            text, re.IGNORECASE,
+        )
+        if match:
+            phrase = match.group(1).strip().strip("\"“”'")
+            if phrase:
+                existing = self.state.recall_fact(
+                    "avoid_phrases", subject="style") or ""
+                phrases = [value.strip() for value in existing.split(";")
+                           if value.strip()]
+                if phrase.casefold() not in {
+                        value.casefold() for value in phrases}:
+                    phrases.append(phrase)
+                self.state.learn(
+                    "avoid_phrases", "; ".join(phrases[-10:]),
+                    source=message, subject="style", confidence="stated",
+                )
+                return "Fair. I'll stop saying that."
+            return None
+
+        if re.fullmatch(
+                r"keep it short(?:er)?|be (?:more )?brief|you talk too much|"
+                r"(?:you're|you are) talking too much",
+                text, re.IGNORECASE):
+            self.state.learn(
+                "reply_length",
+                "short: a sentence or two unless he asks for more",
+                source=message, subject="style", confidence="stated",
+            )
+            return "Got it, shorter."
+
+        if re.fullmatch(
+                r"you can (?:talk|go) longer|longer (?:replies|answers) are fine",
+                text, re.IGNORECASE):
+            self.state.learn(
+                "reply_length",
+                "longer is fine when there's something worth saying",
+                source=message, subject="style", confidence="stated",
+            )
+            return "Okay, I'll say more when it's worth it."
+
+        if re.fullmatch(
+                r"don['’]?t talk like that|that sounded "
+                r"(?:robotic|like a robot|like chatgpt|like an ai|fake)|"
+                r"talk like a (?:normal )?person|you sound like "
+                r"(?:a robot|chatgpt|an ai|an assistant)",
+                text, re.IGNORECASE):
+            if last_reply:
+                existing = self.state.recall_fact(
+                    "avoid_like", subject="style") or ""
+                examples = [value.strip() for value in existing.split("|")
+                            if value.strip()]
+                examples.append(last_reply[:140])
+                self.state.learn(
+                    "avoid_like", " | ".join(examples[-5:]),
+                    source=message, subject="style", confidence="stated",
+                )
+            return "Fair, that came out stiff. I'll talk to you more like I actually would."
+
+        match = re.fullmatch(
+            r"(?:remember (?:this|that)|inside joke)\s*:\s*(.+)",
+            text, re.IGNORECASE,
+        )
+        if match:
+            detail = match.group(1).strip()
+            if not detail:
+                return None
+            self.state.add_experience("moment", detail[:80], summary=detail)
+            return "Noted. I won't forget that one."
+
         match = re.fullmatch(
             r"(?:mistake|we made a mistake|that was a mistake)\s*:\s*(.+)",
             text, re.IGNORECASE,

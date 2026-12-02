@@ -118,6 +118,14 @@ CREATE TABLE IF NOT EXISTS procedures (
     verified_by TEXT DEFAULT '',
     created_at REAL);
 
+CREATE TABLE IF NOT EXISTS followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic TEXT NOT NULL,
+    detail TEXT DEFAULT '',
+    due_at REAL,
+    mentioned_at REAL,
+    asked_at REAL);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_notices_undelivered ON notices(delivered_at);
 """
@@ -447,11 +455,78 @@ class State:
             (subject,),
         )]
 
-    def confirm_fact(self, key: str) -> int | None:
-        value = self.recall_fact(key)
+    def confirm_fact(self, key: str, subject: str = "owner") -> int | None:
+        value = self.recall_fact(key, subject=subject)
         if value is None:
             return None
-        return self.learn(key, value, source="confirmed", confidence="stated")
+        return self.learn(
+            key, value, source="confirmed", subject=subject,
+            confidence="stated",
+        )
+
+    def add_followup(self, topic: str, detail: str = "",
+                     due_at: float | None = None) -> int:
+        topic = " ".join(str(topic or "").split())
+        if not topic:
+            raise ValueError("follow-up topic is required")
+        now = time.time()
+        with self._lock, self.db:
+            existing = self.db.execute(
+                "SELECT id, topic FROM followups WHERE asked_at IS NULL"
+            ).fetchall()
+            prior = next(
+                (row for row in existing
+                 if row["topic"].casefold() == topic.casefold()),
+                None,
+            )
+            if prior:
+                self.db.execute(
+                    "UPDATE followups SET detail=?,due_at=?,mentioned_at=? "
+                    "WHERE id=?",
+                    (detail, due_at, now, prior["id"]),
+                )
+                return int(prior["id"])
+            cur = self.db.execute(
+                "INSERT INTO followups (topic,detail,due_at,mentioned_at) "
+                "VALUES (?,?,?,?)",
+                (topic, detail, due_at, now),
+            )
+            return int(cur.lastrowid)
+
+    def open_followups(self, now: float, limit: int = 2) -> list[dict]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+        rows = self.db.execute(
+            "SELECT * FROM followups WHERE asked_at IS NULL "
+            "AND mentioned_at >= ? "
+            "AND ((due_at IS NOT NULL AND due_at <= ?) "
+            "OR (due_at IS NULL AND mentioned_at <= ?)) "
+            "ORDER BY COALESCE(due_at,mentioned_at),id LIMIT ?",
+            (now - 14 * 24 * 60 * 60, now + 12 * 60 * 60,
+             now - 6 * 60 * 60, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_followup_asked(self, followup_id: int, now: float) -> bool:
+        cur = self._write(
+            "UPDATE followups SET asked_at=? WHERE id=? AND asked_at IS NULL",
+            (now, followup_id),
+        )
+        return cur.rowcount > 0
+
+    def followups(self, limit: int = 50) -> list[dict]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+        return [dict(row) for row in self.db.execute(
+            "SELECT * FROM followups ORDER BY mentioned_at DESC,id DESC LIMIT ?",
+            (limit,),
+        )]
+
+    def delete_followup(self, followup_id: int) -> bool:
+        cur = self._write("DELETE FROM followups WHERE id=?", (followup_id,))
+        return cur.rowcount > 0
 
     # ---- shared experiences and tested procedures -----------------------
 
@@ -661,6 +736,22 @@ class State:
             "SELECT role, body, at, via FROM conversation WHERE project_id IS ? "
             "ORDER BY id DESC LIMIT ?", (project_id, limit)).fetchall()
         return [(r["role"], r["body"], r["at"], r["via"]) for r in reversed(rows)]
+
+    def count_turns(self, role: str) -> int:
+        row = self.db.execute(
+            "SELECT COUNT(*) AS count FROM conversation WHERE role=?", (role,)
+        ).fetchone()
+        return int(row["count"])
+
+    def recent_user_messages(self, limit: int = 20) -> list[str]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+        rows = self.db.execute(
+            "SELECT body FROM conversation WHERE role='User' "
+            "ORDER BY id DESC LIMIT ?", (limit,),
+        ).fetchall()
+        return [row["body"] for row in reversed(rows)]
 
     # ---- pending actions (owner approval gate for os.apply) --------------
 
