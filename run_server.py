@@ -62,6 +62,7 @@ from alfred import shell_lock, wsl
 from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
+_SPELL_WORDS_LOCK = threading.Lock()
 SHELL = Path(__file__).parent / "shell" / "index.html"
 PANEL = Path(__file__).parent / "panel" / "index.html"
 LOGIN_HTML = (Path(__file__).parent / "shell" / "login.html").read_text() \
@@ -504,12 +505,17 @@ def make_handler(bridge: Bridge):
                     except ValueError:
                         own = []
                     if self.path == "/api/spell/word":
-                        word = str(payload.get("word", "")).strip().lower()
+                        word = str(payload.get("word", "")).strip().lower().replace("\u2019", "'")
                         if not _re.fullmatch(r"[a-z]+(?:'[a-z]+)*", word) or len(word) > 40:
                             self._json(400, {"error": "not a word"}); return
-                        if word not in own:
-                            own = (own + [word])[-2000:]
-                            st.set_setting("spell_words", json.dumps(own))
+                        with _SPELL_WORDS_LOCK:     # two panels adding at once must not drop a word
+                            try:
+                                own = json.loads(st.setting("spell_words", "[]"))
+                            except ValueError:
+                                own = []
+                            if word not in own:
+                                own = (own + [word])[-2000:]
+                                st.set_setting("spell_words", json.dumps(own))
                         self._json(200, {"ok": True}); return
                     if not spell.available():
                         self._json(200, {"ok": False,
