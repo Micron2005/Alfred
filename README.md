@@ -45,6 +45,11 @@ permissions. Install local recognition with
 `pip install opencv-python-headless`. Browsers require `localhost` or HTTPS for
 webcam access, so open Alfred through localhost.
 
+The message box has its own spell checker, so it works in any window Alfred
+runs in: misspelled words get a red underline, and clicking one shows
+suggestions and “add to my words”. It runs locally; install it with
+`pip install pyspellchecker`.
+
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
 The desktop is the brain. It hosts the bus (`nats-server`, installed by

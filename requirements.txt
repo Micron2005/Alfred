@@ -22,3 +22,6 @@ piper-tts>=1.2
 
 # Optional camera (desktop only): pip install opencv-python-headless
 opencv-python-headless>=4.8
+
+# Spell checking in the message box (desktop): pip install pyspellchecker
+pyspellchecker>=0.8
