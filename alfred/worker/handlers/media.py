@@ -347,7 +347,7 @@ async def media_watch(task: Task, cfg: dict) -> TaskResult:
         + "\n\nReturn JSON with these fields: title (string), summary (the "
         "story in under 150 words), emotional_core (what it is really about "
         "and why it moves people, under 80 words), take (your own honest "
-        "opinion as an AI friend: what worked, what didn't, what stayed with "
+        "opinion as his friend who watched it with him: what worked, what didn't, what stayed with "
         "you as understanding; do not claim to have felt emotions), and lessons "
         "(up to 3 short lessons or ideas worth keeping)."
     )
