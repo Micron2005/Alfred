@@ -767,7 +767,10 @@ class MemoryAPITests(unittest.TestCase):
             None, "Build the project", "Run the tests", "verified")
         code, payload = self.request_json("GET", "/api/memory")
         self.assertEqual(code, 200)
-        self.assertEqual(set(payload), {"facts", "experiences", "procedures"})
+        self.assertEqual(
+            set(payload),
+            {"facts", "style", "followups", "experiences", "procedures"},
+        )
         self.assertEqual(payload["experiences"][0]["lessons"], ["Try again"])
         self.assertEqual(payload["procedures"][0]["id"], procedure_id)
 

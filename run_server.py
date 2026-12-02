@@ -19,10 +19,11 @@ Endpoints:
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
-    GET  /api/memory          owner facts, shared experiences and procedures
-    POST /api/memory/fact     correct, forget or confirm an owner fact
+    GET  /api/memory          owner/style facts, follow-ups, experiences and procedures
+    POST /api/memory/fact     correct, forget or confirm an owner/style fact
     POST /api/memory/experience edit or delete an experience
     POST /api/memory/procedure delete a tested procedure
+    POST /api/memory/followup delete a follow-up
     GET  /api/status          machines, projects, notices (undelivered + recent)
     GET  /api/health          liveness for systemd
 
@@ -345,6 +346,8 @@ def make_handler(bridge: Bridge):
             state = bridge.alfred.state
             return {
                 "facts": state.facts_detail(),
+                "style": state.facts_detail("style"),
+                "followups": state.followups(limit=50),
                 "experiences": state.experiences(limit=50),
                 "procedures": state.procedures(limit=50),
             }
@@ -499,6 +502,10 @@ def make_handler(bridge: Bridge):
                     if not isinstance(key, str) or not key.strip():
                         self._json(400, {"error": "key is required"})
                         return
+                    subject = payload.get("subject", "owner")
+                    if subject not in ("owner", "style"):
+                        self._json(400, {"error": "subject must be owner or style"})
+                        return
                     state = bridge.alfred.state
                     if "value" in payload:
                         value = payload["value"]
@@ -507,16 +514,42 @@ def make_handler(bridge: Bridge):
                             return
                         state.learn(
                             key.strip(), value, source="corrected by owner",
-                            confidence="stated",
+                            subject=subject, confidence="stated",
                         )
                     elif payload.get("forget") is True:
-                        state.forget(key.strip())
+                        state.forget(key.strip(), subject=subject)
                     elif payload.get("confirm") is True:
-                        state.confirm_fact(key.strip())
+                        state.confirm_fact(key.strip(), subject=subject)
                     else:
                         self._json(400, {
                             "error": "provide value, forget, or confirm",
                         })
+                        return
+                    self._json(200, self._memory_payload())
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/memory/followup":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {
+                            "error": "memory follow-up payload must be an object",
+                        })
+                        return
+                    followup_id = payload.get("id")
+                    if (isinstance(followup_id, bool)
+                            or not isinstance(followup_id, int)):
+                        self._json(400, {"error": "id must be an integer"})
+                        return
+                    if payload.get("delete") is not True:
+                        self._json(400, {"error": "delete must be true"})
+                        return
+                    if not bridge.alfred.state.delete_followup(followup_id):
+                        self._json(404, {"error": "no such follow-up"})
                         return
                     self._json(200, self._memory_payload())
                 except (json.JSONDecodeError, UnicodeDecodeError) as exc:
