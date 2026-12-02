@@ -9,7 +9,7 @@ import importlib.util
 import re
 import threading
 
-_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*")
+_WORD = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*")
 _MAX_TEXT = 4000
 _lock = threading.Lock()
 _checker = None
@@ -36,9 +36,9 @@ def check(text: str, own_words: set[str] | frozenset[str] = frozenset(),
     out: list[dict] = []
     for m in _WORD.finditer(text[:_MAX_TEXT]):
         word = m.group(0)
-        low = word.lower()
-        if len(word) < 2 or low in own_words:
-            continue
+        low = word.lower().replace("\u2019", "'")
+        if len(word) < 2 or low in own_words or not low.isascii():
+            continue                               # café, names: English list can't judge
         if word.isupper() and len(word) <= 5:      # acronyms: GPU, ESP, NATS
             continue
         if low in sc or (low.endswith("'s") and low[:-2] in sc):
@@ -48,6 +48,8 @@ def check(text: str, own_words: set[str] | frozenset[str] = frozenset(),
         cands = [c for c in cands if c != low][:limit]
         if word[0].isupper():
             cands = [c[:1].upper() + c[1:] for c in cands]
+        if "\u2019" in word:
+            cands = [c.replace("'", "\u2019") for c in cands]
         out.append({"word": word, "start": m.start(), "end": m.end(),
                     "suggestions": cands})
     return out

@@ -21,6 +21,12 @@ class SpellTest(unittest.TestCase):
         self.assertEqual(spell.check("that's bussin", own_words={"bussin"}), [])
         self.assertEqual(spell.check("that's bussin")[0]["word"], "bussin")
 
+    def test_whole_words_with_accents_and_curly_apostrophes(self):
+        self.assertEqual(spell.check("a café and I couldn\u2019t"), [])
+        out = spell.check("I could\u2019nt go")
+        self.assertEqual(out[0]["word"], "could\u2019nt")
+        self.assertTrue(all("'" not in c for c in out[0]["suggestions"]))
+
     def test_keeps_capital_in_suggestions(self):
         self.assertEqual(spell.check("Tommorow works")[0]["suggestions"][0], "Tomorrow")
 
