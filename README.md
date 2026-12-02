@@ -72,6 +72,28 @@ The worker only needs to reach the desktop's port 4222 (open it in the
 desktop firewall); the desktop never connects to the worker. A worker started
 before the desktop waits and says so once in a while.
 
+## Zenbook jobs
+
+On the Zenbook, ask “on my zenbook, put on …” to find a YouTube video and
+open the first result in that machine's browser. For Google Docs, ask “on my
+zenbook, start a Spider-Man script in Google Docs…” and later “add the next
+scene to the Spider-Man script”; reusing the title keeps adding to the same
+document. Alfred can only see docs he created.
+
+To enable Google Docs on the Zenbook:
+
+1. At [console.cloud.google.com](https://console.cloud.google.com), create a
+   project and enable the Google Docs API.
+2. Under **OAuth consent screen**, choose **External** and add yourself as a
+   test user.
+3. Under **Credentials**, create an OAuth client ID of type **Desktop app**
+   and download the JSON.
+4. Save the JSON as `~/.alfred/google_client.json` on the Zenbook.
+5. On the Zenbook, run `python -m alfred.google_auth` and sign in.
+
+Alfred requests only the `drive.file` scope, so he can access docs he created,
+not your other Google Drive files.
+
 **Windows, with Alfred inside WSL.** The bus then lives in a Linux VM with a
 private address, and Windows must forward the port in (`netsh interface
 portproxy` plus a firewall rule, both needing administrator rights; the VM's
