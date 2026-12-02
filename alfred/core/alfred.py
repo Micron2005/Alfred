@@ -55,6 +55,13 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_AGAIN = re.compile(
+    r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
+    r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
+    r"redo\s+(?:that|it)|one\s+more\s+time|"
+    r"(?:do|run)\s+(?:that|it)\s+one\s+more\s+time)"
+    r"(?:\s+please)?"
+)
 
 # Capabilities that change the owner's machine or touch his desktop: parked
 # for approval, never dispatched on Alfred's say-so.
@@ -621,6 +628,109 @@ class Alfred:
             for role, text in self.state.recent_turns(project_id, limit=6)
         )
 
+    def _save_last_run(
+        self, message: str, project_id: str | None,
+        attachments: list[str] | None, tasks: list[Task],
+    ) -> None:
+        task_data = []
+        for task in tasks:
+            data = json.loads(task.to_json())
+            data["inputs"] = {
+                key: value
+                for key, value in data.get("inputs", {}).items()
+                if not key.startswith("_")
+            }
+            task_data.append(data)
+        self.state.set_setting("last_run", json.dumps({
+            "message": message,
+            "project_id": project_id,
+            "attachments": [str(path) for path in attachments or []],
+            "tasks": task_data,
+            "at": time.time(),
+        }, ensure_ascii=False))
+
+    async def _again_reply(
+        self, message: str, project_id: str | None, via: str,
+    ) -> tuple[str, str | None] | None:
+        normalized = message.strip().rstrip(" .!?").casefold()
+        if _AGAIN.fullmatch(normalized) is None:
+            return None
+
+        no_run = "I haven't done anything recently to do again. What should I do?"
+        raw = self.state.setting("last_run")
+        try:
+            saved = json.loads(raw)
+            if not isinstance(saved, dict):
+                return no_run, project_id
+            stored_message = saved.get("message")
+            stored_project = saved.get("project_id")
+            attachments = saved.get("attachments")
+            task_data = saved.get("tasks")
+            saved_at = saved.get("at")
+            if (
+                not isinstance(stored_message, str)
+                or not stored_message
+                or (stored_project is not None
+                    and not isinstance(stored_project, str))
+                or not isinstance(attachments, list)
+                or not all(isinstance(path, str) for path in attachments)
+                or not isinstance(task_data, list)
+                or not task_data
+                or isinstance(saved_at, bool)
+                or not isinstance(saved_at, (int, float))
+                or time.time() - saved_at > 24 * 60 * 60
+            ):
+                return no_run, project_id
+            tasks = []
+            for item in task_data:
+                if not isinstance(item, dict):
+                    return no_run, project_id
+                task = Task.from_json(json.dumps(item))
+                inputs = {
+                    key: value for key, value in task.inputs.items()
+                    if not key.startswith("_")
+                }
+                tasks.append(replace(task, inputs=inputs))
+            if not tasks or len({task.id for task in tasks}) != len(tasks):
+                return no_run, project_id
+            new_ids = {task.id: _new_id("task") for task in tasks}
+            tasks = [
+                replace(
+                    task,
+                    id=new_ids[task.id],
+                    depends_on=[new_ids.get(dep, dep) for dep in task.depends_on],
+                    attempt=0,
+                    idempotency_key=None,
+                    created_at=time.time(),
+                    inputs={
+                        key: value for key, value in task.inputs.items()
+                        if not key.startswith("_")
+                    },
+                )
+                for task in tasks
+            ]
+        except (KeyError, TypeError, ValueError):
+            return no_run, project_id
+
+        _, adverts = await self._machine_context()
+        reroute = await self._route_tasks(
+            tasks, stored_message, stored_project, adverts,
+            attachments=attachments,
+        )
+        if reroute:
+            return reroute, stored_project
+
+        recent = self._recent_conversation(stored_project)
+        briefing, _ = self._conversation_briefing(
+            stored_project, message=stored_message)
+        records, checked = await self._run_and_check(tasks, {})
+        self._save_last_run(stored_message, stored_project, attachments, tasks)
+        reply = await self._speak_and_attach(
+            f"{stored_message} (again — the owner asked to repeat it)",
+            tasks, records, checked, briefing, recent, via=via,
+        )
+        return reply, stored_project
+
     def _conversation_briefing(
         self, project_id: str | None, base: str | None = None, *,
         message: str = "", include_pending: bool = True,
@@ -686,6 +796,12 @@ class Alfred:
             if switched:
                 self._remember(message, switched, [], project_id, via=via)
                 return switched
+            again_reply = await self._again_reply(message, project_id, via)
+            if again_reply is not None:
+                reply, project_id_used = again_reply
+                self._remember(
+                    message, reply, pending, project_id_used, via=via)
+                return reply
             machine_reply = await self._machine_command(message)
             if machine_reply is not None:
                 self._remember(message, machine_reply, pending, project_id, via=via)
@@ -875,6 +991,7 @@ class Alfred:
         log.info("plan: %d tasks across %s", len(tasks),
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
+        self._save_last_run(message, project_id, attachments, tasks)
         reply = await self._speak_and_attach(
             message, tasks, records, checked, briefing, recent, via=via)
         remember_reply(reply)
@@ -1733,6 +1850,8 @@ class Alfred:
         # guarantee the key exists to provide.
         task.idempotency_key = task.idempotency_key or f"approved-action:{action_id}"
         result = await self._dispatch(task)
+        self._save_last_run(
+            row["description"], row["project_id"], [], [task])
         self.state.settle_action(action_id, result.ok, result.summary or result.error or "")
         setting_key = f"pending_step:{action_id}"
         mapping = self.state.setting(setting_key)
