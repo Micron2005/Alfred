@@ -197,7 +197,11 @@ def run_window(args: argparse.Namespace) -> None:
                 *(arg + url if arg == "--app=" else arg
                   for arg in launcher_args),
             ]
-            subprocess.run(command, check=False)
+            # Edge/Chrome hand the window to an already-running browser and
+            # return at once, so Alfred keeps running until Ctrl-C.
+            subprocess.Popen(command)
+            while server_thread.is_alive():
+                server_thread.join(1)
         else:
             log.info(
                 "pywebview isn't installed and no app-mode browser was found; "
