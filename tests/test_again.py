@@ -215,6 +215,70 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         saved = json.loads(self.core.state.setting("last_run"))
         self.assertNotIn("_approved", saved["tasks"][0]["inputs"])
 
+    async def test_approved_dependent_action_repeats_without_old_dependency(self):
+        prerequisite = Task(
+            capability="code.test", prompt="Check prerequisites", id="prerequisite")
+        task = Task(
+            capability="os.apply",
+            prompt="Write the protected file",
+            id="dependent-action",
+            depends_on=[prerequisite.id],
+            inputs={"action": "file_write", "args": {
+                "path": str(self.base / "protected.txt"),
+                "content": "approved only",
+            }},
+        )
+        original_dispatch = self.core._dispatch
+        submitted = []
+
+        async def dispatch(replayed):
+            if replayed.capability == "code.test":
+                return TaskResult(
+                    task_id=replayed.id, worker_id="desktop",
+                    summary="prerequisite passed")
+            return await original_dispatch(replayed)
+
+        async def dispatch_now(replayed):
+            submitted.append(replayed)
+            await self.bus.submit(replayed)
+            return TaskResult(
+                task_id=replayed.id, worker_id="desktop", summary="file written")
+
+        with (
+            patch.object(planner, "plan", new_callable=AsyncMock,
+                         return_value=[prerequisite, task]),
+            patch.object(self.core, "_dispatch", new_callable=AsyncMock,
+                         side_effect=dispatch),
+            patch.object(self.core, "_dispatch_now", new_callable=AsyncMock,
+                         side_effect=dispatch_now) as dispatch_now_mock,
+        ):
+            await self.core.converse("Run the prerequisite and write the file")
+            first_action = self.core.state.pending_actions()[0]
+            first_task_json = self.core.state.db.execute(
+                "SELECT task_json FROM pending_actions WHERE id=?",
+                (first_action["id"],),
+            ).fetchone()["task_json"]
+            self.assertEqual(
+                Task.from_json(first_task_json).depends_on, [prerequisite.id])
+
+            await self.core.approve_action(first_action["id"])
+            saved = json.loads(self.core.state.setting("last_run"))
+            self.assertEqual(saved["tasks"][0]["depends_on"], [])
+
+            await self.core.converse("again")
+
+        pending_actions = self.core.state.pending_actions()
+        self.assertEqual(len(pending_actions), 1)
+        repeated_task_json = self.core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending_actions[0]["id"],),
+        ).fetchone()["task_json"]
+        repeated = Task.from_json(repeated_task_json)
+        self.assertNotEqual(repeated.id, task.id)
+        self.assertEqual(repeated.depends_on, [])
+        self.assertEqual(dispatch_now_mock.await_count, 1)
+        self.assertEqual(len(submitted), 1)
+
     def test_again_phrases_match_only_the_requested_full_patterns(self):
         positive = (
             "again",

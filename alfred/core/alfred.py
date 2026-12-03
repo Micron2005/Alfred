@@ -1853,8 +1853,9 @@ class Alfred:
         # guarantee the key exists to provide.
         task.idempotency_key = task.idempotency_key or f"approved-action:{action_id}"
         result = await self._dispatch(task)
+        last_run_task = replace(task, depends_on=[])
         self._save_last_run(
-            row["description"], row["project_id"], [], [task])
+            row["description"], row["project_id"], [], [last_run_task])
         self.state.settle_action(action_id, result.ok, result.summary or result.error or "")
         setting_key = f"pending_step:{action_id}"
         mapping = self.state.setting(setting_key)
