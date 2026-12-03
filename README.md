@@ -57,8 +57,11 @@ The desktop is the brain. It hosts the bus (`nats-server`, installed by
 broadcasts its address on the LAN. Nothing else plans, remembers or answers;
 other machines are hands that pull work from the bus and send results back.
 
-    # desktop: start.sh / start.bat -- runs the server and opens his page
-    python run_server.py --config configs/desktop.toml --open
+    # desktop: start.sh / start.bat -- runs the server in Alfred's app window
+    python run_server.py --config configs/desktop.toml --window
+
+`pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
+available, and otherwise opens the default browser.
 
     # any other machine: join.sh / join.bat -- announces itself, you give it
     # a job from the page ("Give it a job"); no config file needed
