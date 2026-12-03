@@ -5,7 +5,7 @@ The server runs wherever the brain runs (the desktop hosts it itself, see
 
     nats-server -js -sd /var/lib/nats
 
-One 15MB static binary, ARM builds available, no cluster, no config file.
+One 15MB static binary, ARM builds available, no cluster, a tiny auth config.
 JetStream gives you the durable work queue; core NATS gives you results and
 the KV bucket gives you heartbeats with automatic expiry.
 
@@ -113,8 +113,12 @@ def _durable_name(capability: str) -> str:
 
 
 class NatsBus(Bus):
-    def __init__(self, url: str = "nats://127.0.0.1:4222") -> None:
+    def __init__(
+        self, url: str = "nats://127.0.0.1:4222",
+        token: str | None = None,
+    ) -> None:
         self.url = url
+        self.token = token
         self._nc = None
         self._js = None
         self._kv = None
@@ -143,15 +147,34 @@ class NatsBus(Bus):
         async def _reconnected() -> None:
             log.info("bus: reconnected to %s", self.url)
 
-        nc = await nats.connect(
-            self.url,
-            connect_timeout=CONNECT_TIMEOUT_S,
-            drain_timeout=5,  # shutdown should not hang on idle pull subscriptions
-            reconnect_time_wait=2,
-            max_reconnect_attempts=-1,  # a sleeping laptop is normal, not an error
-            error_cb=_quiet,
-            reconnected_cb=_reconnected,
-        )
+        connect_options = {
+            "connect_timeout": CONNECT_TIMEOUT_S,
+            "drain_timeout": 5,  # shutdown should not hang on idle pull subscriptions
+            "reconnect_time_wait": 2,
+            "max_reconnect_attempts": -1,  # a sleeping laptop is normal, not an error
+            "error_cb": _quiet,
+            "reconnected_cb": _reconnected,
+        }
+        if self.token:
+            connect_options["token"] = self.token
+        try:
+            nc = await nats.connect(self.url, **connect_options)
+        except Exception as exc:
+            try:
+                from nats.errors import AuthorizationError
+            except ImportError:
+                AuthorizationError = ()
+            if (
+                (AuthorizationError and isinstance(exc, AuthorizationError))
+                or "authorization violation" in str(exc).casefold()
+            ):
+                raise BusUnreachable(
+                    "the brain refused this machine: missing or wrong "
+                    "machine-network password. Copy the join command from "
+                    "Alfred's page (it includes the password), or put the "
+                    "password in ~/.alfred/bus_token."
+                ) from exc
+            raise
         self._nc = nc
         self._js = self._nc.jetstream()
 

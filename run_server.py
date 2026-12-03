@@ -49,9 +49,9 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from alfred.bus import connect_core
+from alfred.bus import connect_core, hosting
+from alfred.bus.auth import load_token
 from alfred.bus.discovery import beacon
-from alfred.bus.hosting import stop_server
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
@@ -96,6 +96,8 @@ class Bridge:
         self._talk_lock = asyncio.Lock()
         self.default_project: str | None = None
         self.join_url: str | None = None   # how other machines reach the bus
+        self.join_token: str | None = None
+        self.bus_open = False
         self._door: dict | None = None      # WSL: is Windows forwarding the bus port?
         self._door_at = 0.0
         self._voice_status_cache: dict | None = None
@@ -307,8 +309,13 @@ class Bridge:
             ]
             return {
                 "pending_actions": self.alfred.state.pending_actions(),
-                "bus": {"kind": self.alfred.cfg["bus"]["kind"], "join_url": self.join_url,
-                        "wsl": await self.door()},
+                "bus": {
+                    "kind": self.alfred.cfg["bus"]["kind"],
+                    "join_url": self.join_url,
+                    "join_token": self.join_token,
+                    "open": self.bus_open,
+                    "wsl": await self.door(),
+                },
                 "eyes": self.alfred.sight.status(),
                 "presence": self.alfred.presence.status(),
                 "hands": self.alfred.hands.status(),
@@ -1026,6 +1033,8 @@ async def main() -> None:
     alfred = Alfred(bus, cfg)
     bridge = Bridge(alfred, asyncio.get_running_loop())
     bridge.join_url = join_url
+    bridge.join_token = load_token(cfg)
+    bridge.bus_open = hosting.bus_open
     if args.project:
         bridge.default_project = args.project
         alfred.active_project = args.project
@@ -1049,8 +1058,10 @@ async def main() -> None:
                   asyncio.create_task(alfred.sight.run())]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))
-        log.info("bus at %s; other machines: python run_node.py --bus %s (or --bus auto)",
-                 join_url, join_url)
+        log.info(
+            "bus at %s; the join command with the password is on Alfred's page",
+            join_url,
+        )
         door = await bridge.door()
         if door and not door["ok"]:
             log.warning("WSL: %s — other machines cannot reach the bus until Windows "
@@ -1082,7 +1093,7 @@ async def main() -> None:
         for task in background:
             task.cancel()
         await bus.close()
-        stop_server()
+        hosting.stop_server()
 
 
 if __name__ == "__main__":

@@ -1034,16 +1034,27 @@
       return;
     }
     const url = bus.join_url, port = url ? url.split(":").pop() : "4222";
+    const token = bus.join_token || "";
     const pinned = bus.wsl && !bus.wsl.auto_works;
+    const openWarning = bus.open
+      ? `<div class="warnbox"><b>The network has no password.</b> Stop the existing nats-server and restart Alfred so he can start a protected bus.</div>`
+      : "";
+    const joinCommands = url && token
+      ? `<div class="hint">Join with either command:</div>
+      <pre>python run_node.py --bus ${esc(url)} --token ${esc(token)}
+join.bat ${esc(url)} ${esc(token)}</pre>
+      <div class="hint">Keep this password private; any machine with it can give Alfred work.</div>`
+      : "";
     box.innerHTML = `${renderDoor(bus.wsl)}
       <div class="hint">On the laptop (or any other machine), once:</div>
       <pre>git clone https://github.com/Micron2005/Alfred.git
 cd Alfred &amp;&amp; ./install.sh worker</pre>
-      ${pinned && url ? `<div class="hint">Discovery doesn't cross WSL's network boundary, so tell the laptop where this desktop is:</div><pre>python run_node.py --bus ${esc(url)}</pre>
+      ${openWarning}
+      ${joinCommands}
+      ${pinned && url ? `<div class="hint">Discovery doesn't cross WSL's network boundary, so use the explicit address above.</div>
       <div class="hint">It then shows up under Machines as “new, needs a job”.</div>`
-      : `<div class="hint">It finds this desktop by itself and shows up under Machines as “new, needs a job”. To start it by hand: <code>python run_node.py</code>.</div>
-      ${url ? `<div class="hint">If it can't find the desktop (some Wi-Fi blocks discovery):</div><pre>python run_node.py --bus ${esc(url)}</pre>
-      <div class="hint">and make sure this desktop's firewall allows port ${esc(port)}.</div>` : ""}`}`;
+      : `<div class="hint">It finds this desktop by itself and shows up under Machines as “new, needs a job”.</div>
+      ${url ? `<div class="hint">Make sure this desktop's firewall allows port ${esc(port)}.</div>` : ""}`}`;
     const door = $("opendoor"); if (door) door.onclick = () => openDoor(door);
   }
 

@@ -17,6 +17,7 @@ is the Windows host's, and reaching it depends on `alfred.wsl.bridge()`.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -25,6 +26,7 @@ import subprocess
 from pathlib import Path
 
 from alfred import wsl
+from alfred.bus.auth import ensure_token
 from alfred.bus.nats_bus import host_port, is_local_host, reachable
 
 log = logging.getLogger("alfred.bus")
@@ -41,6 +43,7 @@ INSTALL_HINT = (
 )
 
 _child: subprocess.Popen | None = None
+bus_open = False
 
 
 def find_binary() -> str | None:
@@ -71,6 +74,19 @@ async def join_url(url: str) -> str:
     return f"nats://{host}:{port}"
 
 
+async def _accepts_without_token(url: str) -> bool:
+    try:
+        import nats
+        nc = await nats.connect(url, connect_timeout=1.0)
+    except Exception:
+        return False
+    try:
+        await nc.close()
+    except Exception:
+        pass
+    return True
+
+
 def should_host(cfg: dict) -> bool:
     bus = cfg.get("bus", {})
     if bus.get("kind") != "nats":
@@ -85,13 +101,22 @@ async def ensure_server(cfg: dict) -> str | None:
     """Make sure a bus is listening at cfg["bus"]["url"]; start one if this
     machine is supposed to host it. Returns the URL workers should use, or
     None when the bus is not ours to run."""
+    global _child, bus_open
+    bus_open = False
     if not should_host(cfg):
         return None
     url = cfg["bus"].get("url", "nats://127.0.0.1:4222")
     _, port = host_port(url)
+    token = ensure_token(cfg)
 
     if await reachable(url, timeout=1.0) is None:
         log.info("bus already listening at %s", url)
+        bus_open = await _accepts_without_token(url)
+        if bus_open:
+            log.warning(
+                "the bus has no password; stop that nats-server so Alfred "
+                "can start his own with one"
+            )
         return await join_url(url)
 
     binary = find_binary()
@@ -101,10 +126,19 @@ async def ensure_server(cfg: dict) -> str | None:
     data_dir = Path(cfg["bus"].get("data_dir", str(DATA_DIR))).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
     log_path = data_dir / "nats-server.log"
-    global _child
+    conf_path = data_dir / "server.conf"
+    fd = os.open(conf_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as conf_file:
+        conf_file.write(
+            "authorization {\n"
+            f"  token: {json.dumps(token)}\n"
+            "}\n"
+        )
+    os.chmod(conf_path, 0o600)
     with open(log_path, "ab") as log_fh:   # the child keeps its own copy of the fd
         _child = subprocess.Popen(
-            [binary, "-js", "-sd", str(data_dir), "-a", "0.0.0.0", "-p", str(port)],
+            [binary, "-js", "-sd", str(data_dir), "-a", "0.0.0.0", "-p", str(port),
+             "-c", str(conf_path)],
             stdout=log_fh,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,

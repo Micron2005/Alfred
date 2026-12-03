@@ -1,7 +1,19 @@
 @echo off
 rem Double-click this on a laptop or any other machine: it finds the desktop
 rem on the network by itself and appears in Alfred's page as a new machine.
-rem Give it a job there. Optional: join.bat nats://DESKTOP-IP:4222
+rem Usage: join.bat [nats://HOST:4222] [PASSWORD]
 cd /d "%~dp0"
-if "%~1"=="" (python run_node.py) else (python run_node.py --bus %1)
+set "BUS_ARGS="
+if not "%~1"=="" set "BUS_ARGS=--bus %~1"
+if not "%~2"=="" goto with_password
+if exist "%USERPROFILE%\.alfred\bus_token" goto start
+set /p ALFRED_BUS_TOKEN=Machine network password:
+python run_node.py %BUS_ARGS% --token "%ALFRED_BUS_TOKEN%"
+goto done
+:with_password
+python run_node.py %BUS_ARGS% --token "%~2"
+goto done
+:start
+python run_node.py %BUS_ARGS%
+:done
 pause

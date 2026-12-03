@@ -22,8 +22,12 @@ def build_bus(cfg: dict) -> Bus:
         from alfred.bus.local import SHARED
         return SHARED
     if kind == "nats":
+        from alfred.bus.auth import load_token
         from alfred.bus.nats_bus import NatsBus
-        return NatsBus(cfg["bus"].get("url", "nats://127.0.0.1:4222"))
+        return NatsBus(
+            cfg["bus"].get("url", "nats://127.0.0.1:4222"),
+            token=load_token(cfg),
+        )
     raise ValueError(f"unknown bus kind: {kind!r}")
 
 

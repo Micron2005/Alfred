@@ -18,6 +18,7 @@ import asyncio
 import logging
 
 from alfred.bus import build_bus, resolve_url
+from alfred.bus.auth import save_token
 from alfred.config import load
 from alfred.worker.runtime import WorkerRuntime
 
@@ -27,6 +28,8 @@ async def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--bus", default=None,
                     help="nats://HOST:4222 or 'auto'; overrides [bus] in the config")
+    ap.add_argument("--token", default=None,
+                    help="machine-network password from Alfred's page")
     args = ap.parse_args()
 
     logging.basicConfig(
@@ -34,7 +37,10 @@ async def main() -> None:
     )
     cfg = load(args.config)
     if args.bus:
-        cfg["bus"] = {"kind": "nats", "url": args.bus}
+        cfg["bus"]["kind"] = "nats"
+        cfg["bus"]["url"] = args.bus
+    if args.token is not None:
+        save_token(cfg, args.token)
     if cfg["bus"]["kind"] != "nats":
         print("a worker on another machine needs [bus] kind = \"nats\" "
               "(kind = \"local\" never leaves this process)")
