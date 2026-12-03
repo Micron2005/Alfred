@@ -161,6 +161,26 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         pending = json.loads(self.core.state.setting("pending_reroute"))
         self.assertEqual(pending["machine"], "zenbook")
 
+    async def test_again_preserves_saved_desktop_target_over_project_pin(self):
+        project_id = self.core.state.create_project("Rover")
+        self.core.state.set_project_machine(project_id, "zenbook")
+        await self.add_worker("desktop", ["code.test"])
+        task = Task(
+            capability="code.test", prompt="Run tests",
+            project_id=project_id, target="desktop",
+        )
+        self.core._save_last_run("Run tests", project_id, [], [task])
+        run = self.enterContext(patch.object(
+            self.core, "_run_and_check", new_callable=AsyncMock,
+            return_value=([], []),
+        ))
+
+        reply = await self.core.converse("again")
+
+        self.assertEqual(reply, "Done.")
+        self.assertEqual(run.await_args.args[0][0].target, "desktop")
+        self.assertFalse(self.core.state.setting("pending_reroute"))
+
     async def test_approved_gated_task_repeats_as_a_new_pending_action(self):
         task = Task(
             capability="os.apply",
@@ -214,6 +234,55 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(submitted[0].capability, "os.apply")
         saved = json.loads(self.core.state.setting("last_run"))
         self.assertNotIn("_approved", saved["tasks"][0]["inputs"])
+
+    async def test_approved_replay_preserves_desktop_target_over_project_pin(self):
+        project_id = self.core.state.create_project("Rover")
+        self.core.state.set_project_machine(project_id, "zenbook")
+        await self.add_worker("desktop", ["os.apply"])
+        task = Task(
+            capability="os.apply",
+            prompt="Write the protected file",
+            project_id=project_id,
+            idempotency_key="original-effect",
+            inputs={"action": "file_write", "args": {
+                "path": str(self.base / "protected.txt"),
+                "content": "approved only",
+            }},
+        )
+        dispatch_now = self.enterContext(patch.object(
+            self.core, "_dispatch_now", new_callable=AsyncMock,
+            return_value=TaskResult(
+                task_id=task.id, worker_id="desktop", summary="file written"),
+        ))
+
+        with patch.object(
+            planner, "plan", new_callable=AsyncMock, return_value=[task],
+        ):
+            first_reply = await self.core.converse(
+                "Write the protected file", project_id=project_id)
+            self.assertIn("lives on the zenbook", first_reply)
+
+            fallback_reply = await self.core.converse("yes")
+            self.assertEqual(fallback_reply, "Done.")
+            first_action = self.core.state.pending_actions()[0]
+            first_task_json = self.core.state.db.execute(
+                "SELECT task_json FROM pending_actions WHERE id=?",
+                (first_action["id"],),
+            ).fetchone()["task_json"]
+            self.assertEqual(Task.from_json(first_task_json).target, "desktop")
+
+            await self.core.approve_action(first_action["id"])
+            await self.core.converse("again")
+
+        pending_actions = self.core.state.pending_actions()
+        self.assertEqual(len(pending_actions), 1)
+        pending_task_json = self.core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending_actions[0]["id"],),
+        ).fetchone()["task_json"]
+        self.assertEqual(Task.from_json(pending_task_json).target, "desktop")
+        self.assertFalse(self.core.state.setting("pending_reroute"))
+        dispatch_now.assert_awaited_once()
 
     async def test_approved_dependent_action_repeats_without_old_dependency(self):
         prerequisite = Task(

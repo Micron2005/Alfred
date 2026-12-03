@@ -715,10 +715,16 @@ class Alfred:
         except (KeyError, TypeError, ValueError):
             return no_run, project_id
 
+        saved_targets = {task.target for task in tasks}
+        forced_target = (
+            next(iter(saved_targets))
+            if len(saved_targets) == 1 and None not in saved_targets
+            else None
+        )
         _, adverts = await self._machine_context()
         reroute = await self._route_tasks(
             tasks, stored_message, stored_project, adverts,
-            attachments=attachments,
+            forced_target=forced_target, attachments=attachments,
         )
         if reroute:
             return reroute, stored_project
