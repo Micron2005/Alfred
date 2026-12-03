@@ -566,5 +566,130 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[0][1].worker_id, "zenbook")
 
 
+class ZenbookBrainConversationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.bus = LocalBus()
+        with patch("alfred.core.alfred.local_node_id", return_value="zenbook"):
+            self.core = Alfred(self.bus, {
+                "core": {
+                    "state_db": str(Path(self.temp_dir.name) / "state.db"),
+                    "ollama_url": "http://127.0.0.1:9",
+                    "fallback_after_s": 1,
+                },
+                "worker": {"id": "zenbook"},
+                "sight": {"enabled": False},
+            })
+        self.enterContext(
+            patch.object(self.core, "_network_capabilities",
+                         new_callable=AsyncMock, return_value=["code.test"])
+        )
+        self.enterContext(
+            patch.object(self.core, "_offline_hands",
+                         new_callable=AsyncMock, return_value={})
+        )
+        self.enterContext(patch.object(self.core, "_learn_in_background"))
+        self.enterContext(patch.object(self.core.sight, "briefing", return_value=""))
+        self.enterContext(patch.object(self.core.hands, "briefing", return_value=""))
+
+    def tearDown(self):
+        self.core.state.db.close()
+        self.temp_dir.cleanup()
+
+    def add_machine(self, name):
+        self.core.state._write(
+            "INSERT INTO nodes (node_id,name,capabilities,last_seen) "
+            "VALUES (?,?,?,?)",
+            (name, name, json.dumps(["code.test"]), time.time()),
+        )
+
+    def plan_task(self, tasks=None):
+        return self.enterContext(
+            patch.object(planner, "plan", new_callable=AsyncMock,
+                         return_value=tasks or [
+                             Task(capability="code.test", prompt="run tests")
+                         ])
+        )
+
+    def mock_execution(self):
+        run = self.enterContext(
+            patch.object(self.core, "_run_and_check", new_callable=AsyncMock,
+                         return_value=([], []))
+        )
+        self.enterContext(
+            patch.object(self.core, "_speak_and_attach",
+                         new_callable=AsyncMock, return_value="Done.")
+        )
+        return run
+
+    async def test_offline_reroute_falls_back_to_the_named_brain(self):
+        self.add_machine("rover")
+        await self.bus.heartbeat(advert("zenbook", ["code.test"]))
+        plan = self.plan_task([
+            Task(capability="code.test", prompt="run tests"),
+            Task(capability="code.test", prompt="run tests"),
+        ])
+        run = self.mock_execution()
+
+        reply = await self.core.converse("Run tests on my rover")
+        self.assertEqual(
+            reply,
+            "The rover's offline right now. Want me to do it on the zenbook instead?",
+        )
+        self.assertEqual(await self.core.converse("yes"), "Done.")
+        self.assertEqual(run.await_args.args[0][0].target, "zenbook")
+        self.assertEqual(plan.await_count, 2)
+
+    async def test_busy_reroute_prompt_names_the_zenbook_brain(self):
+        self.add_machine("rover")
+        await self.bus.heartbeat(advert(
+            "rover", ["code.test"], full=["code.test"], queue_depth=1))
+        self.plan_task()
+        run = self.mock_execution()
+
+        reply = await self.core.converse("Run tests on my rover")
+
+        self.assertEqual(
+            reply,
+            "The rover's busy with something else right now. "
+            "Want me to do it on the zenbook instead?",
+        )
+        run.assert_not_awaited()
+
+    async def test_desktop_is_a_separate_remote_machine_name(self):
+        self.add_machine("desktop")
+        self.plan_task()
+        run = self.mock_execution()
+
+        reply = await self.core.converse("Run tests on my desktop")
+
+        self.assertEqual(
+            reply,
+            "The desktop's offline right now. Want me to do it on the zenbook instead?",
+        )
+        self.assertEqual(self.core._named_machine("Run tests on my desktop"), "desktop")
+        self.assertEqual(
+            json.loads(self.core.state.setting("pending_reroute"))["machine"],
+            "desktop",
+        )
+        run.assert_not_awaited()
+
+    async def test_this_computer_and_brain_aliases_target_the_zenbook(self):
+        await self.bus.heartbeat(advert("zenbook", ["code.test"]))
+        plan = self.plan_task()
+        run = self.mock_execution()
+
+        self.assertEqual(
+            self.core._named_machine("Run tests on this computer"), "zenbook")
+        self.assertEqual(
+            self.core._named_machine("Run tests on my computer"), "zenbook")
+        self.assertEqual(
+            self.core._named_machine("Run tests on the brain"), "zenbook")
+        await self.core.converse("Run tests on this computer")
+
+        self.assertEqual(run.await_args.args[0][0].target, "zenbook")
+        plan.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()

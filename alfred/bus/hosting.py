@@ -1,13 +1,13 @@
 """The brain hosts its own bus.
 
 With `[bus] kind = "nats"` and a URL that points at this machine, the core
-starts `nats-server` as a child process so the desktop is the one thing a
+starts `nats-server` as a child process so the brain is the one thing a
 worker needs to reach. No Pi, no separate service, nothing to remember to
 start before Alfred.
 
     nats-server -js -sd ~/.alfred/nats -a 0.0.0.0 -p 4222
 
-Binding 0.0.0.0 is what lets the laptop in; the desktop's own processes still
+Binding 0.0.0.0 is what lets the laptop in; the brain's own processes still
 talk to it over 127.0.0.1.
 
 Under WSL the address we bind is the VM's private one; the URL we advertise
@@ -51,9 +51,13 @@ def find_binary() -> str | None:
     if found:
         return found
     for folder in SEARCH_DIRS:
-        candidate = folder / "nats-server"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        for name in ("nats-server", "nats-server.exe"):
+            candidate = folder / name
+            if candidate.is_file() and (
+                candidate.suffix.lower() == ".exe"
+                or os.access(candidate, os.X_OK)
+            ):
+                return str(candidate)
     return None
 
 

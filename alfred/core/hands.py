@@ -1,4 +1,4 @@
-"""The owner's grip on Alfred's hands. Desktop only.
+"""The owner's grip on Alfred's hands. Local machine only.
 
 By default every `ui.act` (a click, a keystroke, opening or closing a
 window) is parked on the panel and waits for Approve, exactly like a change
