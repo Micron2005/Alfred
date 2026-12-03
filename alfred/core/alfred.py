@@ -700,7 +700,10 @@ class Alfred:
                     id=new_ids[task.id],
                     depends_on=[new_ids.get(dep, dep) for dep in task.depends_on],
                     attempt=0,
-                    idempotency_key=None,
+                    idempotency_key=(
+                        f"again:{new_ids[task.id]}"
+                        if task.idempotency_key else None
+                    ),
                     created_at=time.time(),
                     inputs={
                         key: value for key, value in task.inputs.items()
@@ -712,10 +715,16 @@ class Alfred:
         except (KeyError, TypeError, ValueError):
             return no_run, project_id
 
+        saved_targets = {task.target for task in tasks}
+        forced_target = (
+            next(iter(saved_targets))
+            if len(saved_targets) == 1 and None not in saved_targets
+            else None
+        )
         _, adverts = await self._machine_context()
         reroute = await self._route_tasks(
             tasks, stored_message, stored_project, adverts,
-            attachments=attachments,
+            forced_target=forced_target, attachments=attachments,
         )
         if reroute:
             return reroute, stored_project
@@ -1850,8 +1859,9 @@ class Alfred:
         # guarantee the key exists to provide.
         task.idempotency_key = task.idempotency_key or f"approved-action:{action_id}"
         result = await self._dispatch(task)
+        last_run_task = replace(task, depends_on=[])
         self._save_last_run(
-            row["description"], row["project_id"], [], [task])
+            row["description"], row["project_id"], [], [last_run_task])
         self.state.settle_action(action_id, result.ok, result.summary or result.error or "")
         setting_key = f"pending_step:{action_id}"
         mapping = self.state.setting(setting_key)
