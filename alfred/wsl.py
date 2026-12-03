@@ -29,6 +29,7 @@ import asyncio
 import base64
 import logging
 import platform
+import re
 import socket
 
 log = logging.getLogger("alfred.wsl")
@@ -51,17 +52,33 @@ async def powershell(script: str, timeout: float = 20) -> tuple[int, str]:
     try:
         proc = await asyncio.create_subprocess_exec(
             "powershell.exe", "-NoProfile", "-NonInteractive",
-            "-EncodedCommand", encode(script),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            "-EncodedCommand", encode(QUIET + script),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
         return 127, f"powershell.exe not runnable: {exc}"
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
         proc.kill()
         return 124, "powershell timed out"
-    return proc.returncode or 0, out.decode(errors="replace").strip()
+    code = proc.returncode or 0
+    text = strip_clixml(out.decode(errors="replace")).strip()
+    if code:
+        detail = strip_clixml((err or b"").decode(errors="replace")).strip()
+        text = "\n".join(part for part in (text, detail) if part)
+    return code, text
+
+
+# Natively (not under WSL) a piped PowerShell serializes its progress stream
+# ("Preparing modules for first use") as CLIXML onto stderr, which used to be
+# merged into the output and broke every parse of it.
+QUIET = "$ProgressPreference = 'SilentlyContinue'; "
+_CLIXML = re.compile(r"#< CLIXML\s*|<Objs\b[\s\S]*?</Objs>")
+
+
+def strip_clixml(text: str) -> str:
+    return _CLIXML.sub("", text)
 
 
 def wsl_ip() -> str:
