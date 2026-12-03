@@ -23,7 +23,10 @@ num_predict = 1024
 
 [sight]
 enabled  = true
-glance_s = 20
+frame_s = 1
+change_threshold = 0.02
+refresh_s = 120
+glance_s = 20 # fallback cadence when MSS is unavailable
 
 [presence]
 enabled = true

@@ -1,11 +1,10 @@
-"""Alfred's eyes: a standing gaze at the owner's screen.
+"""Alfred's eyes: a live, local view of the owner's screen.
 
-SIGHT.md, made concrete. While Alfred is awake and the owner has not told
-him to look away, he glances at the screen every `glance_s` seconds --
-captures one frame, hands it to a *local* vision model, keeps a one-line
-note of what he saw, and forgets the frame. No stream, no recording, no
-upload: the frame lives in a temp directory for the length of one model
-call and the notes live in memory, a dozen at most.
+When MSS is available, Alfred captures a frame every `frame_s` seconds,
+keeps only the latest frame in memory, and asks a local vision model to
+describe it when the screen changes. No recording or upload: the frame and
+the short change notes stay on this machine. Without MSS, he falls back to
+the slower `capture()` path and `glance_s` cadence.
 
 The notes reach the conversation through `briefing()`, so "can you see my
 screen?" is answered from what he is actually looking at, and a fresh look
@@ -32,6 +31,17 @@ import urllib.request
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+
+try:
+    import mss
+    import mss.tools
+except ImportError:
+    mss = None
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 from alfred import llm
 from alfred.core.state import State
@@ -71,6 +81,9 @@ class Sight:
         self.busy = busy
         self.enabled: bool = bool(opts.get("enabled", True))
         self.glance_s: float = float(opts.get("glance_s", 20))
+        self.frame_s: float = max(0.05, float(opts.get("frame_s", 1)))
+        self.change_threshold: float = float(opts.get("change_threshold", 0.02))
+        self.refresh_s: float = float(opts.get("refresh_s", 120))
         self.model: str = opts.get("model") or core.get("vision_model") or "llava:7b"
         # Frames go to Ollama on this machine and nowhere else, whatever the
         # core uses for words. Kept separate from cfg so a hosted provider in
@@ -85,9 +98,24 @@ class Sight:
         self.available: bool = False
         self.reason: str = "not checked yet"
         self._checked_at: float = 0.0
+        self.live: bool = mss is not None and np is not None
+        self._frame: bytes | None = None
+        self._frame_at: float | None = None
+        self._thumb = None
+        self._described_thumb = None
+        self._described_at: float = 0.0
+        self._description_task: asyncio.Task | None = None
+        self._check_task: asyncio.Task | None = None
         self.glances: deque[dict] = deque(maxlen=12)
         self.last: dict | None = None
         self.looking: bool = False
+        if not self.live:
+            if mss is None:
+                log.info("Live sight needs `pip install mss`; using capture() every %.1fs",
+                         self.glance_s)
+            else:
+                log.info("Live sight needs numpy; using capture() every %.1fs",
+                         self.glance_s)
 
     # ---- switches -------------------------------------------------------
 
@@ -101,6 +129,14 @@ class Sight:
         if not value:
             self.glances.clear()
             self.last = None
+            task = self._description_task
+            if task is not None and not task.done():
+                task.cancel()
+            self._frame = None
+            self._frame_at = None
+            self._thumb = None
+            self._described_thumb = None
+            self._described_at = 0.0
         log.info("eyes %s", "on" if value else "away")
 
     def command(self, message: str) -> str | None:
@@ -154,37 +190,165 @@ class Sight:
 
     # ---- looking --------------------------------------------------------
 
+    def _grab_mss(self) -> tuple[bytes, object]:
+        factory = getattr(mss, "MSS", None) or getattr(mss, "mss", None)
+        if factory is None:
+            raise RuntimeError("MSS has no supported capture factory")
+        sct = factory()
+        try:
+            raw = sct.grab(sct.monitors[0])
+            png = mss.tools.to_png(raw.rgb, raw.size)
+            pixels = np.asarray(raw)[::16, ::16, :3].astype(np.float32)
+            thumb = np.dot(pixels, np.array([0.114, 0.587, 0.299],
+                                            dtype=np.float32)).astype(np.uint8)
+            return bytes(png), thumb
+        finally:
+            close = getattr(sct, "close", None)
+            if close:
+                close()
+
+    async def _grab(self) -> tuple[bytes, object | None]:
+        """Return a PNG and, for MSS, its small grayscale thumbnail."""
+        if self.live:
+            try:
+                return await asyncio.to_thread(self._grab_mss)
+            except Exception as exc:
+                self.live = False
+                self._frame = None
+                self._frame_at = None
+                self._thumb = None
+                self._described_thumb = None
+                self._described_at = 0.0
+                log.warning("live screen capture failed; falling back to capture(): %s", exc)
+        with tempfile.TemporaryDirectory() as td:
+            shot = Path(td) / "screen.png"
+            grabbed, note = await capture(shot)
+            if not grabbed:
+                self.available = False
+                self.reason = note
+                raise RuntimeError(note)
+            return shot.read_bytes(), None
+
+    def _store_frame(self, frame: bytes, thumb: object | None) -> float:
+        captured_at = time.monotonic()
+        if self.live and thumb is not None:
+            self._frame = frame
+            self._frame_at = captured_at
+            self._thumb = thumb
+        return captured_at
+
+    def _thumb_changed(self, thumb: object) -> bool:
+        if self._described_thumb is None:
+            return True
+        if thumb.shape != self._described_thumb.shape:
+            return True
+        difference = np.abs(
+            thumb.astype(np.float32) - self._described_thumb.astype(np.float32)
+        ).mean() / 255.0
+        return float(difference) > self.change_threshold
+
+    def _ensure_check(self) -> None:
+        if time.time() - self._checked_at < 60:
+            return
+        if self._check_task is not None and not self._check_task.done():
+            return
+        self._check_task = asyncio.create_task(self.check())
+
+    async def _describe_live_frame(
+        self, frame: bytes, thumb: object, captured_at: float
+    ) -> None:
+        try:
+            text = await llm.complete(
+                GLANCE_PROMPT, self._cfg, system=GLANCE_SYSTEM,
+                images=[base64.b64encode(frame).decode()],
+                model=self.model, timeout=180,
+            )
+            entry = {"at": time.time(), "text": text, "question": None}
+            self.glances.append(entry)
+            self.last = entry
+            self._described_thumb = thumb.copy()
+            self._described_at = captured_at
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("glance failed: %s", exc)
+        finally:
+            self.looking = False
+
+    async def _live_tick(self) -> None:
+        if not self.open:
+            return
+        frame, thumb = await self._grab()
+        if not self.live or not self.open or thumb is None:
+            return
+        captured_at = self._store_frame(frame, thumb)
+        self._ensure_check()
+        task = self._description_task
+        if (not self.available or self.busy() or self.looking
+                or (task is not None and not task.done())):
+            return
+        changed = self._thumb_changed(thumb)
+        refreshed = (
+            self._described_at <= 0
+            or captured_at - self._described_at >= self.refresh_s
+        )
+        if changed or refreshed:
+            self.looking = True
+            self._description_task = asyncio.create_task(
+                self._describe_live_frame(frame, thumb.copy(), captured_at)
+            )
+
     async def glance(self, question: str | None = None) -> str:
-        """One frame, one local model call, one line of memory. The frame is
-        gone when this returns."""
+        """Answer from the latest fresh frame, or capture one now."""
+        if not self.open:
+            raise RuntimeError("Alfred is looking away from the screen")
+        task = self._description_task
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+        if not self.open:
+            raise RuntimeError("Alfred is looking away from the screen")
         self.looking = True
         try:
-            with tempfile.TemporaryDirectory() as td:
-                shot = Path(td) / "screen.png"
-                grabbed, note = await capture(shot)
-                if not grabbed:
-                    self.available = False
-                    self.reason = note
-                    raise RuntimeError(note)
-                frame = base64.b64encode(shot.read_bytes()).decode()
+            fresh = (
+                self.live and self._frame is not None and self._frame_at is not None
+                and time.monotonic() - self._frame_at < 2 * self.frame_s
+            )
+            if fresh:
+                frame = self._frame
+            else:
+                frame, thumb = await self._grab()
+                if not self.open:
+                    raise RuntimeError("Alfred is looking away from the screen")
+                self._store_frame(frame, thumb)
+            encoded = base64.b64encode(frame).decode()
             prompt = LOOK_PROMPT + question if question else GLANCE_PROMPT
             text = await llm.complete(
-                prompt, self._cfg, system=GLANCE_SYSTEM, images=[frame],
+                prompt, self._cfg, system=GLANCE_SYSTEM, images=[encoded],
                 model=self.model, timeout=180,
             )
         finally:
             self.looking = False
-        entry = {"at": time.time(), "text": text, "question": question}
-        self.glances.append(entry)
-        self.last = entry
+        if self.open:
+            entry = {"at": time.time(), "text": text, "question": question}
+            self.glances.append(entry)
+            self.last = entry
         return text
 
     async def run(self) -> None:
-        """The standing gaze. Skips a beat while Alfred is mid-reply so the
-        one local GPU is not asked to think and look at the same time."""
+        """Capture continuously when available, but describe only in quiet."""
         if not self.enabled:
             log.info("eyes disabled in config")
             return
+        while self.live:
+            try:
+                if self.open:
+                    await self._live_tick()
+                await asyncio.sleep(self.frame_s)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("live glance failed: %s", exc)
+                await asyncio.sleep(self.frame_s)
         while True:
             try:
                 if not self.open:
@@ -214,7 +378,13 @@ class Sight:
         return {
             "enabled": self.enabled, "open": self.open, "available": self.available,
             "watching": self.watching, "looking": self.looking, "reason": self.reason,
-            "model": self.model, "glance_s": self.glance_s, "last": last,
+            "model": self.model, "glance_s": self.glance_s, "live": self.live,
+            "frame_s": self.frame_s,
+            "frame_ago_s": (
+                max(0, int(time.monotonic() - self._frame_at))
+                if self._frame_at is not None else None
+            ),
+            "last": last,
             "glances": [{**g, "ago_s": int(time.time() - g["at"])} for g in self.glances],
         }
 
@@ -224,6 +394,30 @@ class Sight:
         if not self.open:
             return ("Your eyes: you are looking away from the owner's screen at their "
                     "request. If asked, say so; they can say \"eyes on\".")
+        if self.live:
+            now = time.monotonic()
+            frame_age = (
+                f"{max(0, int(now - self._frame_at))}s ago"
+                if self._frame_at is not None else "not captured yet"
+            )
+            notes = [
+                f"  - {int(time.time() - g['at'])}s ago: {g['text']}"
+                for g in list(self.glances)[-4:] if not g.get("question")
+            ]
+            if not notes:
+                notes = ["  - No change notes yet."]
+            model_note = (
+                f" The local vision model is unavailable: {self.reason}."
+                if not self.available else ""
+            )
+            return (
+                "Your eyes: watching the screen live. Frames are captured about "
+                f"every {self.frame_s:g}s; the notes below are what changed. "
+                f"The last frame is from {frame_age}.{model_note}\n"
+                + "\n".join(notes)
+                + "\nFrames never leave this machine. Seeing the screen gives you "
+                "no permission to act."
+            )
         if not self.available:
             return (f"Your eyes: closed — {self.reason}. If asked whether you can see "
                     "the screen, say plainly that you cannot right now, and why.")

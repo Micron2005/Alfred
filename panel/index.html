@@ -848,6 +848,14 @@
     let cls = "eye", text, line;
     if (!eyes || !eyes.enabled) { text = "eyes off"; line = "Switched off in the config ([sight] enabled = false)."; }
     else if (!eyes.open) { text = "looking away"; line = "Alfred isn't looking at this screen. Nothing is captured until you say “eyes on”."; }
+    else if (eyes.live) {
+      cls += eyes.available ? " on" : " closed";
+      text = eyes.available ? (eyes.looking ? "looking…" : "watching live") : "capturing live";
+      const age = eyes.frame_ago_s == null ? "not yet" : `${eyes.frame_ago_s}s ago`;
+      line = `Watching live: a frame every ~${Math.round(eyes.frame_s)}s; notes show changes. Last frame ${age}.`;
+      if (!eyes.available) line += ` Vision model unavailable: ${eyes.reason}.`;
+      line += " Frames never leave this machine, and seeing gives him no permission to act.";
+    }
     else if (!eyes.available) { cls += " closed"; text = "can't see"; line = `He wants to look but can't: ${eyes.reason}.`; }
     else {
       cls += " on"; text = eyes.looking ? "looking…" : "watching";
@@ -858,7 +866,7 @@
     $("eyestoggle").disabled = !eyes || !eyes.enabled;
     $("lookbtn").disabled = !eyes || !eyes.watching || busy;
     const gl = eyes && eyes.open && eyes.last && !eyes.last.question ? eyes.last : null;
-    $("glance").textContent = gl ? `Last glance: ${gl.text}` : "";
+    $("glance").textContent = gl ? `${eyes.live ? "Last change" : "Last glance"}: ${gl.text}` : "";
   }
   $("eyestoggle").onclick = async () => {
     const open = !(status && status.eyes && status.eyes.open);

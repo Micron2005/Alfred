@@ -41,14 +41,18 @@ num_predict = 1024     # cap reply length; raise for long technical answers
 # model        = "gpt-4o-mini"
 # api_key_env  = "ALFRED_API_KEY"
 
-# His eyes on this screen (SIGHT.md). While awake and not told to look away,
-# he glances at the screen every glance_s seconds with the vision model above,
-# always through the local Ollama -- frames never leave this machine, whatever
-# [core] uses for words. The panel shows the indicator and the switch; saying
-# "look away" / "eyes on" does the same. Seeing grants no permission to act.
+# His eyes on this screen (SIGHT.md).
+# Live sight keeps the latest frame in memory and describes screen changes
+# through local Ollama. If MSS is unavailable, glance_s is the fallback cadence.
+# Frames never leave this machine, whatever [core] uses for words. The panel
+# shows the indicator and switch; saying "look away" / "eyes on" does the same.
+# Seeing grants no permission to act.
 [sight]
 enabled  = true
-glance_s = 20
+frame_s = 1
+change_threshold = 0.02
+refresh_s = 120
+glance_s = 20 # fallback cadence when MSS is unavailable
 
 # Local face recognition for greeting the owner; never grants access.
 [presence]
