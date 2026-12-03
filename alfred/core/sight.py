@@ -72,6 +72,8 @@ _ON = re.compile(
 )
 _ABOUT_SCREEN = re.compile(r"\b(my |the |this )?screen\b|\bwhat am i (doing|looking at)\b")
 
+Frame = bytes | tuple[bytes, tuple[int, int]]
+
 
 class Sight:
     def __init__(self, cfg: dict, state: State, busy: Callable[[], bool]) -> None:
@@ -99,7 +101,7 @@ class Sight:
         self.reason: str = "not checked yet"
         self._checked_at: float = 0.0
         self.live: bool = mss is not None and np is not None
-        self._frame: bytes | None = None
+        self._frame: Frame | None = None
         self._frame_at: float | None = None
         self._thumb = None
         self._described_thumb = None
@@ -190,25 +192,24 @@ class Sight:
 
     # ---- looking --------------------------------------------------------
 
-    def _grab_mss(self) -> tuple[bytes, object]:
+    def _grab_mss(self) -> tuple[Frame, object]:
         factory = getattr(mss, "MSS", None) or getattr(mss, "mss", None)
         if factory is None:
             raise RuntimeError("MSS has no supported capture factory")
         sct = factory()
         try:
             raw = sct.grab(sct.monitors[0])
-            png = mss.tools.to_png(raw.rgb, raw.size)
             pixels = np.asarray(raw)[::16, ::16, :3].astype(np.float32)
             thumb = np.dot(pixels, np.array([0.114, 0.587, 0.299],
                                             dtype=np.float32)).astype(np.uint8)
-            return bytes(png), thumb
+            return (bytes(raw.rgb), raw.size), thumb
         finally:
             close = getattr(sct, "close", None)
             if close:
                 close()
 
-    async def _grab(self) -> tuple[bytes, object | None]:
-        """Return a PNG and, for MSS, its small grayscale thumbnail."""
+    async def _grab(self) -> tuple[Frame, object | None]:
+        """Return a frame and, for MSS, its small grayscale thumbnail."""
         if self.live:
             try:
                 return await asyncio.to_thread(self._grab_mss)
@@ -229,7 +230,13 @@ class Sight:
                 raise RuntimeError(note)
             return shot.read_bytes(), None
 
-    def _store_frame(self, frame: bytes, thumb: object | None) -> float:
+    async def _png(self, frame: Frame) -> bytes:
+        if isinstance(frame, bytes):
+            return frame
+        rgb, size = frame
+        return await asyncio.to_thread(mss.tools.to_png, rgb, size)
+
+    def _store_frame(self, frame: Frame, thumb: object | None) -> float:
         captured_at = time.monotonic()
         if self.live and thumb is not None:
             self._frame = frame
@@ -255,12 +262,13 @@ class Sight:
         self._check_task = asyncio.create_task(self.check())
 
     async def _describe_live_frame(
-        self, frame: bytes, thumb: object, captured_at: float
+        self, frame: Frame, thumb: object, captured_at: float
     ) -> None:
         try:
+            png = await self._png(frame)
             text = await llm.complete(
                 GLANCE_PROMPT, self._cfg, system=GLANCE_SYSTEM,
-                images=[base64.b64encode(frame).decode()],
+                images=[base64.b64encode(png).decode()],
                 model=self.model, timeout=180,
             )
             entry = {"at": time.time(), "text": text, "question": None}
@@ -320,7 +328,8 @@ class Sight:
                 if not self.open:
                     raise RuntimeError("Alfred is looking away from the screen")
                 self._store_frame(frame, thumb)
-            encoded = base64.b64encode(frame).decode()
+            png = await self._png(frame)
+            encoded = base64.b64encode(png).decode()
             prompt = LOOK_PROMPT + question if question else GLANCE_PROMPT
             text = await llm.complete(
                 prompt, self._cfg, system=GLANCE_SYSTEM, images=[encoded],
