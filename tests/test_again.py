@@ -165,6 +165,7 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         task = Task(
             capability="os.apply",
             prompt="Write the protected file",
+            idempotency_key="original-effect",
             inputs={"action": "file_write", "args": {
                 "path": str(self.base / "protected.txt"),
                 "content": "approved only",
@@ -206,6 +207,8 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         repeated = Task.from_json(pending_task)
         self.assertNotEqual(repeated.id, task.id)
         self.assertNotIn("_approved", repeated.inputs)
+        self.assertTrue(repeated.idempotency_key.startswith("again:"))
+        self.assertNotEqual(repeated.idempotency_key, task.idempotency_key)
         self.assertEqual(dispatch.await_count, 1)
         self.assertEqual(len(submitted), 1)
         self.assertEqual(submitted[0].capability, "os.apply")

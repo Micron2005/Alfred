@@ -700,7 +700,10 @@ class Alfred:
                     id=new_ids[task.id],
                     depends_on=[new_ids.get(dep, dep) for dep in task.depends_on],
                     attempt=0,
-                    idempotency_key=None,
+                    idempotency_key=(
+                        f"again:{new_ids[task.id]}"
+                        if task.idempotency_key else None
+                    ),
                     created_at=time.time(),
                     inputs={
                         key: value for key, value in task.inputs.items()
