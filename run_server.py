@@ -7,9 +7,9 @@ Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
 and serves the Micron OS shell at http://localhost:8710. The REPL keeps
 working; this is an additional interface, not a replacement.
 
-Standard library only, on purpose: the shell server is part of the OS's
-spine, and the spine should not acquire dependencies. The HTTP server runs
-in threads; Alfred lives on one asyncio loop; requests bridge across with
+The HTTP server and Alfred core use the standard library. The optional
+`--window` launcher uses pywebview when installed. The HTTP server runs in
+threads; Alfred lives on one asyncio loop; requests bridge across with
 run_coroutine_threadsafe. Conversations are serialized with a lock because
 there is one Alfred — two simultaneous conversations would interleave his
 memory writes.
@@ -37,11 +37,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import importlib
 import importlib.util
 import json
 import logging
+import os
 import shutil
 import signal
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -81,6 +85,133 @@ WALLPAPER_MIME = Path("~/.alfred/wallpaper.mime").expanduser()
 MAX_WALLPAPER_BYTES = 15 * 1024 * 1024
 STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
 TTS_HINT = "install piper on the core, or bring the Pi online with speech.synthesize"
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="configs/desktop.toml")
+    ap.add_argument("--port", type=int, default=8710)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="0.0.0.0 to reach the shell from other machines")
+    ap.add_argument("--project", default=None, help="default project id for the shell")
+    ap.add_argument("--open", action="store_true",
+                    help="open the page in the default browser once the server is up")
+    ap.add_argument("--window", action="store_true",
+                    help="open Alfred in an app window instead of a browser tab")
+    return ap.parse_args(argv)
+
+
+def _import_webview():
+    try:
+        return importlib.import_module("webview")
+    except Exception:
+        return None
+
+
+def pick_window_launcher() -> tuple[str, list[str] | None]:
+    if _import_webview() is not None:
+        return "pywebview", None
+
+    for name in ("msedge", "msedge.exe"):
+        binary = shutil.which(name)
+        if binary:
+            return binary, ["--app="]
+
+    if sys.platform == "win32":
+        candidates = (
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+            / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+            / "Google" / "Chrome" / "Application" / "chrome.exe",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate), ["--app="]
+    else:
+        for name in ("chromium", "google-chrome"):
+            binary = shutil.which(name)
+            if binary:
+                return binary, ["--app="]
+
+    return "browser", None
+
+
+def window_close_callback(
+    loop: asyncio.AbstractEventLoop, stop: asyncio.Event
+):
+    def close(*_args) -> None:
+        try:
+            loop.call_soon_threadsafe(stop.set)
+        except RuntimeError:
+            pass
+
+    return close
+
+
+def _request_window_stop(state: dict) -> None:
+    state["shutdown_requested"] = True
+    loop = state.get("loop")
+    stop = state.get("stop")
+    if loop is not None and stop is not None and loop.is_running():
+        try:
+            loop.call_soon_threadsafe(stop.set)
+        except RuntimeError:
+            pass
+
+
+def run_window(args: argparse.Namespace) -> None:
+    state = {"ready": threading.Event(), "shutdown_requested": False}
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, lambda *_args: _request_window_stop(state))
+
+    def serve() -> None:
+        try:
+            asyncio.run(main(args, window_state=state))
+        except BaseException as exc:
+            state["error"] = exc
+            state["ready"].set()
+
+    server_thread = threading.Thread(
+        target=serve, name="alfred-asyncio-server", daemon=True)
+    server_thread.start()
+    try:
+        state["ready"].wait()
+        if state.get("error") is not None:
+            raise state["error"]
+        if state["shutdown_requested"]:
+            return
+
+        url = state["url"]
+        launcher, launcher_args = pick_window_launcher()
+        if launcher == "pywebview":
+            webview = _import_webview()
+            window = webview.create_window(
+                "Alfred", url, width=1100, height=800)
+            window.events.closed += window_close_callback(
+                state["loop"], state["stop"])
+            webview.start()
+        elif launcher_args is not None:
+            log.info("pywebview isn't installed; using %s in app mode", launcher)
+            command = [
+                launcher,
+                *(arg + url if arg == "--app=" else arg
+                  for arg in launcher_args),
+            ]
+            subprocess.run(command, check=False)
+        else:
+            log.info(
+                "pywebview isn't installed and no app-mode browser was found; "
+                "opening Alfred in the default browser")
+            webbrowser.open(url)
+            while server_thread.is_alive():
+                server_thread.join(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _request_window_stop(state)
+        server_thread.join()
+        signal.signal(signal.SIGTERM, previous_sigterm)
+
 
 # Chat can legitimately take minutes on CPU inference; systemd and browsers
 # both need to know this is expected, not a hang.
@@ -1008,17 +1139,12 @@ def make_handler(bridge: Bridge):
     return Handler
 
 
-async def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/desktop.toml")
-    ap.add_argument("--port", type=int, default=8710)
-    ap.add_argument("--host", default="127.0.0.1",
-                    help="0.0.0.0 to reach the shell from other machines")
-    ap.add_argument("--project", default=None, help="default project id for the shell")
-    ap.add_argument("--open", action="store_true",
-                    help="open the page in the default browser once the server is up")
-    args = ap.parse_args()
-
+async def main(
+    args: argparse.Namespace | None = None,
+    *,
+    window_state: dict | None = None,
+) -> None:
+    args = args or parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(name)-16s %(levelname)-7s %(message)s"
     )
@@ -1071,19 +1197,29 @@ async def main() -> None:
 
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(bridge))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    page_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
-    log.info("%s at http://%s:%d", "Micron OS shell" if SHELL.exists() else "Alfred's panel",
-             page_host, args.port)
-    if args.open:
-        webbrowser.open(f"http://{page_host}:{args.port}/")
+    page_host = (
+        "127.0.0.1" if args.window or args.host == "0.0.0.0" else args.host
+    )
+    page_url = f"http://{page_host}:{httpd.server_port}"
+    log.info("%s at %s", "Micron OS shell" if SHELL.exists() else "Alfred's panel",
+             page_url)
+    if args.open and window_state is None:
+        webbrowser.open(page_url)
 
     stop = asyncio.Event()
-    try:
-        # systemd stops us with SIGTERM; without a handler that skips the
-        # cleanup below and leaves nats-server running headless.
-        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
-    except (NotImplementedError, RuntimeError):
-        log.info("SIGTERM handler unavailable; use Ctrl-C to stop Alfred cleanly")
+    loop = asyncio.get_running_loop()
+    if window_state is not None:
+        window_state.update(loop=loop, stop=stop, url=page_url)
+        window_state["ready"].set()
+        if window_state["shutdown_requested"]:
+            stop.set()
+    else:
+        try:
+            # systemd stops us with SIGTERM; without a handler that skips the
+            # cleanup below and leaves nats-server running headless.
+            loop.add_signal_handler(signal.SIGTERM, stop.set)
+        except (NotImplementedError, RuntimeError, ValueError):
+            log.info("SIGTERM handler unavailable; use Ctrl-C to stop Alfred cleanly")
     try:
         await stop.wait()  # run until systemd or Ctrl-C says stop
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -1096,5 +1232,13 @@ async def main() -> None:
         hosting.stop_server()
 
 
+def run_cli(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.window:
+        run_window(args)
+    else:
+        asyncio.run(main(args))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_cli()
