@@ -79,6 +79,14 @@ The worker only needs to reach the desktop's port 4222 (open it in the
 desktop firewall); the desktop never connects to the worker. A worker started
 before the desktop waits and says so once in a while.
 
+## Zenbook as the brain (for now)
+
+On the Zenbook, double-click `start-zenbook.bat` to run Alfred with
+`configs/zenbook-brain.toml`. The `llama3.1:8b-instruct-q4_K_M` and
+`llama3.2-vision` models are already pulled, so startup does not need to
+download them. When the desktop takes over, use `start.bat` with its default
+`desktop.toml` and run the Zenbook with `configs/zenbook.toml`.
+
 ## Zenbook jobs
 
 On the Zenbook, ask “on my zenbook, put on …” to find a YouTube video and

@@ -1,4 +1,4 @@
-"""Alfred core. This file runs on the desktop and nowhere else.
+"""Alfred core. This file runs on the configured brain machine.
 
 Two loops sharing one state store:
 
@@ -63,7 +63,7 @@ _AGAIN = re.compile(
     r"(?:\s+please)?"
 )
 
-# Capabilities that change the owner's machine or touch his desktop: parked
+# Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
 GATED = frozenset({"os.apply", "ui.act"})
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
@@ -130,9 +130,9 @@ class Alfred:
 
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
-        else does. The fallback is not a special path — the desktop's own
+        else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
-        # OS changes and touches on the desktop never run on Alfred's
+        # OS changes and touches on the local machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. The one exception is a standing
         # "drive for N minutes" grant on the hands, and STOP ends that.
@@ -364,6 +364,9 @@ class Alfred:
                     out.setdefault(cap, row.get("name") or row["node_id"])
         return out
 
+    def _brain_name(self) -> str:
+        return self.local_worker_id
+
     def _known_machines(self) -> dict[str, tuple[str, str]]:
         names = {}
         for row in self.state.all_nodes():
@@ -372,8 +375,10 @@ class Alfred:
                 names.setdefault(name.casefold(), (name, name))
         names[self.local_worker_id.casefold()] = (
             self.local_worker_id, self.local_worker_id)
-        for alias in ("desktop", "this computer", "my computer"):
-            names[alias] = (alias, self.local_worker_id)
+        for alias in ("this computer", "my computer", "brain"):
+            names[alias] = (self._brain_name(), self.local_worker_id)
+        if self.local_worker_id.casefold() != "desktop":
+            names.setdefault("desktop", ("desktop", "desktop"))
         return names
 
     def _machine_name_pattern(self, names: dict[str, tuple[str, str]]) -> str:
@@ -557,7 +562,8 @@ class Alfred:
                 )
                 if unsupported:
                     return (
-                        f"The desktop isn't set up for that ({unsupported}).")
+                        f"The {self._brain_name()} isn't set up for that "
+                        f"({unsupported}).")
                 continue
             reason = ""
             capability = ""
@@ -592,7 +598,8 @@ class Alfred:
                 reply = f"The {machine} isn't set up for that ({capability})."
             if project and project_target and not named and not forced_target:
                 reply = f"{project['name']} lives on the {machine}. {reply}"
-            return reply + " Want me to do it on the desktop instead?"
+            return (
+                reply + f" Want me to do it on the {self._brain_name()} instead?")
         return None
 
     def _owner_briefing(self) -> str:
@@ -910,8 +917,8 @@ class Alfred:
             if "media.watch" not in available:
                 reply = (
                     "I can't watch videos yet. The watcher isn't switched on: "
-                    'uncomment "media.watch" in configs/desktop.toml (it needs '
-                    "ffmpeg and a vision model, e.g. ollama pull llava:7b)."
+                    'uncomment "media.watch" in this machine\'s config (it needs '
+                    "ffmpeg and a vision model)."
                 )
                 remember_reply(reply)
                 return reply
@@ -1580,7 +1587,7 @@ class Alfred:
                 "say nothing about failures at all. Older failures "
                 "and earlier topics were already reported; do not repeat them "
                 "unless the user asks. Mention which machine did the work when "
-                "it was not the desktop. If a decision was made, say what it was "
+                f"it was not the {self._brain_name()}. If a decision was made, say what it was "
                 "and why."
             )
         else:

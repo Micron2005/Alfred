@@ -570,8 +570,8 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             reply,
             "I can't watch videos yet. The watcher isn't switched on: "
-            'uncomment "media.watch" in configs/desktop.toml (it needs '
-            "ffmpeg and a vision model, e.g. ollama pull llava:7b).",
+            'uncomment "media.watch" in this machine\'s config (it needs '
+            "ffmpeg and a vision model).",
         )
         dispatch.assert_not_awaited()
         self.assertEqual(

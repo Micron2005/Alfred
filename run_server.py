@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Micron OS shell server. Desktop only — this is Alfred's front door.
+"""Micron OS shell server. This is the front door on Alfred's brain machine.
 
     python3 run_server.py --config configs/desktop.toml --port 8710
 
@@ -1083,7 +1083,7 @@ async def main() -> None:
         # cleanup below and leaves nats-server running headless.
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
     except (NotImplementedError, RuntimeError):
-        pass  # Windows: Ctrl-C only
+        log.info("SIGTERM handler unavailable; use Ctrl-C to stop Alfred cleanly")
     try:
         await stop.wait()  # run until systemd or Ctrl-C says stop
     except (KeyboardInterrupt, asyncio.CancelledError):

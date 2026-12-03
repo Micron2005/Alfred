@@ -1,0 +1,62 @@
+# ZENBOOK BRAIN — use this on the Zenbook while it is Alfred's brain.
+# When the desktop takes over again, use start.bat with desktop.toml and run
+# the Zenbook as a worker with `python run_worker.py --config configs/zenbook.toml`.
+
+[bus]
+kind = "nats"
+url  = "nats://127.0.0.1:4222"
+
+[core]
+state_db     = "~/.alfred/state.db"
+artifact_dir = "~/.alfred/artifacts"
+fallback_after_s = 20
+supervisor_tick_s = 30
+
+provider   = "ollama"
+model      = "llama3.1:8b-instruct-q4_K_M"
+vision_model = "llama3.2-vision"
+ollama_url = "http://127.0.0.1:11434"
+
+keep_alive  = "30m"
+num_ctx     = 4096
+num_predict = 1024
+
+[sight]
+enabled  = true
+glance_s = 20
+
+[presence]
+enabled = true
+match_threshold = 0.363
+away_s = 300
+gone_s = 45
+enroll_samples = 8
+model_dir = "~/.alfred/models"
+
+[worker]
+id = "zenbook"
+concurrency = 1
+claim_delay_s = 0
+capabilities = [
+    "code.write", "code.test", "calc.engineering",
+    "research.web", "research.document", "docs.write",
+    "marketing.audit", "marketing.draft",
+    "cad.measure", "cad.variables", "cad.export", "cad.evaluate",
+    "cad.generate", "cad.inspect",
+    "os.observe", "os.apply",
+    "ui.windows", "ui.act",
+    "media.inspect", "media.play", "docs.google",
+    # Image and video work once the owner enables those capabilities:
+    # "vision.describe", "media.video", "media.watch",
+    # screen.view is for looking at OTHER machines' screens on request; the
+    # owner's own screen is [sight] above, not a worker capability.
+]
+
+[research]
+searxng_url = "http://alfredpi.local:8888"
+
+[onshape]
+document_id = ""
+workspace_id = ""
+part_studio_id = ""
+variable_studio_id = ""

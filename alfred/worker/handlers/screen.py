@@ -7,7 +7,7 @@ for *other* machines' screens on request; the owner's own screen is watched
 continuously by alfred.core.sight, which reuses `capture()` below.
 
 Capture is best-effort across environments and degrades honestly:
-  - WSL           : PowerShell photographs the real Windows desktop
+  - WSL/Windows   : PowerShell photographs the real Windows desktop
   - Linux/Wayland : grim
   - Linux/X11     : scrot, then imagemagick import, then ffmpeg x11grab
 If no grabber is present, it says so and names the one to install, rather
@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import platform
 import shutil
 import tempfile
 from pathlib import Path
@@ -73,6 +74,20 @@ async def _capture_windows(dest: Path) -> tuple[bool, str]:
     if code != 0 or not out:
         return False, f"Windows screen capture failed: {out[-200:] or 'no output'}"
     winpath = out.splitlines()[-1].strip()
+    if platform.system() == "Windows":
+        source = Path(winpath)
+        if not source.is_file():
+            return False, f"Windows wrote {winpath} but it cannot be read"
+        try:
+            shutil.copyfile(source, dest)
+        except OSError as exc:
+            return False, f"Could not copy Windows screen capture: {exc}"
+        finally:
+            try:
+                source.unlink()
+            except OSError:
+                pass
+        return True, ""
     code, out = await _run(["wslpath", "-u", winpath])
     lin = out.decode().strip()
     if code != 0 or not lin or not Path(lin).is_file():
@@ -87,7 +102,7 @@ async def _capture_windows(dest: Path) -> tuple[bool, str]:
 
 async def capture(dest: Path) -> tuple[bool, str]:
     """Grab the screen to dest as PNG. Returns (ok, note-on-failure)."""
-    if wsl.is_wsl():
+    if wsl.is_wsl() or platform.system() == "Windows":
         return await _capture_windows(dest)
 
     # Wayland
