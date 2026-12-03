@@ -68,6 +68,13 @@ other machines are hands that pull work from the bus and send results back.
     # or a machine with a config that says what it offers
     python run_worker.py --config configs/zenbook.toml          # url = "auto"
 
+The machine network is password-protected. Alfred makes the password on
+first start and keeps it in `~/.alfred/bus_token`; the join command on his
+page includes it. Keep that command private: any machine with the password
+can give Alfred work. To change the password, stop Alfred, delete
+`~/.alfred/bus_token`, restart Alfred, and rejoin the other machines with the
+new command.
+
 The worker only needs to reach the desktop's port 4222 (open it in the
 desktop firewall); the desktop never connects to the worker. A worker started
 before the desktop waits and says so once in a while.

@@ -22,6 +22,7 @@ import asyncio
 import logging
 
 from alfred.bus import AUTO, build_bus, resolve_url
+from alfred.bus.auth import save_token
 from alfred.config import load
 from alfred.probe import probe
 from alfred.worker.runtime import WorkerRuntime
@@ -32,6 +33,8 @@ async def main() -> None:
     ap.add_argument("--bus", default=None,
                     help="nats://HOST:4222, or 'auto' to listen for the core's LAN "
                          "beacon (the default when no config names one)")
+    ap.add_argument("--token", default=None,
+                    help="machine-network password from Alfred's page")
     ap.add_argument("--config", default=None, help="optional; the flags override it")
     ap.add_argument("--name", default=None, help="skip enrollment, use this id")
     ap.add_argument("--capabilities", default="", help="skip enrollment, comma separated")
@@ -49,9 +52,13 @@ async def main() -> None:
 
     cfg = load(args.config)
     if args.bus:
-        cfg["bus"] = {"kind": "nats", "url": args.bus}
+        cfg["bus"]["kind"] = "nats"
+        cfg["bus"]["url"] = args.bus
     elif cfg["bus"]["kind"] != "nats":
-        cfg["bus"] = {"kind": "nats", "url": AUTO}
+        cfg["bus"]["kind"] = "nats"
+        cfg["bus"]["url"] = AUTO
+    if args.token is not None:
+        save_token(cfg, args.token)
     if args.artifacts:
         cfg["core"]["artifact_dir"] = args.artifacts
     if args.model_host:
