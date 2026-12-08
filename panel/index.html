@@ -1115,7 +1115,7 @@
     try { const eyes = await api("/api/eyes", {method: "POST", body: {open}}); if (status) status.eyes = eyes; renderEyes(eyes); note(open ? "Eyes on." : "Alfred is looking away."); }
     catch (err) { note(err.message, "err"); }
   };
-  $("lookbtn").onclick = () => { toggleDrawer(false); send("What's on my screen right now?"); };
+  $("lookbtn").onclick = () => { showPage("chat"); send("What's on my screen right now?"); };
 
   // ---- camera: he sees you, frames are checked here and thrown away ----
   const CLIENT_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -1216,7 +1216,7 @@
     try {
       if (!(cam && cam.camera)) await setCamera(true, true);
       const p = await api("/api/presence/enroll", {method: "POST", body: {client: CLIENT_ID}}); if (status) status.presence = p; renderCamera(p);
-      toggleDrawer(false); note("Look at the camera for a few seconds. Just you in the frame.");
+      showPage("chat"); note("Look at the camera for a few seconds. Just you in the frame.");
     } catch (err) { note(err.message, "err"); }
   };
   $("forgetbtn").onclick = async () => {
