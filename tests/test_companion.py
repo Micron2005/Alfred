@@ -436,6 +436,28 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.companion.pending)
         self.assertFalse(self.companion.take(replaced["id"], delivered=True))
 
+    async def test_snooze_drops_pending_companion_remark(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+
+        self.assertIsNotNone(remark)
+        self.companion.command("quiet for a bit")
+
+        self.assertIsNone(self.companion.status()["pending"])
+        self.assertFalse(self.companion.take(remark["id"], delivered=True))
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
+
+    async def test_quiet_mode_drops_pending_companion_remark(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+
+        self.assertIsNotNone(remark)
+        self.companion.command("quiet mode")
+
+        self.assertIsNone(self.companion.status()["pending"])
+        self.assertFalse(self.companion.take(remark["id"], delivered=True))
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
+
 
 class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

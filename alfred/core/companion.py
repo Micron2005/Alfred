@@ -232,6 +232,9 @@ class Companion:
             last = self._last_user()
             if last and last["at"] > self.pending["created_at"]:
                 self.pending = None
+                return
+        if self.blocked(now) in {"quiet mode", "quiet hours", "snoozed"}:
+            self.pending = None
 
     def _last_user(self):
         row = self.state.db.execute(
@@ -586,6 +589,10 @@ class Companion:
                 "companion_snooze_until",
                 self.snoozed_until or 0,
             )
+        if mode == "quiet" or (
+            snooze_minutes is not None and snooze_minutes > 0
+        ):
+            self.pending = None
         return self.status()
 
     def status(self):
