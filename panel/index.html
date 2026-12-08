@@ -95,6 +95,9 @@
   .msg.alfred { align-self: flex-start; }
   .msg.alfred .body { color: var(--text); }
   .msg.remark .body { border-left: 2px solid var(--brass-dim); padding-left: 10px; }
+  #page-settings input[type="time"] { width: auto; flex: 0 0 auto; display: inline-block; }
+  #page-settings label.hint { display: inline-flex; align-items: center; gap: 6px; flex: 1; }
+  #companion-test { width: auto; margin: 0; }
   .remark-tags { display: flex; gap: 5px; margin-top: 4px; color: var(--brass-dim); font-size: 10.5px; }
   .msg.you { align-self: flex-end; align-items: flex-end; }
   .msg.you .body { background: var(--you); border: 1px solid var(--line2); padding: 9px 14px; border-radius: 16px 16px 4px 16px; }
@@ -435,7 +438,7 @@
         <button class="pill" data-companion-mode="normal">Normal</button>
         <button class="pill" data-companion-mode="company">Keep me company</button>
       </div>
-      <div class="row" style="margin-top:8px">
+      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
         <span class="hint">Quiet hours</span>
         <input type="time" id="quiet-start" aria-label="Quiet hours start">
         <span class="hint">to</span>
