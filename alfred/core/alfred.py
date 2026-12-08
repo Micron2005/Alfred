@@ -615,9 +615,16 @@ class Alfred:
         named = self._named_machine(message)
         project_target = project.get("machine") if project else None
         target = forced_target or named or project_target
-        if target:
+        if forced_target or named:
             for task in tasks:
                 task.target = target
+        elif project_target:
+            for task in tasks:
+                if (
+                    task.capability not in {"screen.grab", "ui.windows", "ui.act"}
+                    or not task.target
+                ):
+                    task.target = project_target
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:

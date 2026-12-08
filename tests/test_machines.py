@@ -378,6 +378,30 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply, "Okay, Atlas lives on the zenbook.")
         self.assertEqual(self.core.state.project(project_id)["machine"], "zenbook")
 
+    async def test_project_pin_preserves_planner_target_for_hands_tasks(self):
+        project_id = self.core.state.create_project("Atlas")
+        self.core.state.set_project_machine(project_id, "zenbook")
+        screen_task = Task(
+            capability="screen.grab", prompt="look at the work screen",
+            project_id=project_id, target="work",
+        )
+        plain_task = Task(
+            capability="code.test", prompt="run tests", project_id=project_id,
+        )
+        workers = [
+            advert("work", ["screen.grab"]),
+            advert("zenbook", ["code.test"]),
+        ]
+
+        reroute = await self.core._route_tasks(
+            [screen_task, plain_task], "Check the next project task",
+            project_id, workers,
+        )
+
+        self.assertIsNone(reroute)
+        self.assertEqual(screen_task.target, "work")
+        self.assertEqual(plain_task.target, "zenbook")
+
     async def test_project_machine_offline_response_names_the_project(self):
         self.add_machine()
         project_id = self.core.state.create_project("Atlas")
