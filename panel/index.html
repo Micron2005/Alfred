@@ -6,17 +6,18 @@
 <title>Alfred</title>
 <style>
   :root {
-    --bg: #0f1115; --bg2: #161920; --card: #1c2029; --line: #2a303b; --line2: #363d4a; --field: #12151b;
-    --text: #e8e9ec; --dim: #9aa1ad; --faint: #6b7280; --you: #232936; --on-accent: #fff;
-    --brass: #6ea8fe; --brass-dim: #3f6fb5; --cyan: #5fd4ee; --red: #ef5f67; --amber: #f5b84a; --green: #4cc38a;
+    --bg: #1a1b1d; --bg2: #202124; --card: #252629; --line: #323438; --line2: #42454a; --field: #1c1d1f;
+    --text: #ece6d8; --dim: #a7a194; --faint: #77736a; --you: #2d2c29; --on-accent: #1a1b1d;
+    --brass: #b59a63; --brass-dim: #7d6b47; --cyan: #8fb3a9; --red: #c8695e; --amber: #c9a24a; --green: #8daa82;
     --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
     --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
     font-family: var(--sans); font-size: 15px;
   }
   body.light {
-    --bg: #f6f7f9; --bg2: #ffffff; --card: #ffffff; --line: #e3e6eb; --line2: #cfd4dc; --field: #f6f7f9;
-    --text: #1d2129; --dim: #5d6573; --faint: #8a919c; --you: #eaf1fe;
-    --brass: #2f6fe4; --brass-dim: #8fb0ee; --cyan: #0b9cc0; --red: #d6404a; --amber: #b7791f; --green: #23955e;
+    --bg: #f3efe6; --bg2: #f8f5ee; --card: #fffdf8; --line: #e3dccd; --line2: #d3cab6; --field: #f7f3ea;
+    --text: #24231f; --dim: #5f5a50; --faint: #8f897c; --you: #ece5d4; --on-accent: #fffdf8;
+    --brass: #8a7040; --brass-dim: #bba57a; --cyan: #4f7d74; --red: #a8473d; --amber: #9a7420; --green: #4f7a4a;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -27,21 +28,21 @@
   #side { width: 232px; flex: none; background: var(--bg2); border-right: 1px solid var(--line); display: flex;
           flex-direction: column; gap: 2px; padding: 14px 10px; overflow-y: auto; }
   #brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 16px; padding: 4px 10px 14px; }
-  #brand .logo { width: 22px; height: 22px; border-radius: 50%; flex: none;
-                 background: radial-gradient(circle at 35% 35%, #b9d3ff, var(--brass) 60%, #1b2a44 100%); }
+  #brand { font-family: var(--serif); font-size: 18px; letter-spacing: .4px; }
+  #brand .logo { width: 24px; height: 24px; flex: none; color: var(--brass); }
   .nav { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; border-radius: 8px;
          padding: 8px 10px; color: var(--dim); text-align: left; font-size: 14px; }
   .nav:hover { background: var(--card); color: var(--text); }
   .nav.on { background: var(--card); color: var(--text); font-weight: 600; }
-  body.light .nav:hover, body.light .nav.on { background: #eef1f5; }
+  body.light .nav:hover, body.light .nav.on { background: #ece6d8; }
   .nav svg { width: 18px; height: 18px; flex: none; }
-  .nbadge { margin-left: auto; background: var(--amber); color: #1a1205; border-radius: 999px; font-size: 11px; font-weight: 700;
+  .nbadge { margin-left: auto; background: var(--brass); color: var(--on-accent); border-radius: 999px; font-size: 11px; font-weight: 700;
             padding: 1px 7px; display: none; }
   .nbadge.on { display: inline-block; }
   #sidefoot { margin-top: auto; padding: 12px 10px 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
   #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #pagehead { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--line); flex: none; }
-  #pagehead h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  #pagehead h1 { margin: 0; font-size: 19px; font-weight: 500; font-family: var(--serif); letter-spacing: .2px; }
   .page { display: none; flex: 1; min-height: 0; }
   .page.on { display: flex; flex-direction: column; }
   .pagebody { flex: 1; overflow-y: auto; padding: 22px; }
@@ -130,13 +131,19 @@
            display: flex; align-items: center; justify-content: center; color: var(--dim); }
   .round:hover:not(:disabled) { color: var(--text); border-color: var(--brass-dim); }
   .round svg { width: 20px; height: 20px; }
-  #talk { width: 52px; height: 52px; background: var(--brass); border-color: var(--brass); color: var(--on-accent); }
-  #talk:hover:not(:disabled) { color: var(--on-accent); box-shadow: 0 0 18px rgba(110,168,254,.45); }
-  #talk.rec { background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 22px rgba(95,212,238,.55); animation: pulse 1.4s infinite; }
+  #talkrow { width: 100%; max-width: 760px; display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  #talk { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; height: 48px; min-width: 230px;
+          padding: 0 24px; border-radius: 999px; border: 1px solid var(--brass); background: var(--brass); color: var(--on-accent);
+          font-weight: 600; letter-spacing: .3px; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #talk svg { width: 19px; height: 19px; }
+  #talk:hover:not(:disabled) { filter: brightness(1.06); }
+  #talk.rec { background: var(--card); color: var(--text); }
+  #talk.rec .lvl { display: inline-block; }
+  #talk .lvl { display: none; width: 34px; height: 4px; border-radius: 2px; background: var(--line2); overflow: hidden; }
+  #talk .lvl i { display: block; height: 100%; width: 0; background: var(--brass); }
   #talk.off { background: transparent; color: var(--dim); border-color: var(--line2); }
-  @keyframes pulse { 50% { box-shadow: 0 0 6px rgba(95,212,238,.25); } }
   #send svg { width: 18px; height: 18px; }
-  #toggles { width: 100%; max-width: 760px; display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  #toggles { flex: 1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .pill { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--dim); font-size: 12.5px; }
   .pill:hover { color: var(--text); border-color: var(--line2); }
   .pill.on { color: var(--brass); border-color: var(--brass-dim); }
@@ -213,6 +220,79 @@
   #loginform { width: 300px; display: grid; gap: 10px; text-align: center; }
   #loginform h2 { font-weight: 700; margin: 0 0 4px; }
 
+  /* ---- restraint: no glow ---- */
+  .eye.on, #camchip .eye.you, #camchip .eye.learn, #stopall, #mirror { box-shadow: none; }
+  #mirror { border: 1px solid var(--brass-dim); }
+  .sec h3 { font-family: var(--serif); font-weight: 500; font-size: 16.5px; letter-spacing: .2px; }
+
+  /* ---- sidebar footer: what's switched on, and how to stop it ---- */
+  #sidefoot { gap: 6px; width: 100%; }
+  .chip { display: flex; align-items: center; gap: 7px; width: 100%; background: transparent; border: 1px solid var(--line); border-radius: 8px;
+          padding: 5px 9px; color: var(--dim); font-size: 12.5px; text-align: left; }
+  .chip:hover { color: var(--text); border-color: var(--line2); }
+  .chip.live { color: var(--text); border-color: var(--brass-dim); }
+  .chip .eye.on { background: var(--brass); }
+  #camchip { width: 100%; border-radius: 8px; }
+  #eyechip { padding: 0 2px; }
+  #stopall { width: 100%; border-radius: 8px; letter-spacing: .6px; font-size: 12.5px; padding: 7px 10px; }
+  #sidenav2 { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); width: 100%; }
+
+  /* ---- Talk ---- */
+  #pagehead .grow { flex: 1; }
+  #projbtn { display: none; }
+  body[data-page="talk"] #projbtn { display: inline-block; }
+  #projbtn.on { border-color: var(--brass); color: var(--brass); }
+  #talkwrap { flex: 1; min-height: 0; display: flex; position: relative; }
+  #convo { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  #presence { flex-direction: row; gap: 12px; padding: 12px 0 4px; }
+  #orb { width: 64px; height: 64px; }
+  #mood { height: auto; font-family: var(--serif); font-size: 15px; color: var(--dim); letter-spacing: .3px; min-width: 92px; }
+  #projpanel { display: none; width: 330px; flex: none; border-left: 1px solid var(--line); background: var(--bg2); overflow-y: auto; padding: 16px 18px; }
+  #projpanel.on { display: block; }
+  #projpanel h2 { font-family: var(--serif); font-weight: 500; font-size: 18px; margin: 0; flex: 1; }
+  #projpanel h4 { font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--faint); margin: 16px 0 6px; font-weight: 600; }
+  #projpanel .li { font-size: 13.5px; line-height: 1.45; padding: 4px 0; border-top: 1px solid var(--line); }
+  #projpanel .li:first-of-type { border-top: 0; }
+  .st { display: inline-block; font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line2); color: var(--dim); margin-right: 6px; }
+  .st.done, .st.verified, .st.succeeded { color: var(--green); border-color: var(--green); }
+  .st.failed, .st.problem { color: var(--red); border-color: var(--red); }
+  .st.running, .st.claimed, .st.queued, .st.next { color: var(--brass); border-color: var(--brass-dim); }
+  .approval { align-self: flex-start; width: min(520px, 100%); border: 1px solid var(--brass-dim); border-radius: 12px; padding: 10px 14px;
+              background: var(--card); margin: -6px 0 4px; }
+  .approval .lab { font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--brass); font-weight: 600; margin-bottom: 4px; }
+  .approval p { margin: 0 0 8px; font-size: 14px; line-height: 1.45; }
+  .msg .thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; justify-content: flex-end; }
+  .msg .thumbs img { max-width: 180px; max-height: 140px; border-radius: 8px; border: 1px solid var(--line2); object-fit: cover; }
+  #attachrow { display: none; width: 100%; max-width: 760px; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  #attachrow.on { display: flex; }
+  .att { position: relative; }
+  .att img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line2); display: block; }
+  .att button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line2);
+                background: var(--card); color: var(--text); font-size: 12px; line-height: 1; padding: 0; }
+  .att.up img { opacity: .45; }
+  #drop { display: none; position: absolute; inset: 10px; border: 2px dashed var(--brass-dim); border-radius: 14px; background: color-mix(in srgb, var(--bg) 85%, transparent);
+          align-items: center; justify-content: center; font-family: var(--serif); font-size: 18px; color: var(--brass); z-index: 4; pointer-events: none; }
+  #convo.dropping #drop { display: flex; }
+
+  /* ---- Workshop ---- */
+  .wtabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .wpane { display: none; }
+  .wpane.on { display: block; }
+  .proj { padding: 12px 0; border-top: 1px solid var(--line); }
+  .proj:first-of-type { border-top: 0; }
+  .proj .pname { font-family: var(--serif); font-size: 17px; }
+  .proj .cur { color: var(--brass); font-size: 12px; margin-left: 6px; }
+  .task { padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; }
+  .task:first-of-type { border-top: 0; }
+  .perm { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .perm:first-of-type { border-top: 0; }
+  .perm .what { width: 130px; flex: none; font-weight: 600; font-size: 14px; }
+  .perm .state { flex: 1; color: var(--dim); font-size: 13.5px; }
+
+  @media (max-width: 900px) {
+    #projpanel { position: absolute; right: 0; top: 0; bottom: 0; width: min(340px, 92%); z-index: 5; box-shadow: -10px 0 30px rgba(0,0,0,.25); }
+  }
+
   @media (max-width: 640px) {
     #app { flex-direction: column; }
     #main { min-height: 0; }
@@ -223,14 +303,16 @@
     #sidefoot { margin: 0 0 0 auto; padding: 0 6px; flex-direction: row; align-items: center; }
     #clocktext, #eyechip span:last-child { display: none; }
     #pagehead { padding: 10px 12px; } .pagebody { padding: 12px; }
-    #orb { width: 90px; height: 90px; } #log { padding: 6px 12px 14px; } #composer { padding: 0 10px 12px; }
+    #orb { width: 52px; height: 52px; } #log { padding: 6px 12px 14px; } #composer { padding: 0 10px 12px; }
+    #sidefoot .chip, #camchip, #eyechip, #clocktext, #sidenav2 { display: none !important; } #stopall { width: auto; }
+    #talk { min-width: 0; flex: 1; } #talkrow { flex-wrap: wrap; }
     #hint { display: none; }
   }
 </style>
 </head>
-<body>
+<body data-page="talk">
 <div id="login"><form id="loginform">
-  <h2>ALFRED</h2>
+  <h2 style="font-family:var(--serif);font-weight:500;letter-spacing:1px">Alfred</h2>
   <div class="hint">Locked. Your password, please.</div>
   <input type="password" id="pw" placeholder="password" autofocus>
   <button class="btn primary" type="submit">Unlock</button>
@@ -239,74 +321,76 @@
 
 <div id="app">
 <nav id="side">
-  <div id="brand"><span class="logo"></span><span>Alfred</span></div>
-  <button class="nav on" data-page="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg><span class="label">Chat</span></button>
-  <button class="nav" data-page="needs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10M12 17v.5"/><circle cx="12" cy="12" r="10"/></svg><span class="label">Needs you</span><span class="nbadge" id="badge"></span></button>
-  <button class="nav" data-page="cat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9l3-5 3 4h2l3-4 3 5v11z"/><path d="M9 13h.01M15 13h.01"/></svg><span class="label">Ask C.A.T.</span><span class="nbadge" id="catbadge"></span></button>
-  <button class="nav" data-page="notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg><span class="label">Notes</span></button>
-  <button class="nav" data-page="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a4 4 0 0 0-4 4 4 4 0 0 0-2 7 4 4 0 0 0 6 4 4 4 0 0 0 6-4 4 4 0 0 0-2-7 4 4 0 0 0-4-4zM12 4v15"/></svg><span class="label">Memory</span></button>
-  <button class="nav" data-page="machines"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="label">Computers</span><span class="nbadge" id="machbadge"></span></button>
-  <button class="nav" data-page="hands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11V5a1.5 1.5 0 0 1 3 0v5M10 10V4a1.5 1.5 0 0 1 3 0v6M13 10V5a1.5 1.5 0 0 1 3 0v6M16 11V8a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L7 14"/></svg><span class="label">Hands</span></button>
-  <button class="nav" data-page="sight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="label">Eyes &amp; camera</span></button>
-  <button class="nav" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="label">Settings</span></button>
+  <div id="brand"><svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M8.6 10.2v1.2M15.4 10.2v1.2M9.2 15.4q2.8 1.6 5.6 0"/></svg><span>Alfred</span></div>
+  <button class="nav on" data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg><span class="label">Talk</span><span class="nbadge" id="badge"></span></button>
+  <button class="nav" data-page="workshop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 20V9l7-5 7 5v11M9 20v-6h6v6"/></svg><span class="label">Workshop</span><span class="nbadge" id="catbadge"></span></button>
+  <button class="nav" data-page="devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="label">Devices &amp; Permissions</span><span class="nbadge" id="machbadge"></span></button>
+  <div id="sidenav2"><button class="nav" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="label">Settings</span></button></div>
   <div id="sidefoot">
-    <span id="eyechip" title="Whether Alfred is looking at this screen"><span class="eye"></span><span id="eyestext"></span></span>
-    <button id="camchip" title="Whether Alfred can see you through your camera. Click to switch it on or off."><span class="eye"></span><span id="camtext"></span></button>
-    <button id="stopall" title="Stop Alfred and revoke all hands grants">STOP <span id="topcount"></span></button>
+    <button class="chip" id="micchip" title="Microphone. Click to stop listening."><span class="eye"></span><span id="mictext">mic off</span></button>
+    <button id="camchip" class="chip" title="Whether Alfred can see you through your camera. Click to switch it on or off."><span class="eye"></span><span id="camtext"></span></button>
+    <button class="chip" id="eyesbtn" title="Whether Alfred is looking at this screen. Click to make him look away."><span id="eyechip"><span class="eye"></span><span id="eyestext"></span></span></button>
+    <button class="chip" id="rcchip" title="Remote control (hands). Click to take hands away everywhere."><span class="eye"></span><span id="rctext">remote control off</span></button>
+    <button id="stopall" title="Stop listening, speaking, the camera and every hands grant">Stop all <span id="topcount"></span></button>
     <span id="clocktext"></span>
   </div>
 </nav>
 <main id="main">
-  <header id="pagehead"><h1 id="pagetitle">Chat</h1><span id="project" title="Current project"></span></header>
-  <section class="page on" id="page-chat">
+  <header id="pagehead"><h1 id="pagetitle">Talk</h1><span id="project" title="Current project"></span><span class="grow"></span><button class="btn" id="projbtn" title="Show the project beside the conversation">Project</button></header>
+  <section class="page on" id="page-talk">
+  <div id="talkwrap">
+  <div id="convo">
 <div id="stage">
-  <div id="presence"><video id="mirror" muted playsinline></video><canvas id="orb" width="300" height="300"></canvas><div id="mood"></div></div>
+  <div id="presence"><video id="mirror" muted playsinline></video><canvas id="orb" width="200" height="200" aria-hidden="true"></canvas><div id="mood" aria-live="polite">Ready</div></div>
   <div id="log"><div class="inner" id="logi"></div></div>
 </div>
 <div id="composer">
   <button id="needs"></button>
   <div id="spellpop" aria-live="polite"></div>
+  <div id="attachrow"></div>
   <form id="bar">
+    <button type="button" class="round" id="attach" title="Attach a picture (you can also paste or drop one)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.3a1.7 1.7 0 0 1-2.4-2.4L14.6 7.7"/></svg></button>
+    <input type="file" id="filepick" accept="image/*" multiple hidden>
     <div id="textwrap"><div id="spellmarks" aria-hidden="true"></div><textarea id="text" rows="1" placeholder="Talk to Alfred…" spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea></div>
-    <button type="button" class="round" id="talk" title="Talk (click, speak, pause)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-    </button>
-    <button type="submit" class="round" id="send" title="Send (Enter)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-    </button>
+    <button type="submit" class="round" id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
   </form>
-  <div id="toggles">
-    <button class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button>
-    <button class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">Hands-free</button>
-    <span id="hint">Esc stops him talking</span>
+  <div id="talkrow">
+    <button type="button" id="talk" title="Hold to talk, release to send. A quick tap listens until you pause. You can also hold Space."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talklabel">Hold to talk</span><span class="lvl"><i id="talklvl"></i></span></button>
+    <div id="toggles">
+      <button class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button>
+      <button class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">Hands-free</button>
+      <span id="hint">Hold Space to talk · Esc stops him</span>
+    </div>
   </div>
 </div>
+  <div id="drop">Drop a picture for Alfred</div>
+  </div>
+  <aside id="projpanel" aria-label="Project"><div class="row"><h2 id="pp-name">Project</h2><button class="btn" id="pp-close" title="Hide the project">×</button></div><div id="pp-body"><div class="empty">…</div></div></aside>
+  </div>
   </section>
-  <section class="page" id="page-needs"><div class="pagebody">
-    <div class="sec"><h3>Needs you <span class="count" id="approvals"></span></h3><div id="actions"><div class="empty">Nothing waiting.</div></div></div>
-  </div></section>
-  <section class="page" id="page-cat"><div class="pagebody">
-    <div class="sec"><h3>Ask C.A.T.</h3>
+  <section class="page" id="page-workshop"><div class="pagebody">
+    <div class="wtabs"><button class="pill on" data-wtab="projects">Projects</button><button class="pill" data-wtab="tasks">Tasks</button><button class="pill" data-wtab="notes">Notes</button><button class="pill" data-wtab="cat">Ask C.A.T.</button><button class="pill" data-wtab="memory">Memory</button></div>
+    <div class="wpane on" data-pane="projects"><div class="sec"><h3>Projects</h3><div id="projlist"><div class="empty">…</div></div></div></div>
+    <div class="wpane" data-pane="tasks"><div class="sec"><h3>Tasks</h3><div class="hint">What he has sent to your machines, newest first.</div><div id="tasklist"><div class="empty">…</div></div></div></div>
+    <div class="wpane" data-pane="notes"><div class="sec"><h3>Notes from Alfred</h3><div id="notices"><div class="empty">None.</div></div></div></div>
+    <div class="wpane" data-pane="cat"><div class="sec"><h3>Ask C.A.T.</h3>
       <div class="hint">Copy a request to C.A.T., then paste her reply here. Only context you approve is shared.</div>
-      <div id="catlist"><div class="empty">No requests yet.</div></div></div>
-  </div></section>
-  <section class="page" id="page-notes"><div class="pagebody">
-    <div class="sec"><h3>Notes from Alfred</h3><div id="notices"><div class="empty">None.</div></div></div>
-  </div></section>
-  <section class="page" id="page-memory"><div class="pagebody">
-    <div class="sec">
+      <div id="catlist"><div class="empty">No requests yet.</div></div></div></div>
+    <div class="wpane" data-pane="memory"><div class="sec">
       <h3>Memory</h3>
       <div class="hint">What he remembers about you and what you've been through together. Fix anything that's wrong.</div>
       <div class="memtabs"><button class="pill on" data-mem="facts">About you</button><button class="pill" data-mem="style">How we talk</button><button class="pill" data-mem="experiences">Together</button><button class="pill" data-mem="procedures">How-tos</button></div>
       <div id="memlist"><div class="empty">…</div></div>
+    </div></div>
+  </div></section>
+  <section class="page" id="page-devices"><div class="pagebody">
+    <div class="sec"><h3>Right now</h3>
+      <div class="perm"><span class="what">Microphone</span><span class="state" id="pm-mic"></span><button class="btn" id="pm-micstop">Stop</button></div>
+      <div class="perm"><span class="what">Camera</span><span class="state" id="pm-cam"></span><button class="btn" id="pm-camstop">Turn off</button></div>
+      <div class="perm"><span class="what">Screen</span><span class="state" id="pm-eyes"></span><button class="btn" id="pm-eyesstop">Look away</button></div>
+      <div class="perm"><span class="what">Remote control</span><span class="state" id="pm-rc"></span><button class="btn danger" id="pm-rcstop">Take away all</button></div>
     </div>
-  </div></section>
-  <section class="page" id="page-machines"><div class="pagebody">
-    <div class="sec"><h3>Machines <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
-      <div class="hint" id="busline"></div><div id="nodes"><div class="empty">connecting…</div></div></div>
-    <div class="sec"><h3>Add a machine</h3><div id="join"></div></div>
-  </div></section>
-  <section class="page" id="page-hands"><div class="pagebody">
+    <div class="sec"><h3>Needs your OK <span class="count" id="approvals"></span></h3><div class="hint">These also appear in Talk, next to what you said.</div><div id="actions"><div class="empty">Nothing waiting.</div></div></div>
     <div class="sec">
       <h3>Hands</h3>
       <div class="hint" id="handsline">…</div>
@@ -322,8 +406,6 @@
         <div class="hint">An active grant skips per-action approval on its machine. STOP ends every grant at once.</div></div>
       <div id="recenthands"></div>
     </div>
-  </div></section>
-  <section class="page" id="page-sight"><div class="pagebody">
     <div class="sec">
       <h3>Eyes</h3>
       <div class="hint" id="eyesline">…</div>
@@ -336,11 +418,14 @@
       <div class="row" style="margin-top:6px"><button class="btn" id="camtoggle">Camera on</button><button class="btn" id="learnbtn">Learn my face</button><button class="btn danger" id="forgetbtn">Forget my face</button></div>
       <video id="campreview" muted playsinline></video>
     </div>
+    <div class="sec"><h3>Computers <span class="tag" id="machines"></span><button class="btn" id="refresh" title="refresh now">↻</button></h3>
+      <div class="hint" id="busline"></div><div id="nodes"><div class="empty">connecting…</div></div></div>
+    <div class="sec"><h3>Add a computer</h3><div id="join"></div></div>
+    <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
   </div></section>
   <section class="page" id="page-settings"><div class="pagebody">
-    <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
     <div class="sec"><h3>Look</h3>
-      <div class="row"><span class="hint" style="flex:1">Light or dark window.</span><button class="btn" id="themebtn">Switch to light</button></div></div>
+      <div class="row"><span class="hint" style="flex:1">Graphite or ivory.</span><button class="btn" id="themebtn">Switch to ivory</button></div></div>
     <div class="sec"><h3>Lock</h3>
       <div class="row"><input type="password" id="newpw" placeholder="new password (blank = no lock)" style="flex:1">
         <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div>
@@ -369,36 +454,47 @@
   // ---- presence: one orb that shows idle, listening, thinking, speaking ----
   const orb = $("orb"), g = orb.getContext("2d");
   let mode = "idle", level = 0, levelSource = null;
-  const MOODS = {idle: "", listening: "Listening…", thinking: "Thinking…", speaking: ""};
+  const MOODS = {idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking"};
   function setMode(m) {
     mode = m;
-    if (m === "speaking") $("mood").innerHTML = 'Talking · <button id="hush">stop</button>';
-    else $("mood").textContent = MOODS[m] || "";
+    if (m === "speaking") $("mood").innerHTML = 'Speaking · <button id="hush">stop</button>';
+    else $("mood").textContent = MOODS[m] || "Ready";
     const hush = $("hush"); if (hush) hush.onclick = stopSpeaking;
   }
+  let ink = "#ece6d8", brass = "#b59a63", blinkAt = 2500;
+  function readColors() {
+    const cs = getComputedStyle(document.body);
+    ink = cs.getPropertyValue("--text").trim() || ink; brass = cs.getPropertyValue("--brass").trim() || brass;
+  }
   function draw(t) {
-    const W = orb.width, c = W / 2;
+    const W = orb.width, c = W / 2, R = W * 0.4;
     let target = 0;
     if (levelSource) target = Math.min(1, levelSource() * 6);
     level += (target - level) * 0.25;
-    g.clearRect(0, 0, W, W);
-    const breathe = Math.sin(t / 1400) * 0.04;
-    const base = W * 0.26;
-    const r = base * (1 + breathe + (mode === "idle" ? 0 : level * 0.35));
-    const col = mode === "listening" ? [95, 212, 238] : [110, 168, 254];
-    const halo = g.createRadialGradient(c, c, r * 0.2, c, c, r * 1.9);
-    halo.addColorStop(0, `rgba(${col},${0.32 + level * 0.3})`); halo.addColorStop(1, `rgba(${col},0)`);
-    g.fillStyle = halo; g.beginPath(); g.arc(c, c, r * 1.9, 0, Math.PI * 2); g.fill();
-    const core = g.createRadialGradient(c - r * 0.3, c - r * 0.35, r * 0.1, c, c, r);
-    core.addColorStop(0, `rgba(235,243,255,0.95)`); core.addColorStop(0.35, `rgba(${col},0.95)`); core.addColorStop(1, `rgba(${col.map((v) => v * 0.35)},0.9)`);
-    g.fillStyle = core; g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.fill();
+    g.clearRect(0, 0, W, W); g.lineCap = "round";
+    g.strokeStyle = brass; g.globalAlpha = mode === "idle" ? 0.6 : 0.95;
+    g.lineWidth = W * (0.018 + (mode === "listening" ? level * 0.035 : 0));
+    g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.stroke();
+    g.globalAlpha = 1;
     if (mode === "thinking") {
-      g.lineWidth = W * 0.012; g.lineCap = "round";
-      for (let i = 0; i < 3; i++) {
-        const a = t / 600 + i * (Math.PI * 2 / 3);
-        g.strokeStyle = `rgba(${col},${0.75 - i * 0.2})`;
-        g.beginPath(); g.arc(c, c, r * 1.35, a, a + 0.9); g.stroke();
-      }
+      const a = t / 650; g.lineWidth = W * 0.032;
+      g.beginPath(); g.arc(c, c, R, a, a + 0.75); g.stroke();
+    }
+    if (t > blinkAt + 160) blinkAt = t + 2500 + Math.random() * 4500;
+    const blinking = t > blinkAt && (mode === "idle" || mode === "listening");
+    const lx = mode === "thinking" ? R * 0.1 : 0, ly = mode === "thinking" ? -R * 0.1 : 0;
+    const eh = R * (mode === "listening" ? 0.19 : 0.15) * (blinking ? 0.12 : 1), ew = R * 0.075;
+    g.fillStyle = ink;
+    for (const dx of [-0.34, 0.34]) {
+      g.beginPath(); g.ellipse(c + R * dx + lx, c - R * 0.14 + ly, ew, eh, 0, 0, Math.PI * 2); g.fill();
+    }
+    const my = c + R * 0.36;
+    g.strokeStyle = ink; g.lineWidth = W * 0.022;
+    if (mode === "speaking") {
+      g.beginPath(); g.ellipse(c, my, R * 0.19, Math.max(R * 0.03, R * (0.04 + level * 0.3)), 0, 0, Math.PI * 2); g.stroke();
+    } else {
+      const w = R * (mode === "listening" ? 0.18 : 0.26), bend = mode === "thinking" ? 0 : R * 0.09;
+      g.beginPath(); g.moveTo(c - w + lx / 2, my); g.quadraticCurveTo(c + lx / 2, my + bend, c + w + lx / 2, my); g.stroke();
     }
     requestAnimationFrame(draw);
   }
@@ -417,6 +513,7 @@
   }
   function setBubble(div, kind, text, at, via) {
     div.className = "msg " + kind;
+    if ((kind === "alfred" || kind === "you") && !div.dataset.at) div.dataset.at = at || Date.now() / 1000;
     const body = div.querySelector(".body");
     body.textContent = text;
     if (via === "voice") { const v = document.createElement("span"); v.className = "via"; v.textContent = "🎙"; body.prepend(v); }
@@ -434,12 +531,14 @@
       const h = await api("/api/history");
       $("logi").innerHTML = "";
       for (const [role, body, at, via] of h.turns) bubble(role === "Alfred" ? "alfred" : "you", body, at, via);
-      if (!h.turns.length) note("Say hello, by typing or with the talk button.").id = "welcome";
+      if (!h.turns.length) note("Say hello, by typing or with Hold to talk.").id = "welcome";
+      if (status) renderInline(status.pending_actions || []);
     } catch (err) { if (err.message !== "locked") note(err.message, "err"); }
   }
 
-  async function send(text, via = "text") {
+  async function send(text, via = "text", att = []) {
     if (!text || busy) return;
+    projectCommand(text);
     if (driveUntil > Date.now() && BUSY_STOP_PHRASE.test(text)) {
       bubble("you", text, null, via); await stopActions();
       if (handsFree && via === "voice") startListening(true);
@@ -447,11 +546,16 @@
     }
     busy = true; $("send").disabled = true;
     const welcome = $("welcome"); if (welcome) welcome.remove();
-    bubble("you", text, null, via);
+    const mine = bubble("you", text, null, via);
+    if (att.length) {
+      const th = document.createElement("div"); th.className = "thumbs";
+      for (const a of att) { const im = document.createElement("img"); im.src = a.url; im.alt = a.name; th.appendChild(im); }
+      mine.appendChild(th);
+    }
     const pending = thinkingBubble(); setMode("thinking");
     let spoken = null;
     try {
-      const r = await api("/api/chat", {method: "POST", body: {message: text, via}});
+      const r = await api("/api/chat", {method: "POST", body: {message: text, via, attachments: att.map((a) => a.path)}});
       pending.querySelector(".body").classList.remove("dots");
       setBubble(pending, "alfred", r.reply);
       if (shouldSpeak(via)) spoken = r.spoken || r.reply;
@@ -467,8 +571,50 @@
   $("bar").onsubmit = (e) => {
     e.preventDefault();
     if (busy) return;
-    const t = $("text").value.trim(); $("text").value = ""; grow(); resetSpell(); send(t);
+    if (attached.some((a) => !a.path)) { note("Still uploading the picture…"); return; }
+    const t = $("text").value.trim();
+    if (!t && !attached.length) return;
+    const att = attached.splice(0); renderAttach();
+    $("text").value = ""; grow(); resetSpell(); send(t || "Have a look at this picture.", "text", att);
   };
+
+  // ---- pictures: attach, paste or drop ----
+  let attached = [];
+  function renderAttach() {
+    const row = $("attachrow"); row.classList.toggle("on", attached.length > 0);
+    row.innerHTML = attached.map((a, i) => `<div class="att${a.path ? "" : " up"}"><img src="${a.url}" alt="${esc(a.name)}"><button type="button" data-rm="${i}" title="Remove">×</button></div>`).join("");
+    row.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { attached.splice(Number(b.dataset.rm), 1); renderAttach(); });
+  }
+  async function addFiles(list) {
+    for (const f of [...list]) {
+      if (!f.type.startsWith("image/")) { note(`${f.name || "That file"} isn't a picture. Pictures only, for now.`); continue; }
+      if (attached.length >= 4) { note("Four pictures at a time."); break; }
+      const item = {name: f.name || "pasted.png", url: URL.createObjectURL(f), path: null};
+      attached.push(item); renderAttach();
+      try {
+        const res = await fetch("/api/upload", {method: "POST", headers: {"X-Filename": item.name, "Content-Type": f.type}, body: f});
+        if (res.status === 401) { showLogin(true); throw new Error("locked"); }
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || res.statusText);
+        item.path = d.path; renderAttach();
+      } catch (err) {
+        attached = attached.filter((x) => x !== item); renderAttach();
+        if (err.message !== "locked") note("I couldn't take that picture: " + err.message, "err");
+      }
+    }
+  }
+  $("attach").onclick = () => $("filepick").click();
+  $("filepick").onchange = () => { addFiles($("filepick").files); $("filepick").value = ""; };
+  $("text").addEventListener("paste", (e) => {
+    const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  const convo = $("convo"); let dragDepth = 0;
+  const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+  convo.addEventListener("dragenter", (e) => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; convo.classList.add("dropping"); } });
+  convo.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  convo.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; convo.classList.remove("dropping"); } });
+  convo.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; convo.classList.remove("dropping"); if (e.dataTransfer) addFiles(e.dataTransfer.files); });
   const grow = () => { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; };
   $("text").oninput = () => { grow(); scheduleSpell(); };
 
@@ -635,6 +781,9 @@
     cancelled = false; heardSpeech = false; recording = true;
     rec.start(250);
     $("talk").classList.add("rec"); setMode("listening");
+    $("talklabel").textContent = holding ? "Listening · let go to send" : "Listening · pause when done";
+    renderMic();
+    if (releaseWanted) { releaseWanted = false; setTimeout(finishListening, 150); }
     const started = Date.now(); let floor = Infinity, samples = 0, quietSince = 0;
     vadTimer = setInterval(() => {
       const v = rmsOf(an), now = Date.now();
@@ -642,14 +791,15 @@
       const thresh = Math.max(0.018, (samples ? floor : 0) * 3);
       if (v > thresh) { heardSpeech = true; quietSince = 0; }
       else if (heardSpeech && !quietSince) quietSince = now;
-      if (heardSpeech && quietSince && now - quietSince > 1300) finishListening();
-      else if (!heardSpeech && now - started > (auto ? 8000 : 15000)) cancelListening(true);
+      $("talklvl").style.width = Math.min(100, v * 700) + "%";
+      if (!holding && heardSpeech && quietSince && now - quietSince > 1300) finishListening();
+      else if (!holding && !heardSpeech && now - started > (auto ? 8000 : 15000)) cancelListening(true);
       else if (now - started > 45000) finishListening();
     }, 60);
   }
   function teardownMic() {
     clearInterval(vadTimer); vadTimer = null; recording = false; levelSource = null;
-    $("talk").classList.remove("rec");
+    $("talk").classList.remove("rec"); $("talklabel").textContent = "Hold to talk"; renderMic();
     if (recStream) recStream.getTracks().forEach((t) => t.stop());
     recStream = null;
   }
@@ -690,15 +840,53 @@
       await send(text, "voice");
     } catch (err) { setMode("idle"); note("I couldn't make that out: " + err.message, "err"); }
   }
-  $("talk").onclick = () => {
-    if (recording) { finishListening(); return; }
+  let holding = false, pressAt = 0, releaseWanted = false;
+  function pressTalk() {
+    if (recording) { holding = false; finishListening(); return; }
     if (speaking) stopSpeaking();
+    pressAt = Date.now(); holding = true; releaseWanted = false;
     startListening(false);
-  };
+  }
+  function releaseTalk() {
+    if (!holding) return;
+    holding = false;
+    if (Date.now() - pressAt < 350) return;          // a quick tap listens until you pause
+    if (rec && rec.state === "recording") finishListening(); else releaseWanted = true;
+  }
+  const talkBtn = $("talk");
+  talkBtn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { talkBtn.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or already released */ }
+    pressTalk();
+  });
+  talkBtn.addEventListener("pointerup", releaseTalk);
+  talkBtn.addEventListener("pointercancel", releaseTalk);
+  talkBtn.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); pressTalk(); } });
+  talkBtn.addEventListener("keyup", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); releaseTalk(); } });
+  const isField = (el) => el && /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(el.tagName);
+  document.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || e.repeat || page !== "talk" || isField(document.activeElement)) return;
+    if (getComputedStyle($("login")).display !== "none") return;
+    e.preventDefault(); pressTalk();
+  });
+  document.addEventListener("keyup", (e) => { if (e.code === "Space" && holding && !isField(document.activeElement)) { e.preventDefault(); releaseTalk(); } });
   function setHandsFree(on) {
     handsFree = on; $("handsfree").classList.toggle("on", on);
     $("handsfree").textContent = on ? "Hands-free: on" : "Hands-free";
+    renderMic();
   }
+  function renderMic() {
+    const on = recording || handsFree;
+    $("micchip").classList.toggle("live", on);
+    $("micchip").querySelector(".eye").className = "eye" + (on ? " on" : "");
+    $("mictext").textContent = recording ? "mic listening" : handsFree ? "mic hands-free" : "mic off";
+    $("pm-mic").textContent = recording ? "Listening now. Speech becomes text on your own machines."
+      : handsFree ? "Hands-free: it opens again after each reply." : "Off. It only opens while you hold Talk, or in hands-free.";
+    $("pm-micstop").disabled = !on;
+  }
+  function stopMic() { setHandsFree(false); if (recording) cancelListening(); }
+  $("micchip").onclick = stopMic; $("pm-micstop").onclick = stopMic;
   $("handsfree").onclick = () => {
     setHandsFree(!handsFree);
     if (handsFree && !busy && !speaking && !recording) startListening(true);
@@ -706,20 +894,104 @@
   };
 
   // ---- pages ----
-  let page = "chat";
+  let page = "talk", wtab = "projects";
   function showPage(name) {
-    page = name;
+    page = name; document.body.dataset.page = name;
     document.querySelectorAll("#side .nav").forEach((b) => b.classList.toggle("on", b.dataset.page === name));
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${name}`));
     $("pagetitle").textContent = document.querySelector(`#side .nav[data-page="${name}"] .label`).textContent;
+    if (name === "workshop") { loadWorkshop(); if (wtab === "memory") loadMemory(); }
+    if (name === "talk") $("text").focus();
+  }
+  function showTab(name) {
+    wtab = name;
+    document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("on", b.dataset.wtab === name));
+    document.querySelectorAll(".wpane").forEach((p) => p.classList.toggle("on", p.dataset.pane === name));
     if (name === "memory") loadMemory();
-    if (name === "chat") $("text").focus();
   }
   document.querySelectorAll("#side .nav").forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
-  $("needs").onclick = () => showPage("needs");
+  document.querySelectorAll("[data-wtab]").forEach((b) => { b.onclick = () => showTab(b.dataset.wtab); });
+  $("needs").onclick = () => {
+    const card = $("logi").querySelector(".approval");
+    if (card) card.scrollIntoView({behavior: "smooth", block: "center"}); else showPage("devices");
+  };
+
+  // ---- Workshop and the project panel in Talk ----
+  let workshop = null, projOpen = false, projView = null;
+  const ago = (t) => {
+    if (!t) return "";
+    const s = Math.max(0, Date.now() / 1000 - t);
+    if (s < 90) return "just now";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    if (s < 129600) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " days ago";
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  async function loadWorkshop() {
+    try { workshop = await api("/api/workshop"); renderWorkshop(); }
+    catch (err) { if (err.message !== "locked") $("projlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  }
+  function taskLine(t, withProject) {
+    const proj = withProject && workshop ? (workshop.projects.find((p) => p.id === t.project_id) || {}).name : "";
+    const what = t.error || t.summary || "";
+    return `<div class="task"><span class="st ${esc(t.status)}">${esc(t.status)}</span><b>${esc(t.capability || "task")}</b>`
+      + `${proj ? ` <span class="tag">· ${esc(proj)}</span>` : ""} <span class="tag">· ${esc(ago(t.finished_at || t.created_at))}</span>`
+      + `${what ? `<div class="hint">${esc(what)}</div>` : ""}</div>`;
+  }
+  function renderWorkshop() {
+    if (!workshop) return;
+    const ps = workshop.projects || [];
+    $("projlist").innerHTML = ps.length ? ps.map((p) => `<div class="proj">
+        <div class="row"><span class="pname">${esc(p.name)}</span>${p.id === workshop.current ? '<span class="cur">current</span>' : ""}
+          <span style="flex:1"></span><button class="btn" data-showproj="${esc(p.id)}">Show in Talk</button></div>
+        ${p.goal ? `<div class="hint">${esc(p.goal)}</div>` : ""}
+        <div class="tag">${[p.machine ? "on " + p.machine : "", plural(p.decisions.length, "decision"), plural(p.questions.length, "open question"),
+          plural(p.tasks.length, "recent task"), "updated " + ago(p.updated_at)].filter(Boolean).map(esc).join(" · ")}</div></div>`).join("")
+      : '<div class="empty">No projects yet. Tell him “start a project called …” in Talk.</div>';
+    $("projlist").querySelectorAll("[data-showproj]").forEach((b) => {
+      b.onclick = () => { projView = b.dataset.showproj; setProjPanel(true); showPage("talk"); };
+    });
+    const ts = workshop.tasks || [];
+    $("tasklist").innerHTML = ts.length ? ts.map((t) => taskLine(t, true)).join("") : '<div class="empty">No tasks yet.</div>';
+    renderProjPanel();
+  }
+  function renderProjPanel() {
+    if (!projOpen) return;
+    if (!workshop) { $("pp-body").innerHTML = '<div class="empty">Loading…</div>'; return; }
+    const ps = workshop.projects || [];
+    const p = ps.find((x) => x.id === projView) || ps.find((x) => x.id === workshop.current) || null;
+    if (!p) {
+      $("pp-name").textContent = "Project";
+      $("pp-body").innerHTML = '<div class="empty">No project open. Say “resume project …”, or pick one in Workshop.</div>';
+      return;
+    }
+    $("pp-name").textContent = p.name;
+    const list = (items, fn, none) => items.length ? items.map(fn).join("") : `<div class="empty">${none}</div>`;
+    $("pp-body").innerHTML = `${p.goal ? `<div class="hint">${esc(p.goal)}</div>` : ""}
+      <h4>Decisions</h4>${list(p.decisions, (d) => `<div class="li">${esc(d.decision)}${d.rationale ? `<div class="tag">${esc(d.rationale)}</div>` : ""}</div>`, "None yet.")}
+      <h4>Open questions</h4>${list(p.questions, (q) => `<div class="li">${q.blocking ? '<span class="st failed">blocking</span>' : ""}${esc(q.question)}</div>`, "None.")}
+      <h4>Recent steps</h4>${list(p.steps, (st) => `<div class="li"><span class="st ${esc(st.kind)}">${esc(st.kind)}</span>${esc(st.body)}</div>`, "Nothing logged yet.")}
+      <h4>Tasks</h4>${list(p.tasks, (t) => taskLine(t, false), "No tasks yet.")}`;
+  }
+  function setProjPanel(on) {
+    projOpen = on; $("projpanel").classList.toggle("on", on); $("projbtn").classList.toggle("on", on);
+    if (on) { renderProjPanel(); loadWorkshop(); }
+  }
+  $("projbtn").onclick = () => { if (!projOpen) projView = null; setProjPanel(!projOpen); };
+  $("pp-close").onclick = () => setProjPanel(false);
+  const PROJ_SHOW = /\b(show|open|pull up|bring up|let me see)\b[^.?!]{0,30}\bproject\b/i;
+  const PROJ_HIDE = /\b(hide|close|put away)\b[^.?!]{0,20}\bproject\b/i;
+  function projectCommand(text) {
+    if (PROJ_HIDE.test(text)) { setProjPanel(false); return; }
+    if (!PROJ_SHOW.test(text)) return;
+    const low = text.toLowerCase();
+    const named = ((workshop && workshop.projects) || []).find((p) => p.name && low.includes(p.name.toLowerCase()));
+    projView = named ? named.id : null; setProjPanel(true);
+  }
   function applyTheme(theme) {
     document.body.classList.toggle("light", theme === "light");
-    $("themebtn").textContent = theme === "light" ? "Switch to dark" : "Switch to light";
+    $("themebtn").textContent = theme === "light" ? "Switch to graphite" : "Switch to ivory";
+    readColors();
   }
   applyTheme(localStorage.getItem("alfred.theme") || "dark");
   $("themebtn").onclick = () => {
@@ -823,27 +1095,43 @@
 
   // ---- approvals and notes ----
   function renderActions(actions) {
+    renderInline(actions);
     const box = $("actions");
     $("approvals").textContent = actions.length ? String(actions.length) : "";
     $("needs").textContent = actions.length === 1 ? "1 thing is waiting for your OK" : `${actions.length} things are waiting for your OK`;
     $("needs").classList.toggle("on", actions.length > 0);
     if (!actions.length) { box.innerHTML = '<div class="empty">Nothing waiting.</div>'; return; }
     box.innerHTML = "";
-    for (const a of actions) {
-      const div = document.createElement("div"); div.className = "action";
-      div.innerHTML = `<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
-        <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
-      box.appendChild(div);
-    }
-    box.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
+    for (const a of actions) box.appendChild(actionCard(a, false));
+  }
+  function actionCard(a, inline) {
+    const div = document.createElement("div"); div.className = inline ? "approval" : "action"; div.dataset.id = a.id;
+    div.innerHTML = `${inline ? '<div class="lab">Needs your OK</div>' : ""}<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
+      <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
+    div.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
       b.onclick = async () => {
         const id = b.dataset.ok || b.dataset.no, verb = b.dataset.ok ? "approve" : "decline";
-        b.disabled = true;
+        document.querySelectorAll(`[data-ok="${id}"],[data-no="${id}"]`).forEach((x) => { x.disabled = true; });
         try { const r = await api(`/api/actions/${id}/${verb}`, {method: "POST", body: {}}); note(`Change #${id}: ${r.result}`); }
         catch (err) { note(err.message, "err"); }
         refresh();
       };
     });
+    return div;
+  }
+  function renderInline(actions) {
+    const logi = $("logi"), ids = new Set(actions.map((a) => String(a.id)));
+    logi.querySelectorAll(".approval").forEach((el) => { if (!ids.has(el.dataset.id)) el.remove(); });
+    for (const a of actions) {
+      if (logi.querySelector(`.approval[data-id="${a.id}"]`)) continue;
+      const card = actionCard(a, true);
+      const anchor = [...logi.querySelectorAll(".msg.alfred[data-at]")].find((m) => Number(m.dataset.at) >= (a.created_at || 0) - 1);
+      if (anchor) {
+        let ref = anchor;
+        while (ref.nextElementSibling && ref.nextElementSibling.classList.contains("approval")) ref = ref.nextElementSibling;
+        ref.after(card);
+      } else logi.appendChild(card);
+    }
   }
   function renderNotices(notices) {
     const box = $("notices");
@@ -1105,6 +1393,8 @@
       line = `Glancing at this screen every ${Math.round(eyes.glance_s)}s with ${eyes.model} on this machine. Frames never leave it, and seeing gives him no permission to act.`;
     }
     dot.className = cls; $("eyestext").textContent = text; $("eyesline").textContent = line;
+    $("pm-eyes").textContent = line; $("pm-eyesstop").disabled = !eyes || !eyes.enabled || !eyes.open;
+    $("eyesbtn").classList.toggle("live", !!(eyes && eyes.enabled && eyes.open));
     $("eyestoggle").textContent = eyes && eyes.open ? "Look away" : "Eyes on";
     $("eyestoggle").disabled = !eyes || !eyes.enabled;
     $("lookbtn").disabled = !eyes || !eyes.watching || busy;
@@ -1116,7 +1406,7 @@
     try { const eyes = await api("/api/eyes", {method: "POST", body: {open}}); if (status) status.eyes = eyes; renderEyes(eyes); note(open ? "Eyes on." : "Alfred is looking away."); }
     catch (err) { note(err.message, "err"); }
   };
-  $("lookbtn").onclick = () => { showPage("chat"); send("What's on my screen right now?"); };
+  $("lookbtn").onclick = () => { showPage("talk"); send("What's on my screen right now?"); };
 
   // ---- camera: he sees you, frames are checked here and thrown away ----
   const CLIENT_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -1124,6 +1414,8 @@
   const grab = document.createElement("canvas");
   function renderCamera(p) {
     cam = p || null;
+    $("pm-cam").textContent = !p || !p.enabled ? "Switched off in the config." : p.camera ? "On. Frames are checked on this machine and thrown away." : "Off.";
+    $("pm-camstop").disabled = !(p && p.camera);
     const chip = $("camchip"), dot = chip.querySelector(".eye");
     chip.classList.toggle("show", !!(p && p.enabled));
     if (!p || !p.enabled) { stopCamera(); return; }
@@ -1217,7 +1509,7 @@
     try {
       if (!(cam && cam.camera)) await setCamera(true, true);
       const p = await api("/api/presence/enroll", {method: "POST", body: {client: CLIENT_ID}}); if (status) status.presence = p; renderCamera(p);
-      showPage("chat"); note("Look at the camera for a few seconds. Just you in the frame.");
+      showPage("talk"); note("Look at the camera for a few seconds. Just you in the frame.");
     } catch (err) { note(err.message, "err"); }
   };
   $("forgetbtn").onclick = async () => {
@@ -1268,7 +1560,14 @@
       active.reduce((latest, grant) => Math.max(latest, grant.expiresAt), 0);
     const driving = active.length > 0;
     const left = driving && !driveUnlimited ? Math.max(0, Math.round((driveUntil - now) / 1000)) : 0;
-    $("stopall").classList.toggle("on", driving);
+    $("stopall").classList.toggle("on", driving || recording || handsFree || speaking || !!(cam && cam.camera));
+    const where = active.map((grant) => grant.machine).join(", ");
+    $("rcchip").classList.toggle("live", driving);
+    $("rcchip").querySelector(".eye").className = "eye" + (driving ? " on" : "");
+    $("rctext").textContent = driving ? `remote control: ${where} ${driveUnlimited ? "∞" : mmss(left)}` : "remote control off";
+    $("pm-rc").textContent = driving ? `On for ${where}: actions there skip your OK (${driveUnlimited ? "no time limit" : mmss(left) + " left"}).`
+      : "Off. Every mouse, keyboard or window action waits for your OK.";
+    $("pm-rcstop").disabled = !driving;
     $("topcount").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "";
     $("drivebox").className = driving ? "on" : "";
     $("countdown").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "00:00";
@@ -1316,7 +1615,17 @@
       note("Stopped. Hands off; everything needs your OK again."); }
     catch (err) { note(err.message, "err"); }
   }
-  $("stopbtn").onclick = stopActions; $("stopall").onclick = stopActions;
+  function stopAll() {
+    stopMic(); stopSpeaking();
+    if (cam && cam.camera) setCamera(false, true);
+    stopActions();
+  }
+  $("stopbtn").onclick = stopActions; $("stopall").onclick = stopAll;
+  $("rcchip").onclick = () => { if (handsGrants.length) stopActions(); else showPage("devices"); };
+  $("pm-rcstop").onclick = stopActions;
+  $("pm-camstop").onclick = () => setCamera(false);
+  const lookAway = () => { if (status && status.eyes && status.eyes.open) $("eyestoggle").click(); else showPage("devices"); };
+  $("eyesbtn").onclick = lookAway; $("pm-eyesstop").onclick = lookAway;
 
   // ---- other machines joining ----
   function renderDoor(w) {
@@ -1379,10 +1688,11 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderCat(status.cat);
+      if (page === "workshop" || projOpen) loadWorkshop();
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
       const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);
       const lastWatched = watched.length ? Math.max(...watched) : 0;
-      if (lastWatchedNotice !== null && lastWatched > lastWatchedNotice) { await loadHistory(); if (page === "memory") loadMemory(); }
+      if (lastWatchedNotice !== null && lastWatched > lastWatchedNotice) { await loadHistory(); if (page === "workshop" && wtab === "memory") loadMemory(); }
       lastWatchedNotice = lastWatched;
       renderEyes(status.eyes); renderHands(status.hands); renderVoice(status.voice); renderCamera(status.presence);
       const online = status.nodes.filter((n) => n.online).length;
@@ -1405,7 +1715,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
   }
   $("refresh").onclick = refresh;
   const tick = () => { $("clocktext").textContent = hhmm(); tickHands(); };
-  tick(); setInterval(tick, 1000);
+  renderMic(); tick(); setInterval(tick, 1000);
 
   (async () => {
     const h = await fetch("/api/health").then((r) => r.json()).catch(() => null);
