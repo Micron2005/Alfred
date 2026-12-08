@@ -513,8 +513,16 @@ class ScreenQuestionRoutingTests(unittest.TestCase):
             ("work-node", "work", json.dumps(["screen.grab"]), time.time()),
         )
 
-        self.assertFalse(
-            self.core._asks_about_own_screen("what's on work's screen?"))
+        for message in (
+            "what's on work's screen?",
+            "what's on the work computer's screen",
+            "what's on work",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(self.core._asks_about_own_screen(message))
+        self.assertTrue(
+            self.core._asks_about_own_screen(
+                "can you see the work I'm doing on my screen?"))
         self.assertTrue(self.core._asks_about_own_screen("what's on my screen?"))
 
     def test_synthetic_desktop_alias_is_not_a_remote_node_name(self):

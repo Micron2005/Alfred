@@ -1613,7 +1613,12 @@ class Alfred:
                 or name.casefold() == self.local_worker_id.casefold()
             ):
                 continue
-            if re.search(rf"\b{re.escape(name)}(?:['’]s)?\b", message, re.IGNORECASE):
+            escaped = re.escape(name)
+            machine_reference = (
+                rf"\b(?:on|from|of)\s+(?:the\s+|my\s+)?{escaped}\b"
+                rf"|\b{escaped}(?:['’]s\b|\s+(?:screen|computer|laptop|pc|machine)\b)"
+            )
+            if re.search(machine_reference, message, re.IGNORECASE):
                 return False
         return True
 
