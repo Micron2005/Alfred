@@ -873,7 +873,7 @@ class Alfred:
                 return reply
             cat_reply = self.cat.command(message, project_id or self.active_project)
             if cat_reply is not None:
-                self._remember(message, cat_reply, pending, project_id, via=via)
+                self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
             sight_reply = self.sight.command(message)
             if sight_reply and not self.sight.open:

@@ -62,10 +62,25 @@ class ManualTransportTests(unittest.TestCase):
         temp_dir = tempfile.TemporaryDirectory()
         state = State(str(Path(temp_dir.name) / "state.db"))
         try:
-            self.assertEqual(
-                CatDesk(state).command("ask cat", None),
-                "What should I ask C.A.T.?",
+            expected = (
+                "What should I ask C.A.T.? Say it in one go, like "
+                "“ask Cat what battery fits the ESP32”."
             )
+            desk = CatDesk(state)
+            for message in ("Ask Cat?", "ask cat"):
+                with self.subTest(message=message):
+                    self.assertEqual(desk.command(message, None), expected)
+            self.assertEqual(state.cat_handoffs(), [])
+        finally:
+            state.db.close()
+            temp_dir.cleanup()
+
+    def test_overlong_command_returns_limit_without_creating_a_row(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        state = State(str(Path(temp_dir.name) / "state.db"))
+        try:
+            reply = CatDesk(state).command("ask cat " + "x" * 2001, None)
+            self.assertEqual(reply, "The question must be 1–2,000 characters.")
             self.assertEqual(state.cat_handoffs(), [])
         finally:
             state.db.close()
@@ -194,6 +209,25 @@ class ManualTransportTests(unittest.TestCase):
             state.db.close()
             temp_dir.cleanup()
 
+    def test_newly_answered_old_request_stays_in_default_list(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        state = State(str(Path(temp_dir.name) / "state.db"))
+        try:
+            desk = CatDesk(state)
+            requests = [
+                desk.ask(f"Question {index}?", None)
+                for index in range(21)
+            ]
+            for handoff in requests[1:]:
+                desk.cancel(handoff["id"])
+            desk.import_reply(requests[0]["id"], "The late answer.")
+
+            listed = desk.list()
+            self.assertEqual(listed[0]["id"], requests[0]["id"])
+        finally:
+            state.db.close()
+            temp_dir.cleanup()
+
     def test_imported_reply_is_data_not_a_command_or_memory(self):
         temp_dir = tempfile.TemporaryDirectory()
         core = make_core(temp_dir.name)
@@ -249,6 +283,17 @@ class AlfredCatTests(unittest.IsolatedAsyncioTestCase):
         handoffs = self.core.cat.list()
         self.assertIn(handoffs[0]["id"], reply)
         self.assertEqual(handoffs[0]["status"], "pending")
+
+    async def test_cat_command_leaves_undelivered_notice_untouched(self):
+        self.core.state.notice("watch", "Finished watching a film.")
+        notice_id = self.core.state.undelivered()[0]["id"]
+
+        await self.core.converse("ask cat X")
+
+        self.assertEqual(
+            [notice["id"] for notice in self.core.state.undelivered()],
+            [notice_id],
+        )
 
     async def test_pending_request_does_not_block_normal_conversation(self):
         handoff = self.core.cat.ask("A question for C.A.T.", None)

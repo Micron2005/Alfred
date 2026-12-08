@@ -162,9 +162,15 @@ class CatDesk:
         if not match:
             return None
         question = match.group("question").strip()
-        if not question:
-            return "What should I ask C.A.T.?"
-        handoff = self.ask(question, project_id)
+        if not re.search(r"\w", question):
+            return (
+                "What should I ask C.A.T.? Say it in one go, like "
+                "“ask Cat what battery fits the ESP32”."
+            )
+        try:
+            handoff = self.ask(question, project_id)
+        except CatError as exc:
+            return str(exc)
         return (
             f"I wrote request {handoff['id']} for C.A.T. Open More → Ask C.A.T. "
             "to choose what project context to share, copy it to her, then paste "
@@ -254,5 +260,7 @@ class CatDesk:
             )
         ]
         rows.sort(key=lambda row: (
-            row["status"] != "pending", -float(row["created_at"] or 0)))
+            row["status"] != "pending",
+            -float(row["answered_at"] or row["created_at"] or 0),
+        ))
         return [self._view(row) for row in rows[:max(0, int(limit))]]
