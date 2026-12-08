@@ -147,17 +147,22 @@ class Companion:
         )
 
     def _load_persisted(self, defaults):
-        self.mode = self.state.setting("companion_mode", self.mode) or self.mode
-        if self.mode not in self.MODES:
-            self.mode = defaults.get("mode", "normal")
-        self.quiet_hours = (
-            self.state.setting("companion_quiet_hours", self.quiet_hours)
-            or ""
+        mode_default = defaults.get("mode", "normal")
+        self.mode = (
+            self.state.setting("companion_mode", mode_default) or mode_default
         )
+        if self.mode not in self.MODES:
+            self.mode = mode_default
+        quiet_default = defaults.get("quiet_hours", "22:00-08:00")
+        self.quiet_hours = (
+            self.state.setting("companion_quiet_hours", quiet_default)
+        )
+        if self.quiet_hours is None:
+            self.quiet_hours = quiet_default
         try:
             self._parse_quiet_hours(self.quiet_hours)
         except ValueError:
-            self.quiet_hours = defaults.get("quiet_hours", "22:00-08:00")
+            self.quiet_hours = quiet_default
         try:
             snoozed = float(self.state.setting("companion_snooze_until", "0"))
         except (TypeError, ValueError):
@@ -232,6 +237,9 @@ class Companion:
             last = self._last_user()
             if last and last["at"] > self.pending["created_at"]:
                 self.pending = None
+                return
+        if self.blocked(now) in {"quiet mode", "quiet hours", "snoozed"}:
+            self.pending = None
 
     def _last_user(self):
         row = self.state.db.execute(
@@ -435,8 +443,11 @@ class Companion:
                     return None
                 kind = self._pick_kind(event)
                 prompt = self._prompt(event, kind, now)
+                test = self.test_mode
                 generated = await self.llm_complete(
                     prompt, self.cfg, system=self.persona, timeout=120)
+                if self.test_mode != test:
+                    return None
                 text = self._clean(generated)
                 generated_at = self.clock()
                 if text is None:
@@ -452,7 +463,7 @@ class Companion:
                     "text": text,
                     "event": dict(event),
                     "created_at": generated_at,
-                    "test": self.test_mode,
+                    "test": test,
                 }
                 self.pending = pending
                 self.last_at = generated_at
@@ -583,6 +594,10 @@ class Companion:
                 "companion_snooze_until",
                 self.snoozed_until or 0,
             )
+        if mode == "quiet" or (
+            snooze_minutes is not None and snooze_minutes > 0
+        ):
+            self.pending = None
         return self.status()
 
     def status(self):

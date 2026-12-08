@@ -322,6 +322,38 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(after, before)
 
+    async def test_test_mode_change_during_generation_does_not_store_remark(self):
+        self.companion.set(test_mode=True)
+        self.companion.event("test")
+        self.companion.last_at = self.clock() - 3600
+        self.companion.recent = ["Earlier remark."]
+        self.companion._daily_times = [self.clock() - 3600]
+        event = self.companion._event
+        before_settings = [
+            tuple(row) for row in self.state.db.execute(
+                "SELECT key,value FROM settings ORDER BY key")
+        ]
+        before_recent = list(self.companion.recent)
+        before_daily_times = list(self.companion._daily_times)
+        before_last_at = self.companion.last_at
+        self.llm.callback = lambda: setattr(self.companion, "test_mode", False)
+
+        self.assertIsNone(await self.companion.maybe_remark())
+
+        self.assertIsNone(self.companion.pending)
+        self.assertIs(self.companion._event, event)
+        self.assertEqual(self.companion.last_at, before_last_at)
+        self.assertEqual(self.companion.recent, before_recent)
+        self.assertEqual(self.companion._daily_times, before_daily_times)
+        self.assertEqual(
+            [
+                tuple(row) for row in self.state.db.execute(
+                    "SELECT key,value FROM settings ORDER BY key")
+            ],
+            before_settings,
+        )
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
+
     async def test_commands_are_anchored_and_settings_reload(self):
         for phrase in (
             "quiet for a bit", "be quiet", "shh", "hush",
@@ -372,6 +404,22 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.companion.set(snooze_minutes=True)
 
+    async def test_test_mode_settings_reload_from_config_defaults(self):
+        companion = self.make_companion(cfg={
+            "companion": {
+                "mode": "normal",
+                "quiet_hours": "22:00-08:00",
+                "test_mode": False,
+            }
+        })
+        companion.set(test_mode=True)
+        companion.set(mode="company", quiet_hours="")
+
+        companion.set(test_mode=False)
+
+        self.assertEqual(companion.mode, "normal")
+        self.assertEqual(companion.quiet_hours, "22:00-08:00")
+
     async def test_pending_delivery_dismissal_expiry_and_new_user_turn(self):
         project_id = self.state.create_project("Desk", "Organize the desk.")
         self.companion.event("project_opened", project_id=project_id)
@@ -403,6 +451,28 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.companion.user_turn()
         self.assertIsNone(self.companion.pending)
         self.assertFalse(self.companion.take(replaced["id"], delivered=True))
+
+    async def test_snooze_drops_pending_companion_remark(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+
+        self.assertIsNotNone(remark)
+        self.companion.command("quiet for a bit")
+
+        self.assertIsNone(self.companion.status()["pending"])
+        self.assertFalse(self.companion.take(remark["id"], delivered=True))
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
+
+    async def test_quiet_mode_drops_pending_companion_remark(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+
+        self.assertIsNotNone(remark)
+        self.companion.command("quiet mode")
+
+        self.assertIsNone(self.companion.status()["pending"])
+        self.assertFalse(self.companion.take(remark["id"], delivered=True))
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
 
 
 class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
@@ -490,6 +560,19 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.core.companion.pending)
 
     async def test_task_finished_event_is_emitted_without_dispatching(self):
+        spoken = Task(capability="speech.synthesize", prompt="say the remark")
+        self.core.state.enqueue(spoken)
+        self.core.state.finish(spoken.id, "ok", summary="spoken")
+        screen = Task(capability="screen.grab", prompt="look at screen")
+        self.core.state.enqueue(screen)
+        self.core.state.finish(screen.id, "ok", summary="captured")
+
+        await self.core._tick()
+
+        self.assertIsNone(self.core.companion._event)
+        self.assertIn(spoken.id, self.core._companion_seen_finished_ids)
+        self.assertIn(screen.id, self.core._companion_seen_finished_ids)
+
         task = Task(capability="code.write", prompt="write a test")
         self.core.state.enqueue(task)
         self.core.state.finish(task.id, "ok", summary="done")
