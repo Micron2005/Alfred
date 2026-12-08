@@ -126,6 +126,12 @@ CREATE TABLE IF NOT EXISTS followups (
     mentioned_at REAL,
     asked_at REAL);
 
+CREATE TABLE IF NOT EXISTS cat_handoffs (
+    id TEXT PRIMARY KEY, project_id TEXT, question TEXT NOT NULL,
+    context TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+    reply TEXT, sources TEXT NOT NULL DEFAULT '[]',
+    created_at REAL, answered_at REAL, decision_id INTEGER);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_notices_undelivered ON notices(delivered_at);
 """
@@ -156,6 +162,17 @@ def _decode_experience(row: sqlite3.Row | dict) -> dict:
     except (TypeError, json.JSONDecodeError):
         lessons = []
     item["lessons"] = lessons if isinstance(lessons, list) else []
+    return item
+
+
+def _decode_cat_handoff(row: sqlite3.Row | dict) -> dict:
+    item = dict(row)
+    for key in ("context", "sources"):
+        try:
+            value = json.loads(item.get(key) or "[]")
+        except (TypeError, json.JSONDecodeError):
+            value = []
+        item[key] = value if isinstance(value, list) else []
     return item
 
 
@@ -347,6 +364,50 @@ class State:
             sql += " AND project_id=?"
             params = (project_id,)
         return [dict(r) for r in self.db.execute(sql + " ORDER BY blocking DESC, asked_at", params)]
+
+    # ---- C.A.T. handoffs -------------------------------------------------
+
+    def create_cat_handoff(self, handoff_id: str, project_id: str | None,
+                           question: str, context: list[dict]) -> dict:
+        created_at = time.time()
+        self._write(
+            "INSERT INTO cat_handoffs "
+            "(id,project_id,question,context,status,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (handoff_id, project_id, question, json.dumps(context),
+             "pending", created_at),
+        )
+        return self.cat_handoff(handoff_id)
+
+    def cat_handoff(self, handoff_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM cat_handoffs WHERE id=?", (handoff_id,),
+        ).fetchone()
+        return _decode_cat_handoff(row) if row else None
+
+    def cat_handoffs(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM cat_handoffs ORDER BY created_at DESC",
+        ).fetchall()
+        return [_decode_cat_handoff(row) for row in rows]
+
+    def update_cat_handoff(self, handoff_id: str, **fields) -> bool:
+        columns = {
+            "question", "context", "status", "reply", "sources",
+            "answered_at", "decision_id",
+        }
+        if not fields or fields.keys() - columns:
+            raise ValueError("unsupported C.A.T. handoff fields")
+        values = {
+            key: json.dumps(value) if key in {"context", "sources"} else value
+            for key, value in fields.items()
+        }
+        assignments = ", ".join(f"{key}=?" for key in values)
+        cur = self._write(
+            f"UPDATE cat_handoffs SET {assignments} WHERE id=?",
+            (*values.values(), handoff_id),
+        )
+        return cur.rowcount > 0
 
     def answer(self, question_id: int, answer: str) -> None:
         self._write(

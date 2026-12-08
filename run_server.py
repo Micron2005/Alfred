@@ -19,6 +19,10 @@ Endpoints:
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
+    POST /api/cat/<id>/context approve project context for a pending handoff
+    POST /api/cat/<id>/reply   import a pasted reply
+    POST /api/cat/<id>/cancel  cancel a pending handoff
+    POST /api/cat/<id>/decision save an answered handoff as a project decision
     GET  /api/memory          owner/style facts, follow-ups, experiences and procedures
     POST /api/memory/fact     correct, forget or confirm an owner/style fact
     POST /api/memory/experience edit or delete an experience
@@ -59,6 +63,7 @@ from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
+from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
@@ -454,6 +459,7 @@ class Bridge:
                 "eyes": self.alfred.sight.status(),
                 "presence": self.alfred.presence.status(),
                 "hands": self.alfred.hands.status(),
+                "cat": self.alfred.cat.list(),
                 "nodes": nodes,
                 "workers": workers,
                 "projects": self.alfred.state.active_projects(),
@@ -634,6 +640,63 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path.startswith("/api/cat/"):
+                match = _re.fullmatch(
+                    r"/api/cat/(CAT-[0-9A-Fa-f]{6})/"
+                    r"(context|reply|cancel|decision)",
+                    self.path,
+                )
+                if not match:
+                    self._json(400, {"error": "invalid C.A.T. request path"})
+                    return
+                handoff_id, action = match.groups()
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "payload must be an object"})
+                        return
+                    desk = bridge.alfred.cat
+                    if action == "context":
+                        if set(payload) - {"approved", "question"}:
+                            self._json(400, {"error": "unsupported C.A.T. context fields"})
+                            return
+                        if "question" in payload and not isinstance(
+                            payload["question"], str
+                        ):
+                            self._json(400, {"error": "question must be a string"})
+                            return
+                        desk.set_context(
+                            handoff_id, payload.get("approved"),
+                            payload.get("question"),
+                        )
+                    elif action == "reply":
+                        if set(payload) != {"text"} or not isinstance(
+                            payload.get("text"), str
+                        ):
+                            self._json(400, {"error": "text must be a string"})
+                            return
+                        desk.import_reply(handoff_id, payload["text"])
+                    elif action == "cancel":
+                        if payload:
+                            self._json(400, {"error": "cancel payload must be empty"})
+                            return
+                        desk.cancel(handoff_id)
+                    else:
+                        if set(payload) != {"decision"} or not isinstance(
+                            payload.get("decision"), str
+                        ):
+                            self._json(400, {"error": "decision must be a string"})
+                            return
+                        desk.save_decision(handoff_id, payload["decision"])
+                    self._json(200, {"cat": desk.list()})
+                except CatError as exc:
+                    self._json(400, {"error": str(exc)})
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path in ("/api/spell", "/api/spell/word"):
                 from alfred import spell
                 try:

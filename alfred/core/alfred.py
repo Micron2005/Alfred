@@ -31,6 +31,7 @@ from alfred.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert, _new_id,
 )
 from alfred.core import enrollment, planner, scheduler
+from alfred.core.cat import CatDesk
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
@@ -123,6 +124,7 @@ class Alfred:
         self._talking = False   # a reply is being composed; the eyes hold still
         self._asked_at = 0.0    # when the message being answered arrived
         self.sight = Sight(cfg, self.state, busy=lambda: self._talking)
+        self.cat = CatDesk(self.state)
         self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
         self.hands = Hands(self.local_worker_id)
@@ -869,6 +871,10 @@ class Alfred:
                 self._remember(
                     message, reply, pending, reroute_project_id, via=via)
                 return reply
+            cat_reply = self.cat.command(message, project_id or self.active_project)
+            if cat_reply is not None:
+                self._remember(message, cat_reply, pending, project_id, via=via)
+                return cat_reply
             sight_reply = self.sight.command(message)
             if sight_reply and not self.sight.open:
                 self.presence.set_camera(False)
