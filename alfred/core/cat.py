@@ -254,5 +254,7 @@ class CatDesk:
             )
         ]
         rows.sort(key=lambda row: (
-            row["status"] != "pending", -float(row["created_at"] or 0)))
+            row["status"] != "pending",
+            -float(row["answered_at"] or row["created_at"] or 0),
+        ))
         return [self._view(row) for row in rows[:max(0, int(limit))]]

@@ -194,6 +194,25 @@ class ManualTransportTests(unittest.TestCase):
             state.db.close()
             temp_dir.cleanup()
 
+    def test_newly_answered_old_request_stays_in_default_list(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        state = State(str(Path(temp_dir.name) / "state.db"))
+        try:
+            desk = CatDesk(state)
+            requests = [
+                desk.ask(f"Question {index}?", None)
+                for index in range(21)
+            ]
+            for handoff in requests[1:]:
+                desk.cancel(handoff["id"])
+            desk.import_reply(requests[0]["id"], "The late answer.")
+
+            listed = desk.list()
+            self.assertEqual(listed[0]["id"], requests[0]["id"])
+        finally:
+            state.db.close()
+            temp_dir.cleanup()
+
     def test_imported_reply_is_data_not_a_command_or_memory(self):
         temp_dir = tempfile.TemporaryDirectory()
         core = make_core(temp_dir.name)
