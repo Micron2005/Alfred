@@ -71,6 +71,17 @@ class ManualTransportTests(unittest.TestCase):
             state.db.close()
             temp_dir.cleanup()
 
+    def test_overlong_command_returns_limit_without_creating_a_row(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        state = State(str(Path(temp_dir.name) / "state.db"))
+        try:
+            reply = CatDesk(state).command("ask cat " + "x" * 2001, None)
+            self.assertEqual(reply, "The question must be 1–2,000 characters.")
+            self.assertEqual(state.cat_handoffs(), [])
+        finally:
+            state.db.close()
+            temp_dir.cleanup()
+
     def test_context_is_project_only_and_requires_owner_approval(self):
         temp_dir = tempfile.TemporaryDirectory()
         state = State(str(Path(temp_dir.name) / "state.db"))

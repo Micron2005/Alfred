@@ -164,7 +164,10 @@ class CatDesk:
         question = match.group("question").strip()
         if not question:
             return "What should I ask C.A.T.?"
-        handoff = self.ask(question, project_id)
+        try:
+            handoff = self.ask(question, project_id)
+        except CatError as exc:
+            return str(exc)
         return (
             f"I wrote request {handoff['id']} for C.A.T. Open More → Ask C.A.T. "
             "to choose what project context to share, copy it to her, then paste "
