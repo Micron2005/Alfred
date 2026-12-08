@@ -907,6 +907,8 @@
     const id = card.dataset.catId;
     const approved = [...card.querySelectorAll("[data-cat-context]:checked")]
       .map((input) => Number(input.dataset.catContext));
+    const copyButton = card.querySelector('[data-cat-action="copy"]');
+    if (copyButton) copyButton.disabled = true;
     try {
       const result = await api(`/api/cat/${encodeURIComponent(id)}/context`, {
         method: "POST", body: {approved},
@@ -914,6 +916,7 @@
       applyCatList(result.cat);
     } catch (err) {
       checkbox.checked = !checkbox.checked;
+      if (copyButton) copyButton.disabled = false;
       catError(card, err.message);
     }
   });
