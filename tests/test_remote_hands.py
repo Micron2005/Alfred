@@ -517,6 +517,8 @@ class ScreenQuestionRoutingTests(unittest.TestCase):
             "what's on work's screen?",
             "what's on the work computer's screen",
             "what's on work",
+            "Using work, read the error on the screen",
+            "with the work computer, what's on screen",
         ):
             with self.subTest(message=message):
                 self.assertFalse(self.core._asks_about_own_screen(message))

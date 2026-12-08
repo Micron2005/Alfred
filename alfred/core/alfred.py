@@ -1622,7 +1622,7 @@ class Alfred:
                 continue
             escaped = re.escape(name)
             machine_reference = (
-                rf"\b(?:on|from|of)\s+(?:the\s+|my\s+)?{escaped}\b"
+                rf"\b(?:on|using|with|from|of)\s+(?:the\s+|my\s+)?{escaped}\b"
                 rf"|\b{escaped}(?:['’]s\b|\s+(?:screen|computer|laptop|pc|machine)\b)"
             )
             if re.search(machine_reference, message, re.IGNORECASE):
