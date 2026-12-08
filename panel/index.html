@@ -343,7 +343,8 @@
       <div class="row"><span class="hint" style="flex:1">Light or dark window.</span><button class="btn" id="themebtn">Switch to light</button></div></div>
     <div class="sec"><h3>Lock</h3>
       <div class="row"><input type="password" id="newpw" placeholder="new password (blank = no lock)" style="flex:1">
-        <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div></div>
+        <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div>
+      <div class="hint" id="lockmsg"></div></div>
   </div></section>
 </main>
 </div>
@@ -749,13 +750,13 @@
     try {
       const r = await api("/api/setlock", {method: "POST", body: {password: $("newpw").value}});
       $("newpw").value = "";
-      note(r.locked ? "Lock set. The page will ask for the password from now on." : "Lock removed.");
-    } catch (err) { note(err.message, "err"); }
+      $("lockmsg").textContent = r.locked ? "Lock set. The page will ask for the password from now on." : "Lock removed.";
+    } catch (err) { $("lockmsg").textContent = err.message; }
   };
   $("logout").onclick = async () => {
     await fetch("/api/logout", {method: "POST"});
     const h = await fetch("/api/health").then((r) => r.json()).catch(() => ({}));
-    if (h.locked) showLogin(true); else note("There's no password set, so there's nothing to lock. Set one first.");
+    if (h.locked) showLogin(true); else $("lockmsg").textContent = "There's no password set, so there's nothing to lock. Set one first.";
   };
 
   // ---- machines ----
