@@ -280,6 +280,17 @@ class AlfredCatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(handoffs[0]["id"], reply)
         self.assertEqual(handoffs[0]["status"], "pending")
 
+    async def test_cat_command_leaves_undelivered_notice_untouched(self):
+        self.core.state.notice("watch", "Finished watching a film.")
+        notice_id = self.core.state.undelivered()[0]["id"]
+
+        await self.core.converse("ask cat X")
+
+        self.assertEqual(
+            [notice["id"] for notice in self.core.state.undelivered()],
+            [notice_id],
+        )
+
     async def test_pending_request_does_not_block_normal_conversation(self):
         handoff = self.core.cat.ask("A question for C.A.T.", None)
         with (
