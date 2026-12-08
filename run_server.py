@@ -1009,22 +1009,44 @@ def make_handler(bridge: Bridge):
                     self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/hands/drive":
-                # "Let Alfred drive for N minutes": ui.act runs without a card
-                # until the clock runs out or STOP is pressed.
+                # A missing duration keeps the panel's default; JSON null
+                # creates an unlimited grant.
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     payload = json.loads(self.rfile.read(length) or b"{}")
-                    minutes = float(payload.get("minutes", hands_core.DEFAULT_MINUTES))
-                    self._json(200, bridge.alfred.hands.grant(minutes))
+                    if not isinstance(payload, dict):
+                        raise ValueError("payload must be an object")
+                    minutes = payload.get("minutes", hands_core.DEFAULT_MINUTES)
+                    if minutes is not None:
+                        minutes = float(minutes)
+                    machine = payload.get("machine")
+                    if machine is not None and not isinstance(machine, str):
+                        raise ValueError("machine must be a string")
+                    self._json(200, bridge.alfred.hands.grant(minutes, machine))
                 except (ValueError, TypeError) as exc:
-                    self._json(400, {"error": f"minutes must be a number: {exc}"})
+                    self._json(400, {"error": f"minutes must be a number or null: {exc}"})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/hands/stop":
                 # The kill switch. Written from this thread on purpose: it must
                 # land even while the event loop is busy driving.
-                self._json(200, bridge.alfred.hands.stop())
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        raise ValueError("payload must be an object")
+                    machine = payload.get("machine")
+                    if machine is not None:
+                        if not isinstance(machine, str) or not machine.strip():
+                            raise ValueError("machine must be a string")
+                        self._json(200, bridge.alfred.hands.revoke(machine.strip()))
+                    else:
+                        self._json(200, bridge.alfred.hands.stop())
+                except (ValueError, TypeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/bridge":
                 # WSL only: ask Windows (one UAC prompt) to forward the bus

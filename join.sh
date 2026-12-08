@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run this on a laptop or any other machine: it finds the desktop on the
 # network by itself and appears in Alfred's page as a new machine. Give it a
-# job there. Usage: ./join.sh [nats://HOST:4222] [PASSWORD]
+# job there. Usage: ./join.sh [nats://HOST:4222] [PASSWORD] [hands]
 # To have it start on boot instead, run ./install.sh worker once.
 cd "$(dirname "$0")"
 bus_args=()
@@ -16,4 +16,8 @@ elif [[ ! -f "$HOME/.alfred/bus_token" ]]; then
     printf '\n'
     token_args=(--token "$ALFRED_BUS_TOKEN")
 fi
-exec python3 run_node.py "${bus_args[@]}" "${token_args[@]}"
+hands_args=()
+if [[ "${3:-}" == "hands" ]]; then
+    hands_args=(--hands)
+fi
+exec python3 run_node.py "${bus_args[@]}" "${token_args[@]}" "${hands_args[@]}"

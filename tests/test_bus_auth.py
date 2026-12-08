@@ -101,7 +101,9 @@ class HostedBusTests(unittest.IsolatedAsyncioTestCase):
             conf_path = Path(argv[argv.index("-c") + 1])
             self.assertEqual(conf_path, data_dir / "server.conf")
             self.assertNotIn(TEST_TOKEN, " ".join(argv))
-            self.assertIn(TEST_TOKEN, conf_path.read_text(encoding="utf-8"))
+            server_conf = conf_path.read_text(encoding="utf-8")
+            self.assertIn(TEST_TOKEN, server_conf)
+            self.assertIn("max_payload: 8388608", server_conf)
             self.assertEqual(stat.S_IMODE(conf_path.stat().st_mode), 0o600)
 
     async def test_existing_open_bus_is_flagged_and_warned_about(self):
@@ -203,6 +205,17 @@ class WorkerTokenCLITests(unittest.IsolatedAsyncioTestCase):
             await run_node.main()
         self.assertEqual(self.token_file.read_text(encoding="utf-8"), TEST_TOKEN)
 
+    async def test_run_node_hands_flag_is_carried_into_worker_config(self):
+        with (
+            patch("sys.argv", ["run_node.py", "--hands"]),
+            patch.object(run_node, "load", return_value=self.cfg),
+            patch.object(run_node, "resolve_url", new_callable=AsyncMock),
+            patch.object(run_node, "WorkerRuntime") as runtime,
+        ):
+            runtime.return_value.run = AsyncMock()
+            await run_node.main()
+        self.assertTrue(self.cfg["worker"]["hands_opt_in"])
+
     async def test_run_worker_saves_command_line_token(self):
         with (
             patch("sys.argv", [
@@ -216,6 +229,19 @@ class WorkerTokenCLITests(unittest.IsolatedAsyncioTestCase):
             runtime.return_value.run = AsyncMock()
             await run_worker.main()
         self.assertEqual(self.token_file.read_text(encoding="utf-8"), TEST_TOKEN)
+
+    async def test_run_worker_hands_flag_is_carried_into_worker_config(self):
+        with (
+            patch("sys.argv", [
+                "run_worker.py", "--config", "worker.toml", "--hands",
+            ]),
+            patch.object(run_worker, "load", return_value=self.cfg),
+            patch.object(run_worker, "resolve_url", new_callable=AsyncMock),
+            patch.object(run_worker, "WorkerRuntime") as runtime,
+        ):
+            runtime.return_value.run = AsyncMock()
+            await run_worker.main()
+        self.assertTrue(self.cfg["worker"]["hands_opt_in"])
 
 
 class BeaconTokenTests(unittest.IsolatedAsyncioTestCase):

@@ -30,12 +30,16 @@ async def main() -> None:
                     help="nats://HOST:4222 or 'auto'; overrides [bus] in the config")
     ap.add_argument("--token", default=None,
                     help="machine-network password from Alfred's page")
+    ap.add_argument("--hands", action="store_true",
+                    help="allow this machine to offer Alfred's screen and hands")
     args = ap.parse_args()
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(name)-18s %(levelname)-7s %(message)s"
     )
     cfg = load(args.config)
+    if args.hands:
+        cfg["worker"]["hands_opt_in"] = True
     if args.bus:
         cfg["bus"]["kind"] = "nats"
         cfg["bus"]["url"] = args.bus

@@ -1,10 +1,11 @@
 import asyncio
+import copy
 import unittest
 from unittest.mock import patch
 
 from alfred.bus.local import LocalBus
 from alfred.config import DEFAULTS
-from alfred.contracts import NodeProfile, Task, TaskResult
+from alfred.contracts import Assignment, NodeProfile, Task, TaskResult
 from alfred.worker import handlers
 from alfred.worker import runtime
 
@@ -96,3 +97,41 @@ class WorkerLongConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     await worker_task
                 except asyncio.CancelledError:
                     pass
+
+
+class WorkerHandsOptInTests(unittest.TestCase):
+    HANDS_CAPS = {"ui.windows", "ui.act", "screen.grab"}
+
+    def worker(self, *, hands, capabilities):
+        cfg = copy.deepcopy(DEFAULTS)
+        cfg["worker"]["id"] = "work"
+        cfg["worker"]["capabilities"] = capabilities
+        cfg["worker"]["hands_opt_in"] = hands
+        profile = NodeProfile(node_id="work-node", hostname="work")
+        with (
+            patch.dict(handlers._REGISTRY, {"code.test": lambda *_args: None}),
+            patch.object(runtime, "probe", return_value=profile),
+        ):
+            return runtime.WorkerRuntime(LocalBus(), cfg)
+
+    def test_opt_in_adds_hands_after_explicit_capability_resolution(self):
+        worker = self.worker(hands=True, capabilities=["code.test"])
+        self.assertTrue(self.HANDS_CAPS.issubset(worker.capabilities))
+        self.assertIn("code.test", worker.capabilities)
+
+    def test_opt_in_adds_hands_after_enrollment_assignment(self):
+        worker = self.worker(hands=True, capabilities=[])
+        self.assertTrue(worker.enrolling)
+        worker._adopt(Assignment(
+            node_id="work-node", name="work", capabilities=["code.test"],
+        ))
+        self.assertTrue(self.HANDS_CAPS.issubset(worker.capabilities))
+
+    def test_hands_capabilities_are_absent_without_opt_in(self):
+        explicit = self.worker(hands=False, capabilities=["code.test"])
+        enrolling = self.worker(hands=False, capabilities=[])
+        enrolling._adopt(Assignment(
+            node_id="work-node", name="work", capabilities=["code.test"],
+        ))
+        self.assertTrue(self.HANDS_CAPS.isdisjoint(explicit.capabilities))
+        self.assertTrue(self.HANDS_CAPS.isdisjoint(enrolling.capabilities))

@@ -134,6 +134,7 @@ async def ensure_server(cfg: dict) -> str | None:
     fd = os.open(conf_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as conf_file:
         conf_file.write(
+            "max_payload: 8388608\n"
             "authorization {\n"
             f"  token: {json.dumps(token)}\n"
             "}\n"

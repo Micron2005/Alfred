@@ -156,3 +156,18 @@ async def screen_view(task: Task, cfg: dict) -> TaskResult:
                 f"ollama pull {_vision_model(cfg)}",
             )
     return ok(task, summary=answer, data={"model": _vision_model(cfg), "source": "screen"})
+
+
+@handler("screen.grab")
+async def screen_grab(task: Task, _cfg: dict) -> TaskResult:
+    """Capture this machine's screen for the brain to inspect."""
+    with tempfile.TemporaryDirectory() as td:
+        shot = Path(td) / "screen.png"
+        grabbed, note = await capture(shot)
+        if not grabbed:
+            return fail(task, note)
+        image_b64 = base64.b64encode(shot.read_bytes()).decode()
+    return ok(
+        task, summary="screen captured",
+        data={"image_b64": image_b64, "mime": "image/png"},
+    )

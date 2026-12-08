@@ -39,6 +39,7 @@ from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
 from alfred.speech_text import split_spoken
 from alfred.worker.handlers import registered_capabilities
+from alfred.worker.handlers.screen import VISION_SYSTEM
 
 log = logging.getLogger("alfred.core")
 
@@ -124,7 +125,7 @@ class Alfred:
         self.sight = Sight(cfg, self.state, busy=lambda: self._talking)
         self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
-        self.hands = Hands()
+        self.hands = Hands(self.local_worker_id)
 
     # ---- dispatch --------------------------------------------------------
 
@@ -132,19 +133,22 @@ class Alfred:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
-        # OS changes and touches on the local machine never run on Alfred's
+        # OS changes and touches on a machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
-        # /approve) is what dispatches them. The one exception is a standing
-        # "drive for N minutes" grant on the hands, and STOP ends that.
+        # /approve) is what dispatches them. A machine-scoped hands grant is
+        # the exception for ui.act, and STOP ends all grants.
         granted = False
         if task.capability in GATED and not task.inputs.get("_approved"):
             description = describe_gated(task)
+            machine = task.target or self.local_worker_id
+            if machine.casefold() != self.local_worker_id.casefold():
+                description = f"On {machine}: {description}"
             if task.capability == "ui.act" and self.hands.stopped_since(self._asked_at):
                 return TaskResult(
                     task_id=task.id, worker_id="owner-stop", status="rejected",
                     error=f"'{description}' not done: the owner pressed STOP",
                 )
-            if task.capability == "ui.act" and self.hands.driving:
+            if task.capability == "ui.act" and self.hands.driving_on(machine):
                 task.inputs["_approved"] = True
                 task.inputs["_granted"] = True
                 granted = True
@@ -158,9 +162,11 @@ class Alfred:
                 )
         if granted:
             result = await self._dispatch_now(task)
-            self.hands.record(description, hands_outcome(result), result.ok)
+            self.hands.record(
+                description, hands_outcome(result), result.ok, machine=machine)
             outcome = result.summary if result.ok else f"failed: {result.error}"
-            self.state.notice("hands", f"Hands (driving): {outcome}", task.project_id)
+            self.state.notice(
+                "hands", f"Hands (driving on {machine}): {outcome}", task.project_id)
             return result
         return await self._dispatch_now(task)
 
@@ -191,6 +197,34 @@ class Alfred:
                     fallback_announced = True
 
             if result is not None:
+                if task.capability == "screen.grab":
+                    image_b64 = result.data.pop("image_b64", None)
+                    if result.ok:
+                        machine = task.target or result.worker_id or "remote machine"
+                        if not image_b64:
+                            result.summary = (
+                                f"{machine}'s screen picture arrived without an image."
+                            )
+                            result.error = "screen capture result had no image"
+                        else:
+                            question = (
+                                task.inputs.get("question") or task.prompt
+                                or "What is on this screen? Describe what is visible."
+                            )
+                            try:
+                                description = await llm.complete(
+                                    f"{question}\n\nBe specific and concrete. Under 200 words.",
+                                    self.cfg, system=VISION_SYSTEM,
+                                    images=[image_b64],
+                                    model=llm.vision_model(self.cfg), timeout=180,
+                                )
+                                result.summary = f"{machine}'s screen: {description}"
+                            except Exception as exc:
+                                result.summary = (
+                                    f"{machine}'s screen picture arrived, but the vision "
+                                    f"model failed: {exc}"
+                                )
+                                result.error = f"vision model failed: {exc}"
                 self.state.finish(task.id, result.status, result.summary, result.error or "")
                 for uri in result.artifacts:
                     self.state.add_artifact(task.project_id or "", task.id, uri)
@@ -380,6 +414,43 @@ class Alfred:
         if self.local_worker_id.casefold() != "desktop":
             names.setdefault("desktop", ("desktop", "desktop"))
         return names
+
+    def _hands_resolver(self):
+        names = self._known_machines()
+
+        def resolve(name: str) -> str | None:
+            match = names.get(name.casefold())
+            return match[0] if match else None
+
+        resolve.known_names = sorted(
+            {display for _, display in names.values()}, key=str.casefold)
+        return resolve
+
+    async def _hands_command_reply(self, message: str) -> str | None:
+        reply = self.hands.command(message, self._hands_resolver())
+        command = self.hands.last_command
+        if not reply or not command or command[0] != "grant":
+            return reply
+        machine = command[1]
+        if machine is None or machine.casefold() == self.local_worker_id.casefold():
+            return reply
+        try:
+            workers = await self.bus.workers()
+        except Exception:
+            workers = []
+        joined = any(
+            "ui.act" in worker.capabilities
+            and machine.casefold() in {
+                worker.worker_id.casefold(),
+                (worker.node_id or "").casefold(),
+            }
+            for worker in workers
+        )
+        if not joined:
+            reply += (
+                f" {machine} hasn't joined with hands yet: run join-hands.bat on it."
+            )
+        return reply
 
     def _machine_name_pattern(self, names: dict[str, tuple[str, str]]) -> str:
         return "|".join(
@@ -807,8 +878,9 @@ class Alfred:
             switched = (
                 sight_reply or self.presence.command(message)
                 or self.memory.command(message, last_reply=last_reply)
-                or self.hands.command(message)
             )
+            if not switched:
+                switched = await self._hands_command_reply(message)
             if switched:
                 self._remember(message, switched, [], project_id, via=via)
                 return switched
@@ -1937,8 +2009,15 @@ class Alfred:
         self.state.set_setting(details_key, "")
         outcome = result.summary if result.ok else f"failed: {result.error}"
         if task.capability == "ui.act":
-            self.hands.record(row["description"], hands_outcome(result), result.ok)
-            self.state.notice("hands", f"Hands #{action_id}: {outcome}", row["project_id"])
+            machine = task.target or self.local_worker_id
+            self.hands.record(
+                row["description"], hands_outcome(result), result.ok,
+                machine=machine,
+            )
+            self.state.notice(
+                "hands", f"Hands #{action_id} on {machine}: {outcome}",
+                row["project_id"],
+            )
         else:
             self.state.notice("os_change", f"Change #{action_id}: {outcome}", row["project_id"])
         return outcome
