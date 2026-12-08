@@ -435,8 +435,11 @@ class Companion:
                     return None
                 kind = self._pick_kind(event)
                 prompt = self._prompt(event, kind, now)
+                test = self.test_mode
                 generated = await self.llm_complete(
                     prompt, self.cfg, system=self.persona, timeout=120)
+                if self.test_mode != test:
+                    return None
                 text = self._clean(generated)
                 generated_at = self.clock()
                 if text is None:
@@ -452,7 +455,7 @@ class Companion:
                     "text": text,
                     "event": dict(event),
                     "created_at": generated_at,
-                    "test": self.test_mode,
+                    "test": test,
                 }
                 self.pending = pending
                 self.last_at = generated_at

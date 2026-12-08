@@ -322,6 +322,38 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(after, before)
 
+    async def test_test_mode_change_during_generation_does_not_store_remark(self):
+        self.companion.set(test_mode=True)
+        self.companion.event("test")
+        self.companion.last_at = self.clock() - 3600
+        self.companion.recent = ["Earlier remark."]
+        self.companion._daily_times = [self.clock() - 3600]
+        event = self.companion._event
+        before_settings = [
+            tuple(row) for row in self.state.db.execute(
+                "SELECT key,value FROM settings ORDER BY key")
+        ]
+        before_recent = list(self.companion.recent)
+        before_daily_times = list(self.companion._daily_times)
+        before_last_at = self.companion.last_at
+        self.llm.callback = lambda: setattr(self.companion, "test_mode", False)
+
+        self.assertIsNone(await self.companion.maybe_remark())
+
+        self.assertIsNone(self.companion.pending)
+        self.assertIs(self.companion._event, event)
+        self.assertEqual(self.companion.last_at, before_last_at)
+        self.assertEqual(self.companion.recent, before_recent)
+        self.assertEqual(self.companion._daily_times, before_daily_times)
+        self.assertEqual(
+            [
+                tuple(row) for row in self.state.db.execute(
+                    "SELECT key,value FROM settings ORDER BY key")
+            ],
+            before_settings,
+        )
+        self.assertEqual(self.state.count_turns("Alfred"), 0)
+
     async def test_commands_are_anchored_and_settings_reload(self):
         for phrase in (
             "quiet for a bit", "be quiet", "shh", "hush",
