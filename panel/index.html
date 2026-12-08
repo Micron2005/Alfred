@@ -627,7 +627,7 @@
       const item = {name: f.name || "pasted.png", url: URL.createObjectURL(f), path: null};
       attached.push(item); renderAttach();
       try {
-        const res = await fetch("/api/upload", {method: "POST", headers: {"X-Filename": item.name, "Content-Type": f.type}, body: f});
+        const res = await fetch("/api/upload", {method: "POST", headers: {"X-Filename": `${Date.now().toString(36)}${attached.length}_${item.name.replace(/[^A-Za-z0-9._-]/g, "_")}`, "Content-Type": f.type}, body: f});
         if (res.status === 401) { showLogin(true); throw new Error("locked"); }
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || res.statusText);
