@@ -19,6 +19,7 @@ Endpoints:
     GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
+    GET  /api/workshop        active projects with decisions, questions and recent work
     POST /api/cat/<id>/context approve project context for a pending handoff
     POST /api/cat/<id>/reply   import a pasted reply
     POST /api/cat/<id>/cancel  cancel a pending handoff
@@ -521,6 +522,34 @@ def make_handler(bridge: Bridge):
                 self._json(200, {
                     "turns": bridge.alfred.state.recent_turns_at(
                         bridge.default_project, limit=40),
+                })
+            elif self.path == "/api/workshop":
+                state = bridge.alfred.state
+                projects = []
+                for project in state.active_projects():
+                    project_id = project["id"]
+                    item = dict(project)
+                    item["decisions"] = [
+                        {
+                            key: decision[key]
+                            for key in ("id", "decision", "rationale", "made_at")
+                        }
+                        for decision in state.standing_decisions(project_id)[-8:]
+                    ]
+                    item["questions"] = [
+                        {
+                            key: question[key]
+                            for key in ("id", "question", "blocking", "asked_at")
+                        }
+                        for question in state.open_questions(project_id)
+                    ]
+                    item["steps"] = state.project_steps(project_id, 10)
+                    item["tasks"] = state.recent_tasks(project_id, 10)
+                    projects.append(item)
+                self._json(200, {
+                    "current": bridge.default_project or None,
+                    "projects": projects,
+                    "tasks": state.recent_tasks(None, 20),
                 })
             elif self.path == "/api/memory":
                 self._json(200, self._memory_payload())

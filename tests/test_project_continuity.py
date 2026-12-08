@@ -111,6 +111,68 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.state.project_files("missing"), [])
 
+    def test_project_steps_order_limit_filter_and_truncate(self):
+        pid = self.state.create_project("Steps")
+        other_pid = self.state.create_project("Other steps")
+        old_id = self.state.log_step(pid, "note", "old")
+        middle_id = self.state.log_step(pid, "problem", "middle")
+        newest_id = self.state.log_step(pid, "done", "x" * 600)
+        other_id = self.state.log_step(other_pid, "note", "other")
+        for step_id, created_at in (
+            (old_id, 1.0), (middle_id, 2.0),
+            (newest_id, 3.0), (other_id, 4.0),
+        ):
+            self.state.db.execute(
+                "UPDATE project_log SET created_at=? WHERE id=?",
+                (created_at, step_id),
+            )
+        self.state.db.commit()
+
+        steps = self.state.project_steps(pid, limit=2)
+        self.assertEqual([step["id"] for step in steps], [newest_id, middle_id])
+        self.assertEqual(set(steps[0]), {"id", "kind", "body", "status", "created_at"})
+        self.assertEqual(len(steps[0]["body"]), 500)
+        self.assertEqual(
+            [step["id"] for step in self.state.project_steps(other_pid)],
+            [other_id],
+        )
+
+    def test_recent_tasks_order_limit_filter_all_and_truncate(self):
+        alpha = self.state.create_project("Task alpha")
+        beta = self.state.create_project("Task beta")
+        tasks = [
+            Task(capability="test.old", prompt="old task", project_id=alpha),
+            Task(capability="test.other", prompt="other task", project_id=beta),
+            Task(capability="test.new", prompt="new task", project_id=alpha),
+        ]
+        for task, created_at in zip(tasks, (1.0, 2.0, 3.0)):
+            self.state.enqueue(task)
+            self.state.finish(
+                task.id, "done", summary="s" * 350, error="e" * 350)
+            self.state.db.execute(
+                "UPDATE tasks SET created_at=? WHERE id=?",
+                (created_at, task.id),
+            )
+        self.state.db.commit()
+
+        alpha_tasks = self.state.recent_tasks(alpha, limit=1)
+        self.assertEqual([task["id"] for task in alpha_tasks], [tasks[2].id])
+        all_tasks = self.state.recent_tasks(None)
+        self.assertEqual(
+            [task["id"] for task in all_tasks],
+            [tasks[2].id, tasks[1].id, tasks[0].id],
+        )
+        self.assertEqual(
+            [task["id"] for task in self.state.recent_tasks(None, limit=2)],
+            [tasks[2].id, tasks[1].id],
+        )
+        self.assertEqual(set(all_tasks[0]), {
+            "id", "project_id", "capability", "status", "summary", "error",
+            "created_at", "finished_at",
+        })
+        self.assertEqual(len(all_tasks[0]["summary"]), 300)
+        self.assertEqual(len(all_tasks[0]["error"]), 300)
+
     def test_resume_brief_contains_project_work_and_numbered_next_steps(self):
         pid = self.state.create_project(
             "Continuity", "Ship the prototype", root=str(self.project_root))

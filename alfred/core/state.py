@@ -293,6 +293,19 @@ class State:
             result.append(item)
         return result
 
+    def project_steps(self, pid: str, limit: int = 10) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id,kind,body,status,created_at FROM project_log "
+            "WHERE project_id=? ORDER BY created_at DESC LIMIT ?",
+            (pid, limit),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["body"] = item["body"][:500]
+            result.append(item)
+        return result
+
     def project_files(self, pid: str, limit: int = 20) -> list[str]:
         project = self.project(pid)
         if not project or not project.get("root"):
@@ -435,6 +448,31 @@ class State:
             "UPDATE tasks SET status=?, summary=?, error=?, finished_at=? WHERE id=?",
             (status, summary, error, time.time(), task_id),
         )
+
+    def recent_tasks(self, project_id: str | None = None,
+                     limit: int = 20) -> list[dict]:
+        columns = (
+            "id,project_id,capability,status,summary,error,created_at,finished_at"
+        )
+        if project_id is None:
+            rows = self.db.execute(
+                f"SELECT {columns} FROM tasks ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                f"SELECT {columns} FROM tasks WHERE project_id=? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            for field in ("summary", "error"):
+                if item[field] is not None:
+                    item[field] = item[field][:300]
+            result.append(item)
+        return result
 
     def expired_leases(self) -> list[dict]:
         """Tasks whose worker went quiet. A closed laptop lid looks exactly
