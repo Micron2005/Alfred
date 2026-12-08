@@ -203,14 +203,13 @@ class NatsBus(Bus):
         # come back as itself, not as an unknown device needing re-enrollment.
         self._assign_kv = await _bucket(ASSIGN_BUCKET)
 
-        async def _on_result(msg) -> None:
-            result = TaskResult.from_json(msg.data)
-            loop = asyncio.get_running_loop()
-            fut = self._results.setdefault(result.task_id, loop.create_future())
-            if not fut.done():
-                fut.set_result(result)
+        await self._nc.subscribe(f"{RESULT_SUBJECT}.*", cb=self._on_result)
 
-        await self._nc.subscribe(f"{RESULT_SUBJECT}.*", cb=_on_result)
+    async def _on_result(self, msg) -> None:
+        result = TaskResult.from_json(msg.data)
+        fut = self._results.get(result.task_id)
+        if fut is not None and not fut.done():
+            fut.set_result(result)
 
     async def close(self) -> None:
         if self._nc is not None:
