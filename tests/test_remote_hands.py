@@ -402,7 +402,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
             complete.await_args.kwargs["model"], "local-vision")
         self.assertTrue(complete.await_args.args[0].startswith("Read the error message"))
 
-    async def test_brain_keeps_ok_status_but_records_vision_failure(self):
+    async def test_brain_marks_vision_failure_as_error(self):
         temp_dir = tempfile.TemporaryDirectory()
         core = Alfred(LocalBus(), {
             "core": {
@@ -415,7 +415,10 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         })
         self.addCleanup(temp_dir.cleanup)
         self.addCleanup(core.state.db.close)
-        task = Task(capability="screen.grab", prompt="capture", target="work")
+        task = Task(
+            capability="screen.grab", prompt="capture", target="work",
+            max_retries=0,
+        )
         result = TaskResult(
             task_id=task.id, worker_id="work", status="ok",
             data={"image_b64": "cG5n", "mime": "image/png"},
@@ -428,10 +431,41 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
                   side_effect=RuntimeError("offline")),
         ):
             received = await core._dispatch_now(task)
-        self.assertEqual(received.status, "ok")
+        self.assertEqual(received.status, "error")
         self.assertIn("picture arrived, but the vision model failed", received.summary)
         self.assertIn("offline", received.error)
         self.assertNotIn("image_b64", received.data)
+
+    async def test_brain_marks_missing_image_as_error(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        core = Alfred(LocalBus(), {
+            "core": {
+                "state_db": str(Path(temp_dir.name) / "state.db"),
+                "ollama_url": "http://127.0.0.1:9",
+                "fallback_after_s": 1,
+            },
+            "worker": {"id": "zenbook"},
+            "sight": {"enabled": False},
+        })
+        self.addCleanup(temp_dir.cleanup)
+        self.addCleanup(core.state.db.close)
+        task = Task(
+            capability="screen.grab", prompt="capture", target="work",
+            max_retries=0,
+        )
+        result = TaskResult(
+            task_id=task.id, worker_id="work", status="ok",
+            data={"mime": "image/png"},
+        )
+        core.bus.submit = AsyncMock()
+        core.bus.await_result = AsyncMock(return_value=result)
+        with patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete:
+            received = await core._dispatch_now(task)
+
+        self.assertEqual(received.status, "error")
+        self.assertIn("arrived without an image", received.summary)
+        self.assertEqual(received.error, "screen capture result had no image")
+        complete.assert_not_awaited()
 
 
 class HandsApiTests(unittest.TestCase):

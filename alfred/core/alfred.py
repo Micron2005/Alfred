@@ -208,6 +208,7 @@ class Alfred:
                                 f"{machine}'s screen picture arrived without an image."
                             )
                             result.error = "screen capture result had no image"
+                            result.status = "error"
                         else:
                             question = (
                                 task.inputs.get("question") or task.prompt
@@ -227,6 +228,7 @@ class Alfred:
                                     f"model failed: {exc}"
                                 )
                                 result.error = f"vision model failed: {exc}"
+                                result.status = "error"
                 self.state.finish(task.id, result.status, result.summary, result.error or "")
                 for uri in result.artifacts:
                     self.state.add_artifact(task.project_id or "", task.id, uri)
