@@ -795,8 +795,10 @@
   let handsFree = false;
   const HANDS_FREE_END = /^(that'?s all|bye|goodbye|good night|stop listening)\b/i;
   const BUSY_STOP_PHRASE = /^\s*(?:(?:wait|please|no|hey|alfred)[\s,!.]+)*(?:(?:stop|cancel|hands off)(?:[\s,]+(?:it|that|this|now|right|there|driving|everything|all|please|alfred|what|you|you're|are|doing))*|wait)[\s.,!?]*$/i;
+  let micGen = 0;
   async function startListening(auto = false) {
     if (recording) return;
+    const gen = ++micGen;
     stopSpeaking();
     if (!navigator.mediaDevices || !window.MediaRecorder) {
       note("The microphone only works on this desktop's own page (127.0.0.1 or localhost)."); setHandsFree(false); return;
@@ -807,6 +809,7 @@
     try {
       recStream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
     } catch (err) { note("I couldn't open the microphone: " + err.message, "err"); setHandsFree(false); return; }
+    if (gen !== micGen) { recStream.getTracks().forEach((t) => t.stop()); recStream = null; return; }
     const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024;
     ac.createMediaStreamSource(recStream).connect(an);
     levelSource = () => rmsOf(an);
@@ -924,7 +927,7 @@
       : handsFree ? "Hands-free: it opens again after each reply." : "Off. It only opens while you hold Talk, or in hands-free.";
     $("pm-micstop").disabled = !on;
   }
-  function stopMic() { setHandsFree(false); if (recording) cancelListening(); }
+  function stopMic() { micGen++; setHandsFree(false); if (recording) cancelListening(); }
   $("micchip").onclick = stopMic; $("pm-micstop").onclick = stopMic;
   $("handsfree").onclick = () => {
     setHandsFree(!handsFree);
