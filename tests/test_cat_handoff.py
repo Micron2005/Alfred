@@ -62,10 +62,14 @@ class ManualTransportTests(unittest.TestCase):
         temp_dir = tempfile.TemporaryDirectory()
         state = State(str(Path(temp_dir.name) / "state.db"))
         try:
-            self.assertEqual(
-                CatDesk(state).command("ask cat", None),
-                "What should I ask C.A.T.?",
+            expected = (
+                "What should I ask C.A.T.? Say it in one go, like "
+                "“ask Cat what battery fits the ESP32”."
             )
+            desk = CatDesk(state)
+            for message in ("Ask Cat?", "ask cat"):
+                with self.subTest(message=message):
+                    self.assertEqual(desk.command(message, None), expected)
             self.assertEqual(state.cat_handoffs(), [])
         finally:
             state.db.close()

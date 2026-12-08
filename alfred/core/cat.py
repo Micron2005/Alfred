@@ -162,8 +162,11 @@ class CatDesk:
         if not match:
             return None
         question = match.group("question").strip()
-        if not question:
-            return "What should I ask C.A.T.?"
+        if not re.search(r"\w", question):
+            return (
+                "What should I ask C.A.T.? Say it in one go, like "
+                "“ask Cat what battery fits the ESP32”."
+            )
         try:
             handoff = self.ask(question, project_id)
         except CatError as exc:
