@@ -137,6 +137,16 @@
             display: flex; align-items: center; gap: 8px; }
   .sec h3 .count { color: var(--amber); }
   .sec h3 button { margin-left: auto; }
+  .cat-card { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+  .cat-question, .cat-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0; }
+  .cat-context { display: flex; align-items: flex-start; gap: 7px; margin: 6px 0; }
+  .cat-context input { width: auto; margin-top: 2px; }
+  .cat-request { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto;
+                 padding: 8px; border-radius: 8px; background: var(--bg); color: var(--dim); }
+  .cat-reply, .cat-decision { width: 100%; margin: 7px 0; }
+  .cat-error { color: var(--red); font-size: 12px; margin-top: 6px; }
+  .cat-sources { display: grid; gap: 4px; overflow-wrap: anywhere; margin: 6px 0; }
+  .cat-sources a { color: var(--brass); }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .btn { background: transparent; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 11px; font-size: 13px; color: var(--text); }
   .btn:hover:not(:disabled) { border-color: var(--brass-dim); }
@@ -249,6 +259,9 @@
   <header><b>EVERYTHING ELSE</b><button id="drawerclose" title="close">×</button></header>
   <div class="scroll">
     <div class="sec"><h3>Needs you <span class="count" id="approvals"></span></h3><div id="actions"><div class="empty">Nothing waiting.</div></div></div>
+    <div class="sec"><h3>Ask C.A.T.</h3>
+      <div class="hint">Copy a request to C.A.T., then paste her reply here. Only context you approve is shared.</div>
+      <div id="catlist"><div class="empty">No requests yet.</div></div></div>
     <div class="sec"><h3>Notes from Alfred</h3><div id="notices"><div class="empty">None.</div></div></div>
     <div class="sec">
       <h3>Hands</h3>
@@ -780,6 +793,164 @@
     box.innerHTML = notices.slice(-8).map((n) => `<div class="notice">${esc(n.body)}</div>`).join("");
   }
 
+  // ---- C.A.T. handoffs ----
+  const catCards = new Map();
+  function renderCat(requests) {
+    const box = $("catlist");
+    const items = Array.isArray(requests) ? requests : [];
+    const ids = new Set(items.map((item) => item.id));
+    for (const [id, card] of catCards) {
+      if (!ids.has(id)) { card.element.remove(); catCards.delete(id); }
+    }
+    if (!items.length) {
+      box.innerHTML = '<div class="empty">No requests yet.</div>';
+      return;
+    }
+    box.querySelector(".empty")?.remove();
+    const orderedCards = [];
+    for (const item of items) {
+      const id = String(item.id || "");
+      const context = Array.isArray(item.context) ? item.context : [];
+      const approved = context.flatMap((entry, index) =>
+        entry.approved ? [index] : []);
+      const signature = JSON.stringify([
+        item.status, item.question, approved, item.reply, item.decision_id,
+      ]);
+      const prior = catCards.get(id);
+      if (prior && prior.signature === signature) {
+        orderedCards.push(prior.element);
+        continue;
+      }
+      const replyDraft = prior?.element.querySelector(".cat-reply")?.value || "";
+      const decisionDraft = prior?.element.querySelector(".cat-decision")?.value || "";
+      const card = document.createElement("div");
+      card.className = "cat-card";
+      card.dataset.catId = id;
+      const head = `<div class="row"><span class="tag">${esc(id)}</span><span class="tag">${esc(item.status)}</span></div>
+        <div class="cat-question">${esc(item.question)}</div>`;
+      if (item.status === "pending") {
+        const checks = context.map((entry, index) => `
+          <label class="cat-context"><input type="checkbox" data-cat-context="${index}" ${entry.approved ? "checked" : ""}>
+            <span>${esc(entry.label)}: ${esc(entry.text)}</span></label>`).join("");
+        card.innerHTML = `${head}
+          <div class="cat-context-list">${checks || '<div class="hint">No project context available.</div>'}</div>
+          <pre class="cat-request">${esc(item.request_text)}</pre>
+          <div class="row"><button class="btn" data-cat-action="copy">Copy</button>
+            <button class="btn danger" data-cat-action="cancel">Cancel</button></div>
+          <textarea class="f cat-reply" rows="4" placeholder="Paste C.A.T.'s reply here">${esc(replyDraft)}</textarea>
+          <div class="row"><button class="btn primary" data-cat-action="reply">Add reply</button></div>
+          <div class="cat-error" data-cat-error></div>`;
+      } else if (item.status === "answered") {
+        const sources = (Array.isArray(item.sources) ? item.sources : [])
+          .filter((source) => {
+            if (!/^https?:\/\//i.test(source)) return false;
+            try { return ["http:", "https:"].includes(new URL(source).protocol); }
+            catch (err) { return false; }
+          })
+          .map((source) => `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">${esc(source)}</a>`)
+          .join("");
+        const decision = item.decision_id !== null
+          ? '<div class="hint">Saved as a project decision.</div>'
+          : item.project_id
+            ? `<input class="f cat-decision" placeholder="Decision to keep" value="${esc(decisionDraft)}">
+              <div class="row"><button class="btn primary" data-cat-action="decision">Save as project decision</button></div>`
+            : '<div class="hint">Not in a project, so there\'s nowhere to save a decision.</div>';
+        card.innerHTML = `${head}
+          <div class="cat-answer">${esc(item.reply)}</div>
+          ${sources ? `<div class="hint">Sources</div><div class="cat-sources">${sources}</div>` : ""}
+          <div class="row"><button class="btn" data-cat-action="speak">Read aloud</button></div>
+          ${decision}<div class="cat-error" data-cat-error></div>`;
+      } else {
+        card.innerHTML = `${head}<div class="hint">This request was cancelled.</div>`;
+      }
+      if (prior) prior.element.replaceWith(card);
+      catCards.set(id, {signature, element: card});
+      orderedCards.push(card);
+    }
+    for (let index = 0; index < orderedCards.length; index++) {
+      const card = orderedCards[index], current = box.children[index];
+      if (current !== card) box.insertBefore(card, current || null);
+    }
+  }
+  function catError(card, message) {
+    const output = card.querySelector("[data-cat-error]");
+    if (output) output.textContent = message;
+  }
+  async function copyCatRequest(card) {
+    const text = card.querySelector(".cat-request")?.textContent || "";
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch (err) {}
+    const pre = card.querySelector(".cat-request");
+    if (!pre || !document.execCommand) throw new Error("Couldn't copy the request.");
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    let copied = false;
+    try { copied = document.execCommand("copy"); }
+    finally { selection.removeAllRanges(); }
+    if (!copied) throw new Error("Couldn't copy the request.");
+  }
+  function applyCatList(items) {
+    if (status) status.cat = items;
+    renderCat(items);
+  }
+  $("catlist").addEventListener("change", async (event) => {
+    const checkbox = event.target.closest("[data-cat-context]");
+    if (!checkbox) return;
+    const card = checkbox.closest("[data-cat-id]");
+    const id = card.dataset.catId;
+    const approved = [...card.querySelectorAll("[data-cat-context]:checked")]
+      .map((input) => Number(input.dataset.catContext));
+    try {
+      const result = await api(`/api/cat/${encodeURIComponent(id)}/context`, {
+        method: "POST", body: {approved},
+      });
+      applyCatList(result.cat);
+    } catch (err) {
+      checkbox.checked = !checkbox.checked;
+      catError(card, err.message);
+    }
+  });
+  $("catlist").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-cat-action]");
+    if (!button) return;
+    const card = button.closest("[data-cat-id]");
+    const id = card.dataset.catId;
+    const action = button.dataset.catAction;
+    if (action === "speak") {
+      speak(card.querySelector(".cat-answer")?.textContent || "");
+      return;
+    }
+    if (action === "copy") {
+      try { await copyCatRequest(card); note("Copied the C.A.T. request."); }
+      catch (err) { catError(card, err.message); }
+      return;
+    }
+    let path, body = {};
+    if (action === "cancel") path = "cancel";
+    else if (action === "reply") {
+      path = "reply"; body = {text: card.querySelector(".cat-reply").value};
+    } else if (action === "decision") {
+      path = "decision"; body = {decision: card.querySelector(".cat-decision").value};
+    } else return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/cat/${encodeURIComponent(id)}/${path}`, {
+        method: "POST", body,
+      });
+      applyCatList(result.cat);
+    } catch (err) {
+      button.disabled = false;
+      catError(card, err.message);
+    }
+  });
+
   // ---- memory: inspect and correct what he remembers ----
   let memory = null, memTab = "facts";
   const KIND = {watched: "watched", mistake: "mistake", moment: "moment"};
@@ -1146,6 +1317,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
     try {
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
+      renderCat(status.cat);
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
       const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);
       const lastWatched = watched.length ? Math.max(...watched) : 0;
