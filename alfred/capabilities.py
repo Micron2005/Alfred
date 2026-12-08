@@ -153,6 +153,12 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         "owner's approval or a timed driving grant; never a terminal.",
         min_ram_gb=0.5, weight="light", owner_only=True,
     ),
+    Capability(
+        "screen.grab",
+        "Capture this machine's screen and send the picture to the brain "
+        "(no model needed here)",
+        min_ram_gb=0.5, weight="light", owner_only=True,
+    ),
 ]}
 
 WEIGHT_MIN_RAM = {"light": 0.5, "medium": 4.0, "heavy": 8.0}

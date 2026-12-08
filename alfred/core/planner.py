@@ -101,7 +101,13 @@ INPUT_HINTS = {
     ),
     "ui.windows": (
         "inputs: {} — screen size, the window in front, every open window on the "
-        "owner's desktop; run it FIRST (and again after opening something) before any ui.act"
+        "target machine's desktop; run it FIRST (and again after opening something) "
+        "before any ui.act"
+    ),
+    "screen.grab": (
+        "inputs: {\"question\": str} — see the screen of another machine that has "
+        "hands (the brain reads the picture); use it with ui.windows before ui.act "
+        "on that machine"
     ),
     "ui.act": (
         "inputs: {\"action\": one of move|click|scroll|type|key|open_app|focus_window|"

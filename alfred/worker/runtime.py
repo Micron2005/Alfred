@@ -66,6 +66,7 @@ class WorkerRuntime:
         self.cfg = cfg
         wcfg = cfg["worker"]
         self.worker_id: str = wcfg["id"]
+        self.hands_opt_in: bool = bool(wcfg.get("hands_opt_in", False))
         self.concurrency: int = wcfg["concurrency"]
         self.long_capabilities: set[str] = set(
             wcfg.get("long_capabilities", ["media.watch"])
@@ -101,6 +102,8 @@ class WorkerRuntime:
         # itself, announces what it is, and waits to be told what it is for.
         self.profile = probe(cfg)
         self.enrolling = not declared
+        if not self.enrolling:
+            self._include_hands_capabilities()
         if self.enrolling:
             self.worker_id = self.profile.node_id
 
@@ -177,8 +180,17 @@ class WorkerRuntime:
             # say about itself. Better a refused capability than a worker
             # advertising something it cannot actually perform.
             log.warning("assigned but not implemented here: %s", sorted(refused))
+        self._include_hands_capabilities()
         log.info("enrolled as '%s' offering: %s",
                  self.worker_id, ", ".join(self.capabilities))
+
+    def _include_hands_capabilities(self) -> None:
+        if not self.hands_opt_in:
+            return
+        hands_caps = {"ui.windows", "ui.act", "screen.grab"}
+        self.capabilities = sorted(
+            set(self.capabilities) | (hands_caps & registered_capabilities())
+        )
 
     # ---- work ------------------------------------------------------------
 

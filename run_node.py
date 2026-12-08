@@ -15,6 +15,10 @@ reboots, IP changes and month-long absences do not require re-enrolling.
 If you would rather be explicit, --capabilities bypasses enrollment entirely:
 
     python run_node.py --name garage-pi --capabilities hw.mqtt,hw.sensor
+
+Add --hands on a machine the owner wants Alfred to be able to drive:
+
+    python run_node.py --hands
 """
 
 import argparse
@@ -38,6 +42,8 @@ async def main() -> None:
     ap.add_argument("--config", default=None, help="optional; the flags override it")
     ap.add_argument("--name", default=None, help="skip enrollment, use this id")
     ap.add_argument("--capabilities", default="", help="skip enrollment, comma separated")
+    ap.add_argument("--hands", action="store_true",
+                    help="allow this machine to offer Alfred's screen and hands")
     ap.add_argument("--artifacts", default=None,
                     help="where finished files go; a shared mount such as /mnt/alfred "
                          "if you have one, otherwise ~/.alfred/artifacts on this machine")
@@ -51,6 +57,8 @@ async def main() -> None:
     )
 
     cfg = load(args.config)
+    if args.hands:
+        cfg["worker"]["hands_opt_in"] = True
     if args.bus:
         cfg["bus"]["kind"] = "nats"
         cfg["bus"]["url"] = args.bus

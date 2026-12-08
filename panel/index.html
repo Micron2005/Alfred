@@ -166,6 +166,13 @@
   .dot.on { background: var(--green); } .dot.new { background: var(--amber); }
   .name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { color: var(--dim); font-size: 12.5px; }
+  select { background: #070b10; color: var(--text); border: 1px solid var(--line2); border-radius: 8px;
+           padding: 7px 9px; font: inherit; font-size: 13px; }
+  select:focus { outline: none; border-color: var(--brass-dim); }
+  #handmachine { flex: 1; min-width: 112px; width: auto; }
+  #handduration { width: auto; }
+  .handgrant { padding: 5px 0; border-top: 1px solid var(--line); }
+  .handgrant:first-child { border-top: 0; }
   .caps { color: var(--faint); font-size: 12.5px; margin-top: 3px; word-break: break-word; }
   .enroll { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
   .enroll label { font-size: 12px; color: var(--dim); }
@@ -208,7 +215,7 @@
   <span class="spacer"></span>
   <span id="eyechip" title="Whether Alfred is looking at this screen"><span class="eye"></span><span id="eyestext"></span></span>
   <button id="camchip" title="Whether Alfred can see you through your camera. Click to switch it on or off."><span class="eye"></span><span id="camtext"></span></button>
-  <button id="stopall" title="Stop everything Alfred is doing on this desktop">STOP <span id="topcount"></span></button>
+  <button id="stopall" title="Stop Alfred and revoke all hands grants">STOP <span id="topcount"></span></button>
   <span id="clocktext"></span>
   <button id="draweropen" title="Approvals, machines, eyes, hands">More<span id="badge"></span></button>
 </div>
@@ -247,11 +254,15 @@
       <h3>Hands</h3>
       <div class="hint" id="handsline">…</div>
       <div class="row" id="driverow" style="margin-top:6px">
-        <span class="tag">Let him drive for</span><input type="number" id="minutes" min="1" max="60" value="5"><span class="tag">min</span>
-        <button class="btn" id="drivebtn">Start</button>
+        <span class="tag">Grant hands on</span><select id="handmachine" aria-label="Machine to grant hands on"></select>
+        <input type="number" id="minutes" min="0.5" step="0.5" max="60" value="5" aria-label="Grant duration in minutes">
+        <span class="tag">min</span><select id="handduration" aria-label="Grant duration">
+          <option value="timed">timed</option><option value="unlimited">no time limit</option>
+        </select><button class="btn" id="drivebtn">Grant</button>
       </div>
+      <div id="handsgrants"></div>
       <div id="drivebox"><div class="row"><span id="countdown">00:00</span><button class="btn stop" id="stopbtn" style="margin-left:auto">STOP</button></div>
-        <div class="hint">Alfred is driving. STOP ends it at once.</div></div>
+        <div class="hint">An active grant skips per-action approval on its machine. STOP ends every grant at once.</div></div>
       <div id="recenthands"></div>
     </div>
     <div class="sec">
@@ -985,35 +996,90 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopCamera(); else refresh(); });
 
   // ---- hands ----
-  let driveUntil = 0;
+  let driveUntil = 0, driveUnlimited = false, handsGrants = [];
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  function renderHandMachines(hands) {
+    const select = $("handmachine"), current = select.value;
+    const local = hands.local_machine || (status && status.nodes.find((n) => n.local)?.name) || "local";
+    const machines = new Map([[local.toLowerCase(), {id: local, label: `${local} (this computer)`}]]);
+    for (const node of (status && status.nodes) || []) {
+      const id = (node.name || node.node_id || "").trim();
+      if (id && !machines.has(id.toLowerCase())) {
+        machines.set(id.toLowerCase(), {id, label: node.local ? `${id} (this computer)` : id});
+      }
+    }
+    const options = [...machines.values()].map((machine) => {
+      const option = document.createElement("option");
+      option.value = machine.id; option.textContent = machine.label; return option;
+    });
+    select.replaceChildren(...options);
+    select.value = [...machines.values()].some((machine) => machine.id === current) ? current : local;
+  }
   function renderHands(hands) {
     if (!hands) return;
-    driveUntil = hands.driving ? Date.now() + hands.remaining_s * 1000 : 0;
+    const now = Date.now();
+    handsGrants = (hands.grants || []).map((grant) => ({
+      ...grant,
+      expiresAt: grant.unlimited ? null : now + Math.max(0, grant.remaining_s || 0) * 1000
+    }));
+    renderHandMachines(hands);
     tickHands();
     $("minutes").max = hands.max_minutes || 60;
     const recent = (hands.recent || []).slice(-6).reverse();
-    $("recenthands").innerHTML = recent.map((r) => `<div class="did${r.ok ? "" : " bad"}">${esc(hhmm(r.at))} · ${esc(r.what)}: ${esc(r.outcome)}</div>`).join("");
+    $("recenthands").innerHTML = recent.map((r) => `<div class="did${r.ok ? "" : " bad"}">${esc(hhmm(r.at))} · ${esc(r.machine || "")}${r.machine ? " · " : ""}${esc(r.what)}: ${esc(r.outcome)}</div>`).join("");
   }
   function tickHands() {
-    const left = driveUntil ? Math.max(0, Math.round((driveUntil - Date.now()) / 1000)) : 0;
-    const driving = left > 0;
-    $("stopall").classList.toggle("on", driving); $("topcount").textContent = driving ? mmss(left) : "";
-    $("drivebox").className = driving ? "on" : ""; $("countdown").textContent = mmss(left);
-    $("driverow").style.display = driving ? "none" : "";
+    const now = Date.now();
+    const active = handsGrants.filter((grant) => grant.unlimited || grant.expiresAt > now);
+    driveUnlimited = active.some((grant) => grant.unlimited);
+    driveUntil = driveUnlimited ? Number.MAX_SAFE_INTEGER :
+      active.reduce((latest, grant) => Math.max(latest, grant.expiresAt), 0);
+    const driving = active.length > 0;
+    const left = driving && !driveUnlimited ? Math.max(0, Math.round((driveUntil - now) / 1000)) : 0;
+    $("stopall").classList.toggle("on", driving);
+    $("topcount").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "";
+    $("drivebox").className = driving ? "on" : "";
+    $("countdown").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "00:00";
+    $("driverow").style.display = "";
     $("handsline").textContent = driving
-      ? "Alfred may use the mouse, keyboard and windows on this desktop without asking until the clock runs out. Terminals stay off limits."
-      : "Anything Alfred wants to do with the mouse, keyboard or windows waits for your OK first. Or let him drive for a while.";
-    if (!driving) driveUntil = 0;
+      ? "Alfred can use the mouse, keyboard and windows without asking, only on the computers listed below. Every action is logged. Terminals stay off limits."
+      : "Every mouse, keyboard or window action waits for your OK, unless that computer has hands. Terminals stay off limits.";
+    $("handsgrants").innerHTML = active.map((grant) => {
+      const remaining = grant.unlimited ? "no time limit" :
+        mmss(Math.max(0, Math.round((grant.expiresAt - now) / 1000)));
+      return `<div class="row handgrant"><span class="name">${esc(grant.machine)}</span><span class="tag">${esc(remaining)}</span><button class="btn" data-take-away="${esc(grant.machine)}">Take away</button></div>`;
+    }).join("");
   }
   $("drivebtn").onclick = async () => {
-    const minutes = Math.max(1, Math.min(Number($("minutes").max) || 60, Number($("minutes").value) || 5));
-    try { const hands = await api("/api/hands/drive", {method: "POST", body: {minutes}}); if (status) status.hands = hands; renderHands(hands);
-      note(`Alfred may drive for ${minutes} minute${minutes === 1 ? "" : "s"}. STOP ends it early.`); }
+    const machine = $("handmachine").value || undefined;
+    const unlimited = $("handduration").value === "unlimited";
+    const minutes = Math.max(0.5, Math.min(Number($("minutes").max) || 60, Number($("minutes").value) || 5));
+    try {
+      const hands = await api("/api/hands/drive", {
+        method: "POST", body: {machine, minutes: unlimited ? null : minutes}
+      });
+      if (status) status.hands = hands; renderHands(hands);
+      note(unlimited
+        ? `Alfred has hands on ${machine} with no time limit. STOP ends every grant.`
+        : `Alfred may drive ${machine} for ${minutes} minute${minutes === 1 ? "" : "s"}. STOP ends every grant.`);
+    }
     catch (err) { note(err.message, "err"); }
   };
+  $("handduration").onchange = () => {
+    $("minutes").disabled = $("handduration").value === "unlimited";
+  };
+  $("handsgrants").onclick = async (event) => {
+    const button = event.target.closest("[data-take-away]");
+    if (!button) return;
+    const machine = button.dataset.takeAway;
+    try {
+      const hands = await api("/api/hands/stop", {method: "POST", body: {machine}});
+      if (status) status.hands = hands; renderHands(hands);
+      note(`Hands off ${machine}. Every action there needs your approval again.`);
+    } catch (err) { note(err.message, "err"); }
+  };
   async function stopActions() {
-    driveUntil = 0; tickHands(); stopSpeaking();
+    driveUntil = 0; handsGrants = []; tickHands(); stopSpeaking();
     try { const hands = await api("/api/hands/stop", {method: "POST", body: {}}); if (status) status.hands = hands; renderHands(hands);
       note("Stopped. Hands off; everything needs your OK again."); }
     catch (err) { note(err.message, "err"); }

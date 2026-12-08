@@ -52,12 +52,12 @@ suggestions and “add to my words”. It runs locally; install it with
 
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
-The desktop is the brain. It hosts the bus (`nats-server`, installed by
+The machine running Alfred's brain hosts the bus (`nats-server`, installed by
 `install.sh`, started and stopped by `run_server.py`/`run_core.py`) and
-broadcasts its address on the LAN. Nothing else plans, remembers or answers;
-other machines are hands that pull work from the bus and send results back.
+broadcasts its address on the LAN. Other machines can pull work from the bus
+and send results back.
 
-    # desktop: start.sh / start.bat -- runs the server in Alfred's app window
+    # brain: start.sh / start.bat -- runs the server in Alfred's app window
     python run_server.py --config configs/desktop.toml --window
 
 `pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
@@ -78,9 +78,9 @@ can give Alfred work. To change the password, stop Alfred, delete
 `~/.alfred/bus_token`, restart Alfred, and rejoin the other machines with the
 new command.
 
-The worker only needs to reach the desktop's port 4222 (open it in the
-desktop firewall); the desktop never connects to the worker. A worker started
-before the desktop waits and says so once in a while.
+The worker only needs to reach the brain's port 4222 (open it in the brain's
+firewall); the brain never connects to the worker. A worker started before
+the brain waits and says so once in a while.
 
 ## Zenbook as the brain (for now)
 
@@ -127,20 +127,35 @@ Windows desktop via PowerShell). The page shows the indicator at all times and
 the switch -- **Look away** / **Eyes on**, also as spoken commands -- and
 **What's on my screen?** for a fresh look. Frames go to Ollama on the same
 machine and nowhere else; seeing grants no permission to act, and other
-machines' screens are looked at only when asked (`screen.view`). See SIGHT.md.
+machines' screens are looked at only when asked (`screen.grab`). See SIGHT.md.
 
-**Hands.** On the desktop, Alfred can move and click the mouse, type, press
+**Hands.** On the brain, Alfred can move and click the mouse, type, press
 key combinations and open, focus or close windows (`ui.act`; `ui.windows`
 reads what is open). Under WSL this drives the Windows desktop through
 `powershell.exe`; on a Linux desktop it uses `xdotool`. Every action is parked
 under **Needs your approval** on the page, exactly like an OS change, unless
-you press **Let Alfred drive** (or say "drive for 10 minutes"): then actions
-run without a card until the countdown ends, each one logged on the Hands
-card, and **STOP** (or saying "stop") ends the grant at once and drops the
-rest of the plan. The catalog is closed: there is no action that runs a
-command, and typing into a terminal, opening a shell, or closing Alfred's own
-page is refused even with approval. The hands are the desktop's alone; an
-enrolling laptop is never given `ui.*`.
+you grant hands on that machine. Timed and unlimited grants are supported;
+**STOP** revokes them all, and a restart clears them. The catalog is closed:
+there is no action that runs a command, and typing into a terminal, opening a
+shell, or closing Alfred's own page is refused even with approval.
+
+## Hands on another computer
+
+On the brain, run this once in an administrator PowerShell window to allow
+other machines to reach the bus:
+
+    New-NetFirewallRule -DisplayName 'Alfred bus' -Direction Inbound -Protocol TCP -LocalPort 4222 -Action Allow
+
+On the other computer, clone Alfred and install its requirements:
+
+    git clone https://github.com/Micron2005/Alfred.git
+    cd Alfred
+    pip install -r requirements.txt
+    join-hands.bat nats://<brain-ip>:4222 <password>
+
+The password is on Alfred's page. Say “you can drive the work computer” for
+an unlimited grant, or approve each action as it appears. “Take away hands”
+or STOP ends access; closing the join window disconnects that machine.
 
 The page at http://127.0.0.1:8710 (`panel/index.html`, served when the Micron
 OS shell is not installed, always at `/panel`) is the whole control surface:
