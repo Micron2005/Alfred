@@ -172,7 +172,7 @@ class CatDesk:
         except CatError as exc:
             return str(exc)
         return (
-            f"I wrote request {handoff['id']} for C.A.T. Open More → Ask C.A.T. "
+            f"I wrote request {handoff['id']} for C.A.T. Open Ask C.A.T. in the sidebar "
             "to choose what project context to share, copy it to her, then paste "
             "her answer there. I'll keep going in the meantime."
         )

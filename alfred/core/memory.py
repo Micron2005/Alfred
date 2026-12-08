@@ -155,7 +155,7 @@ class Memory:
                 guess = " (my guess)" if fact["confidence"] == "inferred" else ""
                 lines.append(f"- {fact['key']}: {fact['value']}{guess}")
         answer = "\n".join(lines)
-        return answer + "\nYou can correct any of it, or open More → Memory."
+        return answer + "\nYou can correct any of it, or open Memory in the sidebar."
 
     def _watched(self) -> str:
         watched = self.state.experiences(kind="watched", limit=8)
