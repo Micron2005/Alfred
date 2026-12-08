@@ -1213,14 +1213,17 @@
       };
     }
   }
+  let quietDirty = false;
   function renderCompanionSettings(companion) {
     if (!companion) return;
     document.querySelectorAll("[data-companion-mode]").forEach((button) => {
       button.classList.toggle("on", button.dataset.companionMode === companion.mode);
     });
     const [start = "", end = ""] = String(companion.quiet_hours || "").split("-");
-    if (document.activeElement !== $("quiet-start")) $("quiet-start").value = start;
-    if (document.activeElement !== $("quiet-end")) $("quiet-end").value = end;
+    if (!quietDirty) {
+      $("quiet-start").value = start;
+      $("quiet-end").value = end;
+    }
     if (document.activeElement !== $("companion-test")) {
       $("companion-test").checked = !!companion.test_mode;
     }
@@ -1270,6 +1273,8 @@
       catch (err) { $("companion-hint").textContent = err.message; }
     };
   });
+  $("quiet-start").addEventListener("input", () => { quietDirty = true; });
+  $("quiet-end").addEventListener("input", () => { quietDirty = true; });
   $("quiet-save").onclick = async () => {
     const start = $("quiet-start").value, end = $("quiet-end").value;
     if (!!start !== !!end) {
@@ -1278,6 +1283,7 @@
     }
     try {
       await updateCompanion({quiet_hours: start ? `${start}-${end}` : ""});
+      quietDirty = false;
       $("companion-hint").textContent = "Quiet hours saved.";
     } catch (err) { $("companion-hint").textContent = err.message; }
   };
