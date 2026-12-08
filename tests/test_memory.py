@@ -237,13 +237,13 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(empty.startswith(
             "Not much yet. Tell me about yourself and I'll remember it."))
         self.assertTrue(empty.endswith(
-            "You can correct any of it, or open More → Memory."))
+            "You can correct any of it, or open Memory in the sidebar."))
         self.state.learn("preferred_name", "Alex", confidence="stated")
         self.state.learn("favorite_color", "green", confidence="inferred")
         recalled = self.memory.command("WHAT DO YOU KNOW ABOUT ME!")
         self.assertIn("- preferred_name: Alex", recalled)
         self.assertIn("- favorite_color: green (my guess)", recalled)
-        self.assertTrue(recalled.endswith("You can correct any of it, or open More → Memory."))
+        self.assertTrue(recalled.endswith("You can correct any of it, or open Memory in the sidebar."))
 
     def test_watched_listing_is_recent_and_limited_to_eight(self):
         for index in range(9):

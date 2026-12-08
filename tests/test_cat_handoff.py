@@ -45,7 +45,7 @@ class ManualTransportTests(unittest.TestCase):
                 with self.subTest(message=message):
                     reply = desk.command(message, None)
                     self.assertIn("I wrote request CAT-", reply)
-                    self.assertIn("Open More → Ask C.A.T.", reply)
+                    self.assertIn("Open Ask C.A.T. in the sidebar", reply)
             for message in (
                 "I'll ask my cat later",
                 "my cat is asleep",

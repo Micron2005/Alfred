@@ -37,7 +37,7 @@ deleted through its authenticated `/api/memory/*` endpoints.
 ## Asking C.A.T.
 
 Say “Alfred, ask Cat …” to create a copyable request, then paste C.A.T.'s reply
-into its matching card under More → Ask C.A.T. This is manual copy/paste for
+into its matching card under Workshop → Ask C.A.T.. This is manual copy/paste for
 now. Alfred shares no project context unless you select it; he never exports
 chat history, and an imported reply is data, never a command.
 

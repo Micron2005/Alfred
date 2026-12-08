@@ -9,6 +9,7 @@ from urllib.request import urlopen
 from unittest.mock import patch
 
 import run_server
+from alfred.contracts import Task
 from alfred.core.state import State
 
 
@@ -91,6 +92,96 @@ class PanelHistoryTests(unittest.TestCase):
                         ["Alfred", "B second", 5.0, None],
                     ],
                 )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_workshop_endpoint_returns_project_context_and_tasks(self):
+        older = self.state.create_project(
+            "Older", "Older goal", root="/work/older", machine="zenbook")
+        current = self.state.create_project(
+            "Current", "Current goal", root="/work/current", machine="work")
+        decision_ids = []
+        for index in range(10):
+            decision_id = self.state.record_decision(
+                current, f"Decision {index}", f"Reason {index}")
+            self.state.db.execute(
+                "UPDATE decisions SET made_at=? WHERE id=?",
+                (float(index + 1), decision_id),
+            )
+            decision_ids.append(decision_id)
+        self.state.ask(current, "What should happen next?", blocking=True)
+        self.state.log_step(current, "note", "step " * 120)
+        tasks = [
+            Task(capability="work.current", prompt="current", project_id=current),
+            Task(capability="work.older", prompt="older", project_id=older),
+        ]
+        for task, created_at in zip(tasks, (2.0, 1.0)):
+            self.state.enqueue(task)
+            self.state.finish(
+                task.id, "done", summary="summary " * 50, error="error " * 50)
+            self.state.db.execute(
+                "UPDATE tasks SET created_at=? WHERE id=?",
+                (created_at, task.id),
+            )
+        self.state.db.commit()
+        bridge = SimpleNamespace(
+            alfred=SimpleNamespace(state=self.state),
+            default_project=current,
+        )
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), run_server.make_handler(bridge))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/api/workshop"
+        no_lock = Path(self.temp_dir.name) / "no-lock-workshop.json"
+
+        try:
+            with patch.object(run_server.shell_lock, "LOCK_FILE", no_lock):
+                with urlopen(url, timeout=5) as response:
+                    payload = json.loads(response.read())
+            self.assertEqual(set(payload), {"current", "projects", "tasks"})
+            self.assertEqual(payload["current"], current)
+            self.assertEqual(
+                [project["id"] for project in payload["projects"]],
+                [project["id"] for project in self.state.active_projects()],
+            )
+            current_project = next(
+                project for project in payload["projects"]
+                if project["id"] == current
+            )
+            self.assertEqual(set(current_project), {
+                "id", "name", "goal", "status", "machine", "root",
+                "created_at", "updated_at", "decisions", "questions",
+                "steps", "tasks",
+            })
+            self.assertEqual(current_project["name"], "Current")
+            self.assertEqual(
+                [decision["id"] for decision in current_project["decisions"]],
+                decision_ids[-8:],
+            )
+            self.assertEqual(set(current_project["decisions"][0]), {
+                "id", "decision", "rationale", "made_at",
+            })
+            self.assertEqual(set(current_project["questions"][0]), {
+                "id", "question", "blocking", "asked_at",
+            })
+            self.assertEqual(len(current_project["steps"][0]["body"]), 500)
+            self.assertEqual(set(current_project["steps"][0]), {
+                "id", "kind", "body", "status", "created_at",
+            })
+            self.assertEqual(
+                [task["id"] for task in current_project["tasks"]],
+                [tasks[0].id],
+            )
+            self.assertEqual([task["id"] for task in payload["tasks"]], [
+                tasks[0].id, tasks[1].id,
+            ])
+            self.assertEqual(set(payload["tasks"][0]), {
+                "id", "project_id", "capability", "status", "summary", "error",
+                "created_at", "finished_at",
+            })
         finally:
             server.shutdown()
             server.server_close()
