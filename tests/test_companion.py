@@ -404,6 +404,22 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.companion.set(snooze_minutes=True)
 
+    async def test_test_mode_settings_reload_from_config_defaults(self):
+        companion = self.make_companion(cfg={
+            "companion": {
+                "mode": "normal",
+                "quiet_hours": "22:00-08:00",
+                "test_mode": False,
+            }
+        })
+        companion.set(test_mode=True)
+        companion.set(mode="company", quiet_hours="")
+
+        companion.set(test_mode=False)
+
+        self.assertEqual(companion.mode, "normal")
+        self.assertEqual(companion.quiet_hours, "22:00-08:00")
+
     async def test_pending_delivery_dismissal_expiry_and_new_user_turn(self):
         project_id = self.state.create_project("Desk", "Organize the desk.")
         self.companion.event("project_opened", project_id=project_id)

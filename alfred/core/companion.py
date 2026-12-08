@@ -147,17 +147,22 @@ class Companion:
         )
 
     def _load_persisted(self, defaults):
-        self.mode = self.state.setting("companion_mode", self.mode) or self.mode
-        if self.mode not in self.MODES:
-            self.mode = defaults.get("mode", "normal")
-        self.quiet_hours = (
-            self.state.setting("companion_quiet_hours", self.quiet_hours)
-            or ""
+        mode_default = defaults.get("mode", "normal")
+        self.mode = (
+            self.state.setting("companion_mode", mode_default) or mode_default
         )
+        if self.mode not in self.MODES:
+            self.mode = mode_default
+        quiet_default = defaults.get("quiet_hours", "22:00-08:00")
+        self.quiet_hours = (
+            self.state.setting("companion_quiet_hours", quiet_default)
+        )
+        if self.quiet_hours is None:
+            self.quiet_hours = quiet_default
         try:
             self._parse_quiet_hours(self.quiet_hours)
         except ValueError:
-            self.quiet_hours = defaults.get("quiet_hours", "22:00-08:00")
+            self.quiet_hours = quiet_default
         try:
             snoozed = float(self.state.setting("companion_snooze_until", "0"))
         except (TypeError, ValueError):
