@@ -1603,7 +1603,19 @@ class Alfred:
             return False
         m = message.lower()
         others = (self._online_nodes | self._offline_nodes) - {self.local_node_id}
-        return not any(n.lower() in m for n in others)
+        if any(n.lower() in m for n in others):
+            return False
+        for node in self.state.all_nodes():
+            name = (node.get("name") or "").strip()
+            if (
+                not name
+                or node.get("node_id") == self.local_node_id
+                or name.casefold() == self.local_worker_id.casefold()
+            ):
+                continue
+            if re.search(rf"\b{re.escape(name)}(?:['’]s)?\b", message, re.IGNORECASE):
+                return False
+        return True
 
     async def _fresh_look(self, question: str) -> str:
         try:

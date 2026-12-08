@@ -468,6 +468,39 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         complete.assert_not_awaited()
 
 
+class ScreenQuestionRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.core = Alfred(LocalBus(), {
+            "core": {
+                "state_db": str(Path(self.temp_dir.name) / "state.db"),
+                "ollama_url": "http://127.0.0.1:9",
+            },
+            "worker": {"id": "zenbook"},
+            "sight": {"enabled": True},
+        })
+        self.core.sight.open = True
+        self.core.sight.available = True
+
+    def tearDown(self):
+        self.core.state.db.close()
+        self.temp_dir.cleanup()
+
+    def test_enrolled_machine_name_routes_screen_question_away(self):
+        self.core.state._write(
+            "INSERT INTO nodes (node_id,name,capabilities,last_seen) VALUES (?,?,?,?)",
+            ("work-node", "work", json.dumps(["screen.grab"]), time.time()),
+        )
+
+        self.assertFalse(
+            self.core._asks_about_own_screen("what's on work's screen?"))
+        self.assertTrue(self.core._asks_about_own_screen("what's on my screen?"))
+
+    def test_synthetic_desktop_alias_is_not_a_remote_node_name(self):
+        self.assertTrue(
+            self.core._asks_about_own_screen("what's on my desktop screen?"))
+
+
 class HandsApiTests(unittest.TestCase):
     def setUp(self):
         self.hands = Hands("zenbook")
