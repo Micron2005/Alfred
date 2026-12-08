@@ -141,6 +141,14 @@ class HandsGrantTests(unittest.TestCase):
             "to end it. Restarting me also ends it.",
         )
 
+    def test_bare_local_grant_is_case_insensitive(self):
+        for phrase in ("You can drive.", "YOU CAN DRIVE"):
+            with self.subTest(phrase=phrase):
+                hands = Hands("zenbook")
+                reply = hands.command(phrase, machine_resolver())
+                self.assertIsNotNone(reply)
+                self.assertTrue(hands.driving_on("zenbook"))
+
     def test_revocation_phrases_revoke_one_machine_or_every_machine(self):
         for phrase in (
             "take away hands from the work computer",

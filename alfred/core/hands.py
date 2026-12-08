@@ -209,7 +209,7 @@ class Hands:
             self.last_command = ("grant", machine)
             return self._grant_reply(machine, minutes)
 
-        if plain == "you can drive":
+        if plain.casefold() == "you can drive":
             self.grant(None)
             self.last_command = ("grant", self.local)
             return self._grant_reply(self.local, None)
