@@ -97,6 +97,9 @@ class HandsGrantTests(unittest.TestCase):
             ("drive the work computer for 10 minutes", "work", False),
             ("drive on work for 10 minutes", "work", False),
             ("drive work for 10 min", "work", False),
+            ("drive for 10 minutes on work", "work", False),
+            ("drive for 10 min on the work computer", "work", False),
+            ("take over for 5 minutes on work", "work", False),
             ("you can drive the work computer", "work", True),
             ("you can drive work", "work", True),
             ("take over the work computer", "work", True),
@@ -118,6 +121,16 @@ class HandsGrantTests(unittest.TestCase):
         hands = Hands("zenbook")
         hands.command("you can drive the work computer", resolver)
         self.assertEqual(resolver.attempts[:2], ["work computer", "work"])
+
+    def test_unknown_trailing_timed_machine_name_is_not_granted_locally(self):
+        hands = Hands("zenbook")
+        reply = hands.command(
+            "drive for 10 minutes on mystery", machine_resolver())
+        self.assertEqual(
+            reply,
+            "I don't know a machine called mystery. Known machines: work, zenbook.",
+        )
+        self.assertEqual(hands.grants, {})
 
     def test_unlimited_reply_uses_the_required_revocation_guidance(self):
         reply = Hands("zenbook").command("you can drive work", machine_resolver())

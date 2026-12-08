@@ -30,7 +30,7 @@ _STOP = re.compile(
 _DRIVE = re.compile(
     r"\b(you can drive|go ahead and drive|take the wheel|take over|hands on|drive)"
     r"\b(?P<subject>.*?)\b(?P<minutes>\d{1,3})\s*"
-    r"(?:m|min|mins|minute|minutes)\b", re.IGNORECASE)
+    r"(?:m|min|mins|minute|minutes)\b(?P<after>.*)$", re.IGNORECASE)
 _REVOKE_MACHINE = re.compile(
     r"^(?:take away hands from|take your hands off|hands off|"
     r"stop driving(?: on)?)\s+(.+)$", re.IGNORECASE)
@@ -193,6 +193,12 @@ class Hands:
                              flags=re.IGNORECASE).strip()
             subject = re.sub(r"\bfor\s*$", "", subject,
                              flags=re.IGNORECASE).strip()
+            if not subject:
+                trailing = re.fullmatch(
+                    r"\s*(?:on|for)\s+(.+?)\s*[.!?]*",
+                    m.group("after"), flags=re.IGNORECASE)
+                if trailing:
+                    subject = trailing.group(1).strip()
             machine = self.local
             if subject:
                 machine, name = self._resolve_target(subject, resolve)
