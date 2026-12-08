@@ -2178,6 +2178,9 @@ class Alfred:
             if row["id"] in self._companion_seen_finished_ids:
                 continue
             self._companion_seen_finished_ids.add(row["id"])
+            if (row["capability"].startswith("speech.")
+                    or row["capability"] == "screen.grab"):
+                continue
             self.companion.event(
                 "task_finished", project_id=row["project_id"],
                 detail=f"{row['capability']} {row['status']}",

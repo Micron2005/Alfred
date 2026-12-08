@@ -560,6 +560,19 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.core.companion.pending)
 
     async def test_task_finished_event_is_emitted_without_dispatching(self):
+        spoken = Task(capability="speech.synthesize", prompt="say the remark")
+        self.core.state.enqueue(spoken)
+        self.core.state.finish(spoken.id, "ok", summary="spoken")
+        screen = Task(capability="screen.grab", prompt="look at screen")
+        self.core.state.enqueue(screen)
+        self.core.state.finish(screen.id, "ok", summary="captured")
+
+        await self.core._tick()
+
+        self.assertIsNone(self.core.companion._event)
+        self.assertIn(spoken.id, self.core._companion_seen_finished_ids)
+        self.assertIn(screen.id, self.core._companion_seen_finished_ids)
+
         task = Task(capability="code.write", prompt="write a test")
         self.core.state.enqueue(task)
         self.core.state.finish(task.id, "ok", summary="done")
