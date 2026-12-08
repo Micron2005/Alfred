@@ -30,7 +30,7 @@ _STOP = re.compile(
 _DRIVE = re.compile(
     r"\b(you can drive|go ahead and drive|take the wheel|take over|hands on|drive)"
     r"\b(?P<subject>.*?)\b(?P<minutes>\d{1,3})\s*"
-    r"(?:m|min|mins|minute|minutes)\b(?P<after>.*)$", re.IGNORECASE)
+    r"(?:m|min|mins|minute|minutes)\b(?P<after>[^\n]*)", re.IGNORECASE)
 _REVOKE_MACHINE = re.compile(
     r"^(?:take away hands from|take your hands off|hands off|"
     r"stop driving(?: on)?)\s+(.+)$", re.IGNORECASE)

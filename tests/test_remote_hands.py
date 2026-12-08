@@ -101,6 +101,8 @@ class HandsGrantTests(unittest.TestCase):
             ("drive for 10 minutes on work", "work", False),
             ("drive for 10 min on the work computer", "work", False),
             ("take over for 5 minutes on work", "work", False),
+            ("drive for 10 minutes\nthanks", "zenbook", False),
+            ("drive for 10 minutes on work\nthanks", "work", False),
             ("you can drive the work computer", "work", True),
             ("you can drive work", "work", True),
             ("take over the work computer", "work", True),
