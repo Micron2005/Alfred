@@ -1042,8 +1042,8 @@
     $("countdown").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "00:00";
     $("driverow").style.display = "";
     $("handsline").textContent = driving
-      ? "An active grant skips per-action approval only on its machine. Each action is logged; machines without a grant still need approval. No terminal actions."
-      : "Every ui.act needs approval unless its target machine has an active grant. No terminal actions.";
+      ? "Alfred can use the mouse, keyboard and windows without asking, only on the computers listed below. Every action is logged. Terminals stay off limits."
+      : "Every mouse, keyboard or window action waits for your OK, unless that computer has hands. Terminals stay off limits.";
     $("handsgrants").innerHTML = active.map((grant) => {
       const remaining = grant.unlimited ? "no time limit" :
         mmss(Math.max(0, Math.round((grant.expiresAt - now) / 1000)));

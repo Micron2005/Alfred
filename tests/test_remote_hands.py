@@ -179,11 +179,78 @@ class HandsDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.core.state.db.close)
 
     @staticmethod
-    def task():
+    def task(target="work", capability="ui.act"):
         return Task(
-            capability="ui.act", prompt="click the button", target="work",
-            inputs={"action": "click", "args": {"x": 20, "y": 30}},
+            capability=capability, prompt="click the button", target=target,
+            inputs=(
+                {"action": "click", "args": {"x": 20, "y": 30}}
+                if capability == "ui.act" else {}
+            ),
         )
+
+    async def test_untargeted_ui_act_with_local_grant_submits_to_brain(self):
+        task = self.task(target=None)
+        self.core.hands.grant(None)
+
+        async def result_for(task_id, timeout):
+            del timeout
+            return TaskResult(task_id=task_id, worker_id="zenbook", summary="clicked")
+
+        with (
+            patch.object(self.core.bus, "submit", new_callable=AsyncMock) as submit,
+            patch.object(
+                self.core.bus, "await_result", new_callable=AsyncMock,
+                side_effect=result_for,
+            ),
+        ):
+            await self.core._dispatch(task)
+
+        self.assertEqual(task.target, "zenbook")
+        self.assertEqual(submit.await_args.args[0].target, "zenbook")
+
+    async def test_untargeted_ui_act_after_approval_submits_stored_local_target(self):
+        task = self.task(target=None)
+        pending = await self.core._dispatch(task)
+        self.assertEqual(pending.status, "pending")
+        action = self.core.state.pending_actions()[0]
+        stored = self.core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?", (action["id"],)
+        ).fetchone()["task_json"]
+        self.assertEqual(Task.from_json(stored).target, "zenbook")
+
+        async def result_for(task_id, timeout):
+            del timeout
+            return TaskResult(task_id=task_id, worker_id="zenbook", summary="clicked")
+
+        with (
+            patch.object(self.core.bus, "submit", new_callable=AsyncMock) as submit,
+            patch.object(
+                self.core.bus, "await_result", new_callable=AsyncMock,
+                side_effect=result_for,
+            ),
+        ):
+            await self.core.approve_action(action["id"])
+
+        self.assertEqual(submit.await_args.args[0].target, "zenbook")
+
+    async def test_untargeted_ui_windows_submits_to_brain(self):
+        task = self.task(target=None, capability="ui.windows")
+
+        async def result_for(task_id, timeout):
+            del timeout
+            return TaskResult(task_id=task_id, worker_id="zenbook", summary="windows")
+
+        with (
+            patch.object(self.core.bus, "submit", new_callable=AsyncMock) as submit,
+            patch.object(
+                self.core.bus, "await_result", new_callable=AsyncMock,
+                side_effect=result_for,
+            ),
+        ):
+            await self.core._dispatch(task)
+
+        self.assertEqual(task.target, "zenbook")
+        self.assertEqual(submit.await_args.args[0].target, "zenbook")
 
     async def test_remote_ui_act_with_machine_grant_runs_without_parking(self):
         task = self.task()
@@ -197,6 +264,7 @@ class HandsDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(received, result)
         dispatch.assert_awaited_once()
         self.assertTrue(dispatch.await_args.args[0].inputs["_approved"])
+        self.assertEqual(dispatch.await_args.args[0].target, "work")
         self.assertEqual(self.core.hands.status()["recent"][-1]["machine"], "work")
 
     async def test_remote_ui_act_without_grant_parks_with_target_prefix(self):
@@ -221,6 +289,7 @@ class HandsDispatchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "pending")
         dispatch.assert_not_awaited()
+        self.assertEqual(task.target, "work")
 
     async def test_remote_grant_reply_suggests_opt_in_when_worker_has_not_joined(self):
         self.core.state._write(

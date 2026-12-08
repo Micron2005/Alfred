@@ -133,6 +133,8 @@ class Alfred:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
+        if task.capability in {"ui.act", "ui.windows"} and not task.target:
+            task.target = self.local_worker_id
         # OS changes and touches on a machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. A machine-scoped hands grant is
