@@ -28,6 +28,8 @@ from alfred import llm, wsl
 from alfred.contracts import Task, TaskResult
 from alfred.worker.handlers import fail, handler, ok
 
+MAX_SCREEN_IMAGE_B64_CHARS = 7 * 1024 * 1024
+
 VISION_SYSTEM = (
     llm.WORKER_SYSTEM
     + " You are looking at a capture of the owner's computer screen. Describe "
@@ -167,6 +169,13 @@ async def screen_grab(task: Task, _cfg: dict) -> TaskResult:
         if not grabbed:
             return fail(task, note)
         image_b64 = base64.b64encode(shot.read_bytes()).decode()
+    if len(image_b64) > MAX_SCREEN_IMAGE_B64_CHARS:
+        size_mb = len(image_b64) / (1024 * 1024)
+        return fail(
+            task,
+            "screen picture is too large to send over the machine network "
+            f"({size_mb:.1f} MB)",
+        )
     return ok(
         task, summary="screen captured",
         data={"image_b64": image_b64, "mime": "image/png"},

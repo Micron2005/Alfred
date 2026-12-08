@@ -14,6 +14,7 @@ from alfred.bus.local import LocalBus
 from alfred.contracts import Task, TaskResult, WorkerAdvert
 from alfred.core.alfred import Alfred
 from alfred.core.hands import Hands
+from alfred.worker.handlers.screen import MAX_SCREEN_IMAGE_B64_CHARS
 from alfred.worker import handlers
 import run_server
 
@@ -354,6 +355,24 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.summary, "screen captured")
         self.assertEqual(result.data["image_b64"], base64.b64encode(png).decode())
         self.assertEqual(result.data["mime"], "image/png")
+
+    async def test_worker_screen_grab_rejects_oversized_base64(self):
+        too_large = b"x" * (MAX_SCREEN_IMAGE_B64_CHARS * 3 // 4 + 1)
+
+        async def fake_capture(dest):
+            dest.write_bytes(too_large)
+            return True, ""
+
+        screen_grab = handlers.get_handler("screen.grab")
+        with patch("alfred.worker.handlers.screen.capture",
+                   new_callable=AsyncMock, side_effect=fake_capture):
+            result = await screen_grab(
+                Task(capability="screen.grab", prompt="capture"), {})
+
+        self.assertEqual(result.status, "error")
+        self.assertNotIn("image_b64", result.data)
+        self.assertIn("too large to send over the machine network", result.error)
+        self.assertIn("MB", result.error)
 
     async def test_brain_describes_capture_and_scrubs_image_before_state_finish(self):
         temp_dir = tempfile.TemporaryDirectory()
