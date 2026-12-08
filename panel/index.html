@@ -94,6 +94,11 @@
   .msg:hover .meta { opacity: 1; }
   .msg.alfred { align-self: flex-start; }
   .msg.alfred .body { color: var(--text); }
+  .msg.remark .body { border-left: 2px solid var(--brass-dim); padding-left: 10px; }
+  #page-settings input[type="time"] { width: auto; flex: 0 0 auto; display: inline-block; }
+  #page-settings label.hint { display: inline-flex; align-items: center; gap: 6px; flex: 1; }
+  #companion-test { width: auto; margin: 0; }
+  .remark-tags { display: flex; gap: 5px; margin-top: 4px; color: var(--brass-dim); font-size: 10.5px; }
   .msg.you { align-self: flex-end; align-items: flex-end; }
   .msg.you .body { background: var(--you); border: 1px solid var(--line2); padding: 9px 14px; border-radius: 16px 16px 4px 16px; }
   .msg.sys { align-self: center; max-width: 92%; }
@@ -359,6 +364,7 @@
     <div id="toggles">
       <button class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button>
       <button class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">Hands-free</button>
+      <button class="pill" id="quietpill"></button>
       <span id="hint">Hold Space to talk · Esc stops him</span>
     </div>
   </div>
@@ -426,6 +432,26 @@
   <section class="page" id="page-settings"><div class="pagebody">
     <div class="sec"><h3>Look</h3>
       <div class="row"><span class="hint" style="flex:1">Graphite or ivory.</span><button class="btn" id="themebtn">Switch to ivory</button></div></div>
+    <div class="sec"><h3>Conversation</h3>
+      <div class="row" id="companion-modes">
+        <button class="pill" data-companion-mode="quiet">Quiet</button>
+        <button class="pill" data-companion-mode="normal">Normal</button>
+        <button class="pill" data-companion-mode="company">Keep me company</button>
+      </div>
+      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
+        <span class="hint">Quiet hours</span>
+        <input type="time" id="quiet-start" aria-label="Quiet hours start">
+        <span class="hint">to</span>
+        <input type="time" id="quiet-end" aria-label="Quiet hours end">
+        <button class="btn" id="quiet-save">Save</button>
+      </div>
+      <div class="hint" id="companion-blocked"></div>
+      <div class="row" style="margin-top:8px">
+        <label class="hint"><input type="checkbox" id="companion-test"> Test mode (fake project, nothing saved)</label>
+        <button class="btn" id="companion-try" disabled>Try a remark now</button>
+      </div>
+      <div class="hint" id="companion-hint"></div>
+    </div>
     <div class="sec"><h3>Lock</h3>
       <div class="row"><input type="password" id="newpw" placeholder="new password (blank = no lock)" style="flex:1">
         <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div>
@@ -449,6 +475,9 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { const e = new Error(data.error || res.statusText); e.hint = data.hint; throw e; }
     return data;
+  }
+  function reportCompanionActivity(activity) {
+    api("/api/companion/activity", {method: "POST", body: activity}).catch(() => {});
   }
 
   // ---- presence: one orb that shows idle, listening, thinking, speaking ----
@@ -529,8 +558,14 @@
   async function loadHistory() {
     try {
       const h = await api("/api/history");
+      const visibleRemark = $("logi").querySelector(".msg.remark");
+      const visibleRemarkText = visibleRemark?.querySelector(".body")?.textContent;
       $("logi").innerHTML = "";
       for (const [role, body, at, via] of h.turns) bubble(role === "Alfred" ? "alfred" : "you", body, at, via);
+      if (visibleRemark && !h.turns.some(
+        ([role, body]) => role === "Alfred" && body === visibleRemarkText)) {
+        $("logi").appendChild(visibleRemark);
+      }
       if (!h.turns.length) note("Say hello, by typing or with Hold to talk.").id = "welcome";
       if (status) renderInline(status.pending_actions || []);
     } catch (err) { if (err.message !== "locked") note(err.message, "err"); }
@@ -779,6 +814,7 @@
     rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
     rec.onstop = () => onRecorded(new Blob(chunks, {type: rec.mimeType || "audio/webm"}), auto);
     cancelled = false; heardSpeech = false; recording = true;
+    reportCompanionActivity({speaking: true});
     rec.start(250);
     $("talk").classList.add("rec"); setMode("listening");
     $("talklabel").textContent = holding ? "Listening · let go to send" : "Listening · pause when done";
@@ -798,7 +834,9 @@
     }, 60);
   }
   function teardownMic() {
+    const wasRecording = recording;
     clearInterval(vadTimer); vadTimer = null; recording = false; levelSource = null;
+    if (wasRecording) reportCompanionActivity({speaking: false});
     $("talk").classList.remove("rec"); $("talklabel").textContent = "Hold to talk"; renderMic();
     if (recStream) recStream.getTracks().forEach((t) => t.stop());
     recStream = null;
@@ -1138,6 +1176,129 @@
     if (!notices.length) { box.innerHTML = '<div class="empty">None.</div>'; return; }
     box.innerHTML = notices.slice(-8).map((n) => `<div class="notice">${esc(n.body)}</div>`).join("");
   }
+
+  let lastRemarkId = null;
+  const COMPANION_REASONS = {
+    "quiet mode": "quiet mode is on",
+    "quiet hours": "it's within quiet hours",
+    snoozed: "he's snoozed for a bit",
+    "he's speaking": "he's waiting while you speak",
+    "you're mid-reply": "he'll wait until you've finished",
+    "talked just now": "he's letting the conversation breathe",
+    cooldown: "he's giving the last remark some space",
+    "daily limit": "he's said enough for today",
+  };
+  function renderQuietPill(companion) {
+    const pill = $("quietpill");
+    if (!companion) return;
+    if (companion.mode === "quiet") {
+      pill.textContent = "Quiet mode";
+      pill.title = "Open Conversation settings";
+      pill.onclick = () => showPage("settings");
+    } else if (companion.snoozed_until > Date.now() / 1000) {
+      const until = new Date(companion.snoozed_until * 1000)
+        .toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+      pill.textContent = `Quiet until ${until} · undo`;
+      pill.title = "Let Alfred speak again";
+      pill.onclick = async () => {
+        try { await updateCompanion({unsnooze: true}); }
+        catch (err) { $("companion-hint").textContent = err.message; }
+      };
+    } else {
+      pill.textContent = "Quiet for a bit";
+      pill.title = "Snooze Alfred for 60 minutes";
+      pill.onclick = async () => {
+        try { await updateCompanion({snooze_minutes: 60}); }
+        catch (err) { $("companion-hint").textContent = err.message; }
+      };
+    }
+  }
+  function renderCompanionSettings(companion) {
+    if (!companion) return;
+    document.querySelectorAll("[data-companion-mode]").forEach((button) => {
+      button.classList.toggle("on", button.dataset.companionMode === companion.mode);
+    });
+    const [start = "", end = ""] = String(companion.quiet_hours || "").split("-");
+    if (document.activeElement !== $("quiet-start")) $("quiet-start").value = start;
+    if (document.activeElement !== $("quiet-end")) $("quiet-end").value = end;
+    if (document.activeElement !== $("companion-test")) {
+      $("companion-test").checked = !!companion.test_mode;
+    }
+    $("companion-try").disabled = !companion.test_mode;
+    const reason = companion.blocked;
+    $("companion-blocked").textContent = reason
+      ? `He'll stay quiet: ${COMPANION_REASONS[reason] || reason}.`
+      : "He'll speak when there's something worth saying.";
+  }
+  function renderCompanion(companion) {
+    if (!companion) return;
+    renderQuietPill(companion);
+    renderCompanionSettings(companion);
+    const remark = companion.pending;
+    if (!remark || remark.id === lastRemarkId || busy || recording || speaking
+        || $("text").value.trim()) return;
+    const div = bubble("alfred", remark.text);
+    div.classList.add("remark");
+    const tags = document.createElement("div");
+    tags.className = "remark-tags";
+    const ownTag = document.createElement("span");
+    ownTag.textContent = "on his own";
+    tags.appendChild(ownTag);
+    if (remark.test) {
+      const testTag = document.createElement("span");
+      testTag.textContent = "test";
+      tags.appendChild(testTag);
+    }
+    div.insertBefore(tags, div.querySelector(".meta"));
+    lastRemarkId = remark.id;
+    api(`/api/companion/${encodeURIComponent(remark.id)}/delivered`, {
+      method: "POST", body: {},
+    }).catch(() => {});
+    if (voiceMode !== "off") void speak(remark.text).catch(() => {});
+  }
+  async function updateCompanion(fields) {
+    const result = await api("/api/companion", {method: "POST", body: fields});
+    if (status) status.companion = result;
+    renderQuietPill(result);
+    renderCompanionSettings(result);
+    return result;
+  }
+  document.querySelectorAll("[data-companion-mode]").forEach((button) => {
+    button.onclick = async () => {
+      $("companion-hint").textContent = "";
+      try { await updateCompanion({mode: button.dataset.companionMode}); }
+      catch (err) { $("companion-hint").textContent = err.message; }
+    };
+  });
+  $("quiet-save").onclick = async () => {
+    const start = $("quiet-start").value, end = $("quiet-end").value;
+    if (!!start !== !!end) {
+      $("companion-hint").textContent = "Choose both times, or leave both blank.";
+      return;
+    }
+    try {
+      await updateCompanion({quiet_hours: start ? `${start}-${end}` : ""});
+      $("companion-hint").textContent = "Quiet hours saved.";
+    } catch (err) { $("companion-hint").textContent = err.message; }
+  };
+  $("companion-test").onchange = async () => {
+    try {
+      await updateCompanion({test_mode: $("companion-test").checked});
+      $("companion-hint").textContent = "";
+    } catch (err) { $("companion-hint").textContent = err.message; }
+  };
+  $("companion-try").onclick = async () => {
+    $("companion-hint").textContent = "";
+    try {
+      const result = await api("/api/companion/try", {
+        method: "POST", body: {},
+      });
+      $("companion-hint").textContent = result.remark
+        ? result.remark.text
+        : `He stayed quiet: ${COMPANION_REASONS[result.reason] || result.reason}.`;
+      await refresh();
+    } catch (err) { $("companion-hint").textContent = err.message; }
+  };
 
   // ---- C.A.T. handoffs ----
   const catCards = new Map();
@@ -1517,7 +1678,14 @@
     try { const p = await api("/api/presence/forget", {method: "POST", body: {}}); if (status) status.presence = p; renderCamera(p); note("I've forgotten your face."); }
     catch (err) { note(err.message, "err"); }
   };
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stopCamera(); else refresh(); });
+  document.addEventListener("visibilitychange", () => {
+    reportCompanionActivity({visible: !document.hidden});
+    if (document.hidden) stopCamera(); else refresh();
+  });
+  reportCompanionActivity({visible: !document.hidden});
+  setInterval(() => {
+    if (!document.hidden) reportCompanionActivity({visible: true});
+  }, 30000);
 
   // ---- hands ----
   let driveUntil = 0, driveUnlimited = false, handsGrants = [];
@@ -1688,6 +1856,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderCat(status.cat);
+      renderCompanion(status.companion);
       if (page === "workshop" || projOpen) loadWorkshop();
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
       const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);

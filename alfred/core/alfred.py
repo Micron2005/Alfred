@@ -32,6 +32,7 @@ from alfred.contracts import (
 )
 from alfred.core import enrollment, planner, scheduler
 from alfred.core.cat import CatDesk
+from alfred.core.companion import Companion
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
@@ -125,6 +126,17 @@ class Alfred:
         self._asked_at = 0.0    # when the message being answered arrived
         self.sight = Sight(cfg, self.state, busy=lambda: self._talking)
         self.cat = CatDesk(self.state)
+        self.companion = Companion(
+            cfg, self.state,
+            llm_complete=lambda *args, **kwargs: llm.complete(*args, **kwargs),
+            persona=self.persona, busy=lambda: self._talking,
+        )
+        self._companion_seen_finished_ids = {
+            row["id"] for row in self.state.db.execute(
+                "SELECT id FROM tasks WHERE finished_at IS NOT NULL "
+                "AND status NOT IN ('queued','claimed','running','pending')"
+            ).fetchall()
+        }
         self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
         self.hands = Hands(self.local_worker_id)
@@ -862,8 +874,10 @@ class Alfred:
                        attachments: list[str] | None = None, *,
                        via: str = "text") -> str:
         self._asked_at = time.time()
+        active_before = self.active_project
         self._talking = True
         try:
+            self.companion.user_turn()
             pending = self.state.undelivered()
             reroute_reply = await self._pending_reroute_reply(message, via)
             if reroute_reply is not None:
@@ -875,6 +889,10 @@ class Alfred:
             if cat_reply is not None:
                 self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
+            companion_reply = self.companion.command(message)
+            if companion_reply is not None:
+                self._remember(message, companion_reply, [], project_id, via=via)
+                return companion_reply
             sight_reply = self.sight.command(message)
             if sight_reply and not self.sight.open:
                 self.presence.set_camera(False)
@@ -910,6 +928,9 @@ class Alfred:
             return await self._converse(message, project_id, attachments, via=via)
         finally:
             self._talking = False
+            if self.active_project and self.active_project != active_before:
+                self.companion.event(
+                    "project_opened", project_id=self.active_project)
 
     async def presence_frame(self, jpeg: bytes,
                              project_id: str | None = None,
@@ -2076,6 +2097,14 @@ class Alfred:
                 log.exception("supervisor tick failed")
             await asyncio.sleep(tick)
 
+    async def companion_loop(self) -> None:
+        while True:
+            try:
+                await self.companion.maybe_remark()
+            except Exception:
+                log.exception("companion loop failed")
+            await asyncio.sleep(10)
+
     async def _write_status(self) -> None:
         """Heartbeat for the dashboard: current household truth to a file the
         status board reads. Best-effort; never breaks supervision."""
@@ -2140,6 +2169,19 @@ class Alfred:
                     f"{row['capability']} failed after repeated worker loss",
                     row["project_id"],
                 )
+        for row in self.state.db.execute(
+            "SELECT id,project_id,capability,status FROM tasks "
+            "WHERE finished_at IS NOT NULL "
+            "AND status NOT IN ('queued','claimed','running','pending') "
+            "ORDER BY finished_at,id"
+        ).fetchall():
+            if row["id"] in self._companion_seen_finished_ids:
+                continue
+            self._companion_seen_finished_ids.add(row["id"])
+            self.companion.event(
+                "task_finished", project_id=row["project_id"],
+                detail=f"{row['capability']} {row['status']}",
+            )
 
         # A machine that shows up should not have to wait for you to think
         # to ask. Noticed here, mentioned on your next turn.

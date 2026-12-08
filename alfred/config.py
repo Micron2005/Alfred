@@ -36,6 +36,11 @@ DEFAULTS: dict = {
         "fallback_after_s": 20,  # no qualified worker in this long -> do it here
         "supervisor_tick_s": 30,
     },
+    "companion": {
+        "mode": "normal",
+        "quiet_hours": "22:00-08:00",
+        "test_mode": False,
+    },
 }
 
 # Probed once at startup so `requires.software` can be enforced honestly

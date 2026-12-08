@@ -20,6 +20,11 @@ Endpoints:
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/workshop        active projects with decisions, questions and recent work
+    GET  /api/companion       conversation settings and pending remark
+    POST /api/companion       update conversation settings
+    POST /api/companion/activity report speech and panel visibility
+    POST /api/companion/try   generate a test remark
+    POST /api/companion/<id>/delivered|dismissed
     POST /api/cat/<id>/context approve project context for a pending handoff
     POST /api/cat/<id>/reply   import a pasted reply
     POST /api/cat/<id>/cancel  cancel a pending handoff
@@ -309,6 +314,24 @@ class Bridge:
 
         return self._presence_call(_set)
 
+    def companion_try(self) -> dict:
+        async def _try() -> dict:
+            companion = self.alfred.companion
+            if not companion.test_mode:
+                raise ValueError("test mode is off")
+            companion.event("test")
+            remark = await companion.maybe_remark()
+            if remark:
+                return {"remark": remark}
+            return {
+                "remark": None,
+                "reason": companion.blocked(companion.clock())
+                or "nothing worth saying",
+            }
+
+        future = asyncio.run_coroutine_threadsafe(_try(), self.loop)
+        return future.result(timeout=CHAT_TIMEOUT_S)
+
     def enroll_presence(self, cancel: bool = False,
                         client: str | None = None) -> dict:
         def _enroll() -> dict:
@@ -461,6 +484,7 @@ class Bridge:
                 "presence": self.alfred.presence.status(),
                 "hands": self.alfred.hands.status(),
                 "cat": self.alfred.cat.list(),
+                "companion": self.alfred.companion.status(),
                 "nodes": nodes,
                 "workers": workers,
                 "projects": self.alfred.state.active_projects(),
@@ -551,6 +575,12 @@ def make_handler(bridge: Bridge):
                     "projects": projects,
                     "tasks": state.recent_tasks(None, 20),
                 })
+            elif self.path == "/api/companion":
+                try:
+                    self._json(200, bridge._presence_call(
+                        bridge.alfred.companion.status))
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
             elif self.path == "/api/memory":
                 self._json(200, self._memory_payload())
             elif self.path == "/api/eyes":
@@ -669,6 +699,111 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path == "/api/companion":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict):
+                        self._json(400, {"error": "companion payload must be an object"})
+                        return
+                    allowed = {
+                        "mode", "quiet_hours", "test_mode", "snooze_minutes",
+                        "unsnooze",
+                    }
+                    if set(payload) - allowed:
+                        self._json(400, {"error": "unsupported companion fields"})
+                        return
+                    types = {
+                        "mode": str,
+                        "quiet_hours": str,
+                        "test_mode": bool,
+                        "unsnooze": bool,
+                    }
+                    for key, expected in types.items():
+                        if key in payload and not isinstance(payload[key], expected):
+                            self._json(400, {"error": f"{key} must be a {expected.__name__}"})
+                            return
+                    if "snooze_minutes" in payload and (
+                        isinstance(payload["snooze_minutes"], bool)
+                        or not isinstance(payload["snooze_minutes"], (int, float))
+                    ):
+                        self._json(400, {"error": "snooze_minutes must be a number"})
+                        return
+
+                    def _set_companion():
+                        snooze = (
+                            0 if payload.get("unsnooze")
+                            else payload.get("snooze_minutes")
+                        )
+                        return bridge.alfred.companion.set(
+                            mode=payload.get("mode"),
+                            quiet_hours=payload.get("quiet_hours"),
+                            test_mode=payload.get("test_mode"),
+                            snooze_minutes=snooze,
+                        )
+
+                    self._json(200, bridge._presence_call(_set_companion))
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/companion/activity":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if (not isinstance(payload, dict)
+                            or not payload
+                            or set(payload) - {"speaking", "visible"}):
+                        self._json(400, {"error": "activity must contain speaking or visible"})
+                        return
+                    for key, value in payload.items():
+                        if not isinstance(value, bool):
+                            self._json(400, {"error": f"{key} must be a boolean"})
+                            return
+
+                    def _activity():
+                        bridge.alfred.companion.activity(**payload)
+                        return bridge.alfred.companion.status()
+
+                    self._json(200, bridge._presence_call(_activity))
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/companion/try":
+                try:
+                    self._json(200, bridge.companion_try())
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path.startswith("/api/companion/"):
+                match = _re.fullmatch(
+                    r"/api/companion/([0-9a-fA-F]{8})/(delivered|dismissed)",
+                    self.path,
+                )
+                if not match:
+                    self._json(400, {"error": "invalid companion remark path"})
+                    return
+                remark_id, action = match.groups()
+                try:
+                    accepted = bridge._presence_call(
+                        lambda: bridge.alfred.companion.take(
+                            remark_id, delivered=action == "delivered"))
+                    if not accepted:
+                        self._json(404, {"error": "no pending remark"})
+                        return
+                    self._json(200, {"ok": True})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path.startswith("/api/cat/"):
                 match = _re.fullmatch(
                     r"/api/cat/(CAT-[0-9A-Fa-f]{6})/"
@@ -1298,8 +1433,11 @@ async def main(
                 )
             )
 
-    background = [asyncio.create_task(alfred.supervise()),
-                  asyncio.create_task(alfred.sight.run())]
+    background = [
+        asyncio.create_task(alfred.supervise()),
+        asyncio.create_task(alfred.sight.run()),
+        asyncio.create_task(alfred.companion_loop()),
+    ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))
         log.info(

@@ -325,6 +325,7 @@ class VoiceAPITests(unittest.TestCase):
             presence=SimpleNamespace(status=lambda: {}),
             hands=SimpleNamespace(status=lambda: {}),
             cat=SimpleNamespace(list=lambda: []),
+            companion=SimpleNamespace(status=lambda: {}),
             local_node_id="voice-test",
         )
         bridge = run_server.Bridge(alfred, loop)
