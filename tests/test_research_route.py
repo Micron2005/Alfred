@@ -171,3 +171,75 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
 
         run.assert_awaited_once()
         self.assertNotIn(NO_TOOL_INSTRUCTION, complete.await_args.args[0])
+
+    def test_attach_deliverables_filters_unopened_markdown_links(self):
+        fetched = "https://example.com/researched"
+        invented = "https://jstor.org/stable/3823894"
+        task = Task(
+            capability="research.web",
+            prompt="Research the topic.",
+        )
+        result = TaskResult(
+            task_id=task.id,
+            worker_id="research-route-test",
+            status="ok",
+            data={"fetched": [fetched]},
+        )
+
+        reply = (
+            f"Keep [the source]({fetched}) but remove [the paper]({invented}).")
+        attached = Alfred._attach_deliverables(
+            reply, [task], {task.id: result}, "research-route-test")
+
+        self.assertIn(f"[the source]({fetched})", attached)
+        self.assertIn("the paper", attached)
+        self.assertNotIn(invented, attached)
+        self.assertIn(
+            "(I removed links I hadn't actually opened.)", attached)
+
+    def test_attach_deliverables_filters_bare_urls_before_sources_block(self):
+        fetched = "https://example.com/researched"
+        invented = "https://aclu.org/issues/death-penalty"
+        task = Task(
+            capability="research.web",
+            prompt="Research the topic.",
+        )
+        result = TaskResult(
+            task_id=task.id,
+            worker_id="research-route-test",
+            status="ok",
+            data={"fetched": [fetched]},
+        )
+
+        attached = Alfred._attach_deliverables(
+            f"Try this: {invented}).",
+            [task],
+            {task.id: result},
+            "research-route-test",
+        )
+
+        self.assertNotIn(invented, attached)
+        notice = "(I removed links I hadn't actually opened.)"
+        self.assertIn(notice, attached)
+        self.assertIn(f"Sources read:\n  {fetched}", attached)
+        self.assertLess(attached.index(notice), attached.index("Sources read:"))
+
+    def test_attach_deliverables_leaves_nonresearch_replies_unchanged(self):
+        url = "https://example.com/not-researched"
+        task = Task(
+            capability="email.draft",
+            prompt="Draft an email.",
+        )
+        result = TaskResult(
+            task_id=task.id,
+            worker_id="research-route-test",
+            status="ok",
+            data={"fetched": [url]},
+        )
+        reply = f"Read [this]({url}) or {url}."
+
+        self.assertEqual(
+            Alfred._attach_deliverables(
+                reply, [task], {task.id: result}, "research-route-test"),
+            reply,
+        )

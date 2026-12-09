@@ -78,6 +78,8 @@ _RESEARCH_WITH_LINKS_SUFFIX = re.compile(
     r"\s+with\s+(?:links|sources)\.?$",
     re.IGNORECASE,
 )
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"https?://\S+")
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -1723,6 +1725,41 @@ class Alfred:
         find it — including which machine it is on, when that is not this
         one. Small models like to describe a draft instead of pasting it."""
         extra: list[str] = []
+        research_tasks = [
+            task for task in tasks if task.capability == "research.web"]
+        if research_tasks:
+            known = set()
+            for task in research_tasks:
+                data = results[task.id].data
+                for key in ("fetched", "urls"):
+                    values = data.get(key, []) if isinstance(data, dict) else []
+                    if isinstance(values, (list, tuple, set)):
+                        known.update(
+                            url for url in values if isinstance(url, str))
+
+            removed_links = False
+
+            def filter_markdown_link(match):
+                nonlocal removed_links
+                if match.group(2) in known:
+                    return match.group(0)
+                removed_links = True
+                return match.group(1)
+
+            reply = _MARKDOWN_LINK_RE.sub(filter_markdown_link, reply)
+
+            def filter_bare_url(match):
+                nonlocal removed_links
+                url = match.group(0).rstrip(".,;!?)")
+                if url in known:
+                    return match.group(0)
+                removed_links = True
+                return ""
+
+            reply = _BARE_URL_RE.sub(filter_bare_url, reply)
+            if removed_links:
+                extra.append("(I removed links I hadn't actually opened.)")
+
         for task in tasks:
             result = results[task.id]
             if task.capability == "marketing.draft" and result.ok and result.summary:
