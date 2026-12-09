@@ -62,6 +62,12 @@ _EMAIL_DRAFT_RE = re.compile(
     r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
     re.IGNORECASE,
 )
+_REVISE_DRAFT_RE = re.compile(
+    r"\b(?:(?:that|this|the|last|previous|same)\s+"
+    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
+    r"soften|reword)\b",
+    re.IGNORECASE,
+)
 _QUOTED_PHRASES_RE = re.compile(
     r'"(?P<double>[^"]*)"|“(?P<curly>[^”]*)”|'
     r"(?<!\S)'(?P<single>[^']*)'(?!\S)",
@@ -1121,8 +1127,31 @@ class Alfred:
             if (
                 not tasks
                 and _EMAIL_DRAFT_RE.search(message)
+                and not re.search(
+                    r"\b(?:don'?t|do\s+not|never|no\s+need\s+to)\b"
+                    r"[^.?!]{0,20}\b(?:draft|write|compose|prepare)\b",
+                    message,
+                    re.IGNORECASE,
+                )
                 and "email.draft" in available
             ):
+                to_match = re.search(
+                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+                    message,
+                )
+                subject_match = re.search(
+                    r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
+                    r"(?=\s+(?:that|which|and|saying|telling|asking)\b"
+                    r"|[.,;!?]|$)",
+                    message,
+                    re.IGNORECASE,
+                )
+                to = to_match.group(1) if to_match else ""
+                subject = subject_match.group(1).strip() if subject_match else ""
+                subject = subject[:80]
+                if subject:
+                    subject = subject[0].upper() + subject[1:]
                 tasks = [Task(
                     capability="email.draft",
                     prompt=message,
@@ -1130,6 +1159,8 @@ class Alfred:
                         "instruction": message,
                         "tone": "professional",
                         "must_include": _quoted_phrases(message),
+                        "to": to,
+                        "subject": subject,
                     },
                     project_id=project_id,
                 )]
@@ -1161,6 +1192,10 @@ class Alfred:
                 ):
                     merged.append(phrase)
             task.inputs["must_include"] = merged
+            if _REVISE_DRAFT_RE.search(message):
+                task.inputs["revise_last"] = True
+            else:
+                task.inputs.pop("revise_last", None)
             body = task.inputs.get("body")
             if not isinstance(body, str) or not body or body not in message:
                 task.inputs.pop("body", None)

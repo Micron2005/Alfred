@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -46,6 +47,31 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
     ):
         return fail(task, "must_include must be a list of strings")
 
+    previous_body = None
+    if inputs.get("revise_last") and body is None:
+        directory = Path.home() / ".alfred" / "drafts"
+        try:
+            latest = max(
+                directory.glob("*.txt"),
+                key=lambda path: path.stat().st_mtime,
+            )
+            previous = latest.read_text(encoding="utf-8")
+        except (OSError, UnicodeError, ValueError):
+            previous = None
+        if previous is not None:
+            header, separator, previous_body = previous.partition("\n\n")
+            if separator:
+                for line in header.splitlines():
+                    key, separator, value = line.partition(":")
+                    if not separator:
+                        continue
+                    if key == "To" and not to:
+                        to = value.strip()
+                    elif key == "Subject" and not subject:
+                        subject = value.strip()
+            else:
+                previous_body = None
+
     if body is None:
         lines = [
             f"Instruction: {instruction}",
@@ -56,6 +82,10 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
         if must_include:
             lines.append(
                 "Required phrases (verbatim): " + ", ".join(must_include))
+        if previous_body is not None:
+            lines.append(
+                "Draft to revise (keep its recipient and subject unless told "
+                f"otherwise):\n{previous_body}")
         prompt = "\n".join(lines)
         draft = await llm.complete(prompt, cfg, system=EMAIL_SYSTEM)
         missing = _missing_phrases(draft, must_include)
@@ -84,15 +114,23 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
     )
     stem = f"{int(time.time())}-{slug}"
     suffix = 1
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     while True:
         numbered = "" if suffix == 1 else f"-{suffix}"
         path = directory / f"{stem}{numbered}.txt"
         try:
-            with path.open("x", encoding="utf-8") as draft_file:
-                draft_file.write(saved)
-            break
+            descriptor = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             suffix += 1
+            continue
+        with os.fdopen(descriptor, "w", encoding="utf-8") as draft_file:
+            draft_file.write(saved)
+        break
     return ok(
         task,
         summary=saved,

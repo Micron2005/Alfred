@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,52 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "including profanity; never censor, soften or asterisk it. Output "
             "only the email body, no subject line, no commentary.",
         )
+
+    async def test_draft_file_is_private_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("file modes are POSIX-specific")
+        result = await email_draft(
+            self.task({"subject": "Private", "body": "Unsent draft."}),
+            self.cfg,
+        )
+
+        mode = Path(result.data["path"]).stat().st_mode & 0o777
+
+        self.assertEqual(mode, 0o600)
+
+    async def test_revise_last_includes_latest_draft_and_reuses_headers(self):
+        drafts = Path.home() / ".alfred" / "drafts"
+        drafts.mkdir(parents=True)
+        older = drafts / "older.txt"
+        latest = drafts / "latest.txt"
+        older.write_text("To: Old\nSubject: Older\n\nOlder body.")
+        latest.write_text(
+            "To: Sam\nSubject: Enclosure build\n"
+            "Status: NOT SENT (draft)\n\nOriginal draft body."
+        )
+        os.utime(older, (100, 100))
+        os.utime(latest, (200, 200))
+        task = self.task({
+            "instruction": "Make that draft shorter.",
+            "revise_last": True,
+        })
+        with patch(
+            "alfred.worker.handlers.email.llm.complete",
+            new_callable=AsyncMock,
+            return_value="Shorter draft body.",
+        ) as complete:
+            result = await email_draft(task, self.cfg)
+
+        prompt = complete.await_args.args[0]
+        self.assertIn(
+            "Draft to revise (keep its recipient and subject unless told "
+            "otherwise):\nOriginal draft body.",
+            prompt,
+        )
+        self.assertIn("To: Sam", prompt)
+        self.assertIn("Subject: Enclosure build", prompt)
+        self.assertTrue(result.summary.startswith(
+            "To: Sam\nSubject: Enclosure build\n"))
 
     async def test_censored_phrase_gets_one_retry(self):
         task = self.task({
