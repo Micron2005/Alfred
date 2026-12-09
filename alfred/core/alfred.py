@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from dataclasses import replace
 from datetime import date, datetime, time as dt_time
 from pathlib import Path
@@ -1191,7 +1192,7 @@ class Alfred:
                             project_id=project_id,
                             idempotency_key=(
                                 f"{project_id or 'adhoc'}:files-delete:"
-                                f"{resolved_path}"
+                                f"{resolved_path}:{uuid.uuid4().hex}"
                             ),
                         )]
             if (

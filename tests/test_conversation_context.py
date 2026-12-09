@@ -463,10 +463,33 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             "SELECT task_json FROM pending_actions"
         ).fetchone()
         parked = json.loads(task_row["task_json"])
-        self.assertEqual(
-            parked["idempotency_key"],
-            f"A:files-delete:{path.resolve()}",
-        )
+        self.assertTrue(
+            parked["idempotency_key"].startswith(
+                f"A:files-delete:{path.resolve()}:"))
+
+    async def test_empty_delete_fallback_keys_are_unique(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        path = approved / "alfred-scratch.txt"
+        path.write_text("scratch")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, _ = self.mock_file_delete_conversation(core)
+        message = f"Delete the file {path}."
+
+        await core.converse(message, project_id="A")
+        await core.converse(message, project_id="A")
+
+        rows = core.state.db.execute(
+            "SELECT task_json FROM pending_actions ORDER BY id"
+        ).fetchall()
+        keys = [json.loads(row["task_json"])["idempotency_key"] for row in rows]
+        self.assertEqual(len(keys), 2)
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertTrue(all(
+            key.startswith(f"A:files-delete:{path.resolve()}:") for key in keys))
+        self.assertEqual(plan.await_count, 2)
+        self.assertEqual(run.await_count, 2)
 
     async def test_delete_fallback_rejects_outside_multiple_and_missing_paths(self):
         core = self.make_core()

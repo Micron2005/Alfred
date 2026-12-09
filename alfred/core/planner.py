@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 from alfred import llm
 from alfred.contracts import Task, TaskResult, WorkerAdvert
@@ -278,7 +279,10 @@ def _build(
         if (entry.get("needs_idempotency")
                 or capability in ("os.apply", "ui.act", "files.change")
                 or capability.startswith(("hw.", "cad."))):
-            task.idempotency_key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+            key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+            if capability == "files.change":
+                key = f"{key}:{uuid.uuid4().hex}"
+            task.idempotency_key = key
         if capability == "ui.act":
             # A click that failed is not re-clicked on Alfred's initiative.
             task.max_retries = 0

@@ -10,11 +10,14 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import run_server
+from alfred.bus.local import LocalBus
 from alfred.capabilities import MANIFEST
-from alfred.contracts import Task
+from alfred.contracts import NodeProfile, Task
+from alfred.core import planner
 from alfred.core.alfred import GATED
 from alfred.core.state import State
 from alfred.worker.handlers import files
+from alfred.worker.runtime import WorkerRuntime
 
 
 class FileCapabilityTests(unittest.TestCase):
@@ -256,6 +259,60 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(link.is_symlink())
         self.assertEqual(target.read_text(), "safe")
+
+    async def test_planned_deletes_of_recreated_path_run_independently(self):
+        path = self.approved / "recreated.txt"
+
+        def planned_delete():
+            tasks, _ = planner._build(
+                [{
+                    "ref": "delete",
+                    "capability": "files.change",
+                    "prompt": "Delete the file.",
+                    "inputs": {"action": "delete", "path": str(path)},
+                }],
+                "Delete the file.",
+                "test-project",
+                ["files.change"],
+            )
+            task = tasks[0]
+            task.inputs.update({
+                "_approved": True,
+                "_folders": [str(self.approved)],
+            })
+            return task
+
+        cfg = {
+            "worker": {
+                "id": "file-change-test",
+                "capabilities": ["files.change"],
+                "concurrency": 1,
+                "long_capabilities": [],
+                "long_concurrency": 1,
+                "heartbeat_s": 60,
+                "software": [],
+            }
+        }
+        with patch(
+            "alfred.worker.runtime.probe",
+            return_value=NodeProfile(node_id="file-change-test", hostname="test"),
+        ):
+            worker = WorkerRuntime(LocalBus(), cfg)
+
+        path.write_text("first")
+        first_task = planned_delete()
+        first_key = first_task.idempotency_key
+        first_result = await worker._execute(first_task)
+        self.assertTrue(first_result.ok)
+        self.assertFalse(path.exists())
+        self.assertEqual(first_task.idempotency_key, first_key)
+
+        path.write_text("second")
+        second_task = planned_delete()
+        self.assertNotEqual(first_key, second_task.idempotency_key)
+        second_result = await worker._execute(second_task)
+        self.assertTrue(second_result.ok)
+        self.assertFalse(path.exists())
 
 
 class ApprovedFoldersAPITests(unittest.TestCase):
