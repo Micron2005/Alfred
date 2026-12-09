@@ -60,6 +60,21 @@ _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
 _FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
 _FILE_PATH_TOKEN_RE = re.compile(r"^(?:/|~/|[A-Za-z]:\\)")
+_EMAIL_DRAFT_RE = re.compile(
+    r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
+    re.IGNORECASE,
+)
+_REVISE_DRAFT_RE = re.compile(
+    r"\b(?:(?:that|this|the|last|previous|same)\s+"
+    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
+    r"soften|reword)\b",
+    re.IGNORECASE,
+)
+_QUOTED_PHRASES_RE = re.compile(
+    r'"(?P<double>[^"]*)"|“(?P<curly>[^”]*)”|'
+    r"(?<!\S)'(?P<single>[^']*)'(?!\S)",
+    re.DOTALL,
+)
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -108,6 +123,21 @@ def _procedure_problem(body: str, step: str) -> str:
         detail = body[len(prefix):].strip()
         return f"{step}: {detail}" if detail else step
     return body
+
+
+def _quoted_phrases(message: str) -> list[str]:
+    phrases = []
+    seen = set()
+    for match in _QUOTED_PHRASES_RE.finditer(message):
+        phrase = next(value for value in match.groups() if value is not None)
+        phrase = phrase.strip()
+        if not 1 <= len(phrase) <= 200 or phrase in seen:
+            continue
+        seen.add(phrase)
+        phrases.append(phrase)
+        if len(phrases) == 5:
+            break
+    return phrases
 
 
 class Alfred:
@@ -1152,8 +1182,81 @@ class Alfred:
                                 f"{resolved_path}"
                             ),
                         )]
+            if (
+                not tasks
+                and _EMAIL_DRAFT_RE.search(message)
+                and not re.search(
+                    r"\b(?:don'?t|do\s+not|never|no\s+need\s+to)\b"
+                    r"[^.?!]{0,20}\b(?:draft|write|compose|prepare)\b",
+                    message,
+                    re.IGNORECASE,
+                )
+                and "email.draft" in available
+            ):
+                to_match = re.search(
+                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+                    message,
+                )
+                subject_match = re.search(
+                    r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
+                    r"(?=\s+(?:that|which|and|saying|telling|asking)\b"
+                    r"|[.,;!?]|$)",
+                    message,
+                    re.IGNORECASE,
+                )
+                to = to_match.group(1) if to_match else ""
+                subject = subject_match.group(1).strip() if subject_match else ""
+                subject = subject[:80]
+                if subject:
+                    subject = subject[0].upper() + subject[1:]
+                tasks = [Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={
+                        "instruction": message,
+                        "tone": "professional",
+                        "must_include": _quoted_phrases(message),
+                        "to": to,
+                        "subject": subject,
+                    },
+                    project_id=project_id,
+                )]
         else:
             tasks = []
+
+        for task in tasks:
+            if task.capability != "email.draft":
+                continue
+            task.inputs["instruction"] = message
+            if re.search(
+                r"\b(blunt|swear\w*|profan\w*|harsh|don'?t soften)\b",
+                message, re.IGNORECASE,
+            ):
+                task.inputs["tone"] = "blunt"
+            elif re.search(r"\bcasual\b", message, re.IGNORECASE):
+                task.inputs["tone"] = "casual"
+            else:
+                task.inputs["tone"] = "professional"
+            existing = task.inputs.get("must_include")
+            planner_phrases = existing if isinstance(existing, list) else []
+            merged = []
+            for phrase in [*_quoted_phrases(message), *planner_phrases]:
+                if (
+                    isinstance(phrase, str)
+                    and phrase
+                    and phrase in message
+                    and phrase not in merged
+                ):
+                    merged.append(phrase)
+            task.inputs["must_include"] = merged
+            if _REVISE_DRAFT_RE.search(message):
+                task.inputs["revise_last"] = True
+            else:
+                task.inputs.pop("revise_last", None)
+            body = task.inputs.get("body")
+            if not isinstance(body, str) or not body or body not in message:
+                task.inputs.pop("body", None)
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
@@ -1176,8 +1279,36 @@ class Alfred:
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
         self._save_last_run(message, project_id, attachments, tasks)
-        reply = await self._speak_and_attach(
-            message, tasks, records, checked, briefing, recent, via=via)
+        email_tasks = [
+            task for task in tasks if task.capability == "email.draft"
+        ]
+        results = {task.id: result for task, result, _ in records}
+        if (
+            email_tasks
+            and len(email_tasks) == len(tasks)
+            and all(results[task.id].ok for task in email_tasks)
+        ):
+            drafts = []
+            for task in email_tasks:
+                result = results[task.id]
+                path = (result.data or {}).get("path", "")
+                drafts.append(
+                    f"{result.summary}\n\nSaved as an unsent draft: {path}")
+            reply = (
+                "Here's the draft. It's saved, not sent; nothing goes out "
+                "without you.\n\n" + "\n\n".join(drafts)
+            )
+        else:
+            reply = await self._speak_and_attach(
+                message, tasks, records, checked, briefing, recent, via=via)
+            for task in email_tasks:
+                result = results[task.id]
+                if result.ok:
+                    continue
+                error = result.error or result.summary or "failed"
+                failure = "The draft failed: " + error
+                if failure not in reply:
+                    reply = reply.rstrip() + "\n\n" + failure
         remember_reply(reply)
         self._learn_in_background(message)
         return reply
@@ -1738,6 +1869,15 @@ class Alfred:
                 probe = " ".join(draft.split())[:60]
                 if probe and probe not in " ".join(reply.split()):
                     extra.append(draft)
+            if task.capability == "email.draft" and result.ok and result.summary:
+                draft = result.summary
+                if draft not in reply:
+                    extra.append(draft)
+                path = (result.data or {}).get("path")
+                if path:
+                    saved = f"Saved as an unsent draft: {path}"
+                    if saved not in reply:
+                        extra.append(saved)
             if task.capability == "research.web" and result.ok:
                 missing = [u for u in result.data.get("fetched", []) if u not in reply]
                 if missing:
@@ -1746,6 +1886,8 @@ class Alfred:
         for task in tasks:
             result = results[task.id]
             if not result.ok:
+                continue
+            if task.capability == "email.draft":
                 continue
             where = "" if result.worker_id in {local_worker_id, ""} else f"  (on {result.worker_id})"
             paths = [url2pathname(urlparse(u).path) for u in result.artifacts if u.startswith("file:")]

@@ -43,7 +43,7 @@ claim_delay_s = 0
 capabilities = [
     "code.write", "code.test", "calc.engineering",
     "research.web", "research.document", "docs.write",
-    "marketing.audit", "marketing.draft",
+    "marketing.audit", "marketing.draft", "email.draft",
     "cad.measure", "cad.variables", "cad.export", "cad.evaluate",
     "cad.generate", "cad.inspect",
     "os.observe", "os.apply",

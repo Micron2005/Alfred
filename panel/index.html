@@ -456,6 +456,10 @@
         <input type="time" id="quiet-end" aria-label="Quiet hours end">
         <button class="btn" id="quiet-save">Save</button>
       </div>
+      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
+        <input type="text" id="companion-topics" placeholder="Topics he can bring up, comma separated" aria-label="Topics he can bring up" style="flex:1">
+        <button class="btn" id="companion-topics-save">Save</button>
+      </div>
       <div class="hint" id="companion-blocked"></div>
       <div class="row" style="margin-top:8px">
         <label class="hint"><input type="checkbox" id="companion-test"> Test mode (fake project, nothing saved)</label>
@@ -475,11 +479,12 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  let status = null, lastDefaultProject = null, busy = false, lastWatchedNotice = null;
+  let status = null, lastDefaultProject = null, busy = false, lastWatchedNotice = null, chatAbort = null;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
       headers: {"Content-Type": "application/json"}, ...opts,
+      signal: opts.signal,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     if (res.status === 401) { showLogin(true); throw new Error("locked"); }
@@ -493,13 +498,20 @@
 
   // ---- presence: one orb that shows idle, listening, thinking, speaking ----
   const orb = $("orb"), g = orb.getContext("2d");
-  let mode = "idle", level = 0, levelSource = null;
-  const MOODS = {idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking"};
+  let mode = "idle", level = 0, levelSource = null, stoppedTimer = null;
+  const MOODS = {idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", stopped: "Stopped"};
   function setMode(m) {
     mode = m;
     if (m === "speaking") $("mood").innerHTML = 'Speaking · <button id="hush">stop</button>';
     else $("mood").textContent = MOODS[m] || "Ready";
-    const hush = $("hush"); if (hush) hush.onclick = stopSpeaking;
+    const hush = $("hush"); if (hush) hush.onclick = () => stopSpeaking(true);
+  }
+  function showStopped() {
+    setMode("stopped");
+    clearTimeout(stoppedTimer);
+    stoppedTimer = setTimeout(() => {
+      if (mode === "stopped") setMode("idle");
+    }, 1800);
   }
   let ink = "#ece6d8", brass = "#b59a63", blinkAt = 2500;
   function readColors() {
@@ -512,7 +524,7 @@
     if (levelSource) target = Math.min(1, levelSource() * 6);
     level += (target - level) * 0.25;
     g.clearRect(0, 0, W, W); g.lineCap = "round";
-    g.strokeStyle = brass; g.globalAlpha = mode === "idle" ? 0.6 : 0.95;
+    g.strokeStyle = brass; g.globalAlpha = mode === "stopped" ? 0.28 : mode === "idle" ? 0.6 : 0.95;
     g.lineWidth = W * (0.018 + (mode === "listening" ? level * 0.035 : 0));
     g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.stroke();
     g.globalAlpha = 1;
@@ -521,7 +533,7 @@
       g.beginPath(); g.arc(c, c, R, a, a + 0.75); g.stroke();
     }
     if (t > blinkAt + 160) blinkAt = t + 2500 + Math.random() * 4500;
-    const blinking = t > blinkAt && (mode === "idle" || mode === "listening");
+    const blinking = t > blinkAt && (mode === "idle" || mode === "stopped" || mode === "listening");
     const lx = mode === "thinking" ? R * 0.1 : 0, ly = mode === "thinking" ? -R * 0.1 : 0;
     const eh = R * (mode === "listening" ? 0.19 : 0.15) * (blinking ? 0.12 : 1), ew = R * 0.075;
     g.fillStyle = ink;
@@ -599,18 +611,32 @@
       mine.appendChild(th);
     }
     const pending = thinkingBubble(); setMode("thinking");
-    let spoken = null;
+    const controller = new AbortController();
+    chatAbort = controller;
+    let spoken = null, stopped = false;
     try {
-      const r = await api("/api/chat", {method: "POST", body: {message: text, via, attachments: att.map((a) => a.path)}});
+      const r = await api("/api/chat", {
+        method: "POST", body: {message: text, via, attachments: att.map((a) => a.path)},
+        signal: controller.signal,
+      });
       pending.querySelector(".body").classList.remove("dots");
       setBubble(pending, "alfred", r.reply);
       if (shouldSpeak(via)) spoken = r.spoken || r.reply;
     } catch (err) {
       pending.querySelector(".body").classList.remove("dots");
-      setBubble(pending, "err", err.message === "locked" ? "Locked. Unlock and send it again." : "I couldn't answer just now: " + err.message);
+      if (err.name === "AbortError") {
+        stopped = true;
+        setBubble(pending, "alfred", "Stopped. He may still finish that in the background.");
+      } else {
+        setBubble(pending, "err", err.message === "locked" ? "Locked. Unlock and send it again." : "I couldn't answer just now: " + err.message);
+      }
     } finally {
-      busy = false; $("send").disabled = false; setMode("idle"); refresh();
+      if (chatAbort === controller) chatAbort = null;
+      busy = false; $("send").disabled = false;
+      if (stopped) showStopped(); else setMode("idle");
+      refresh();
     }
+    if (stopped) return;
     if (spoken) await speak(spoken);
     if (handsFree && via === "voice") startListening(true);
   }
@@ -737,8 +763,9 @@
   };
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (speaking) stopSpeaking();
-    if (recording) cancelListening();
+    if (chatAbort) chatAbort.abort();
+    stopSpeaking(true);
+    if (recording || handsFree) stopMic();
   });
 
   // ---- voice out ----
@@ -757,13 +784,19 @@
   };
   renderVoiceMode();
 
-  let speaking = false, currentAudio = null, endSpeech = null, warnedNoVoice = false;
-  function stopSpeaking() {
-    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  let speaking = false, currentAudio = null, endSpeech = null, warnedNoVoice = false, ttsAbort = null;
+  function stopSpeaking(user = false) {
+    const wasSpeaking = speaking || !!ttsAbort;
+    if (ttsAbort) { ttsAbort.abort(); ttsAbort = null; }
+    if (currentAudio) { currentAudio.pause(); currentAudio.src = ""; currentAudio = null; }
     if (window.speechSynthesis) speechSynthesis.cancel();
     levelSource = null;
-    if (speaking) { speaking = false; setMode(busy ? "thinking" : "idle"); }
+    if (speaking) {
+      speaking = false;
+      if (!user || !wasSpeaking) setMode(busy ? "thinking" : "idle");
+    }
     if (endSpeech) { const f = endSpeech; endSpeech = null; f(); }
+    if (user && wasSpeaking) showStopped();
   }
   function localVoice() {
     if (!window.speechSynthesis) return null;
@@ -773,19 +806,29 @@
   async function speak(text) {
     stopSpeaking();
     if (!text) return;
+    const controller = new AbortController();
+    ttsAbort = controller;
     speaking = true; setMode("speaking");
     const done = new Promise((resolve) => { endSpeech = resolve; });
     try {
-      const res = await fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
-      if (!speaking) return;
+      const res = await fetch("/api/tts", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({text}), signal: controller.signal,
+      });
+      if (!speaking || ttsAbort !== controller) return;
       if (!res.ok) throw new Error("no server voice");
-      const audio = new Audio(URL.createObjectURL(await res.blob()));
+      const blob = await res.blob();
+      if (ttsAbort !== controller) return;
+      ttsAbort = null;
+      if (!speaking) return;
+      const audio = new Audio(URL.createObjectURL(blob));
       currentAudio = audio;
       try { const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination); levelSource = () => rmsOf(an); } catch (e) {}
       audio.onended = () => { if (currentAudio === audio) stopSpeaking(); };
       await audio.play();
     } catch (e) {
-      if (!speaking) return;
+      if (ttsAbort === controller) ttsAbort = null;
+      if (!speaking || e.name === "AbortError") return;
       const v = localVoice();
       if (!v) {
         if (!warnedNoVoice) { warnedNoVoice = true; note("I can't speak out loud on this machine yet. See Settings → Voice."); }
@@ -862,7 +905,7 @@
   }
   async function onRecorded(blob, auto) {
     teardownMic();
-    if (cancelled || (auto && !heardSpeech)) { setMode("idle"); return; }
+    if (cancelled || (auto && !heardSpeech)) { if (mode !== "stopped") setMode("idle"); return; }
     setMode("thinking");
     try {
       const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
@@ -937,7 +980,12 @@
       : handsFree ? "Hands-free: it opens again after each reply." : "Off. It only opens while you hold Talk, or in hands-free.";
     $("pm-micstop").disabled = !on;
   }
-  function stopMic() { micGen++; setHandsFree(false); if (recording) cancelListening(); }
+  function stopMic() {
+    const wasActive = recording || handsFree;
+    micGen++; setHandsFree(false);
+    if (recording) cancelListening();
+    if (wasActive && !speaking) showStopped();
+  }
   $("micchip").onclick = stopMic; $("pm-micstop").onclick = stopMic;
   $("handsfree").onclick = () => {
     setHandsFree(!handsFree);
@@ -1248,6 +1296,7 @@
     "he's speaking": "he's waiting while you speak",
     "you're mid-reply": "he'll wait until you've finished",
     "talked just now": "he's letting the conversation breathe",
+    "waiting for you": "he's waiting for you to answer his last remark",
     cooldown: "he's giving the last remark some space",
     "daily limit": "he's said enough for today",
   };
@@ -1276,7 +1325,7 @@
       };
     }
   }
-  let quietDirty = false;
+  let quietDirty = false, topicsDirty = false;
   function renderCompanionSettings(companion) {
     if (!companion) return;
     document.querySelectorAll("[data-companion-mode]").forEach((button) => {
@@ -1286,6 +1335,10 @@
     if (!quietDirty) {
       $("quiet-start").value = start;
       $("quiet-end").value = end;
+    }
+    if (!topicsDirty) {
+      $("companion-topics").value = Array.isArray(companion.topics)
+        ? companion.topics.join(", ") : "";
     }
     if (document.activeElement !== $("companion-test")) {
       $("companion-test").checked = !!companion.test_mode;
@@ -1338,6 +1391,7 @@
   });
   $("quiet-start").addEventListener("input", () => { quietDirty = true; });
   $("quiet-end").addEventListener("input", () => { quietDirty = true; });
+  $("companion-topics").addEventListener("input", () => { topicsDirty = true; });
   $("quiet-save").onclick = async () => {
     const start = $("quiet-start").value, end = $("quiet-end").value;
     if (!!start !== !!end) {
@@ -1348,6 +1402,16 @@
       await updateCompanion({quiet_hours: start ? `${start}-${end}` : ""});
       quietDirty = false;
       $("companion-hint").textContent = "Quiet hours saved.";
+    } catch (err) { $("companion-hint").textContent = err.message; }
+  };
+  $("companion-topics-save").onclick = async () => {
+    const topics = $("companion-topics").value
+      .split(",").map((topic) => topic.trim()).filter(Boolean);
+    try {
+      const companion = await updateCompanion({topics});
+      topicsDirty = false;
+      renderCompanionSettings(companion);
+      $("companion-hint").textContent = "Topics saved.";
     } catch (err) { $("companion-hint").textContent = err.message; }
   };
   $("companion-test").onchange = async () => {
@@ -1797,7 +1861,7 @@
       active.reduce((latest, grant) => Math.max(latest, grant.expiresAt), 0);
     const driving = active.length > 0;
     const left = driving && !driveUnlimited ? Math.max(0, Math.round((driveUntil - now) / 1000)) : 0;
-    $("stopall").classList.toggle("on", driving || recording || handsFree || speaking || !!(cam && cam.camera));
+    $("stopall").classList.toggle("on", driving || recording || handsFree || speaking || !!chatAbort || !!(cam && cam.camera));
     const where = active.map((grant) => grant.machine).join(", ");
     $("rcchip").classList.toggle("live", driving);
     $("rcchip").querySelector(".eye").className = "eye" + (driving ? " on" : "");
@@ -1853,9 +1917,11 @@
     catch (err) { note(err.message, "err"); }
   }
   function stopAll() {
-    stopMic(); stopSpeaking();
+    if (chatAbort) chatAbort.abort();
+    stopMic(); stopSpeaking(true);
     if (cam && cam.camera) setCamera(false, true);
     stopActions();
+    showStopped();
   }
   $("stopbtn").onclick = stopActions; $("stopall").onclick = stopAll;
   $("rcchip").onclick = () => { if (handsGrants.length) stopActions(); else showPage("devices"); };
