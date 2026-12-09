@@ -66,6 +66,10 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         min_ram_gb=1, needs_model=True, weight="light",
     ),
     Capability(
+        "email.draft", "Draft an email and save it locally as an unsent draft. Never sends.",
+        min_ram_gb=1, needs_model=True, weight="light", owner_only=True,
+    ),
+    Capability(
         "hw.mqtt", "Publish commands to MQTT devices",
         python_pkgs=["paho"], min_ram_gb=0.5, weight="light",
     ),

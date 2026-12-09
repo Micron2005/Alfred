@@ -708,7 +708,7 @@ def make_handler(bridge: Bridge):
                         return
                     allowed = {
                         "mode", "quiet_hours", "test_mode", "snooze_minutes",
-                        "unsnooze",
+                        "unsnooze", "topics",
                     }
                     if set(payload) - allowed:
                         self._json(400, {"error": "unsupported companion fields"})
@@ -718,6 +718,7 @@ def make_handler(bridge: Bridge):
                         "quiet_hours": str,
                         "test_mode": bool,
                         "unsnooze": bool,
+                        "topics": list,
                     }
                     for key, expected in types.items():
                         if key in payload and not isinstance(payload[key], expected):
@@ -740,6 +741,7 @@ def make_handler(bridge: Bridge):
                             quiet_hours=payload.get("quiet_hours"),
                             test_mode=payload.get("test_mode"),
                             snooze_minutes=snooze,
+                            topics=payload.get("topics"),
                         )
 
                     self._json(200, bridge._presence_call(_set_companion))
