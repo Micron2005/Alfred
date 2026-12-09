@@ -133,6 +133,15 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.state.count_turns("User"), 1)
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
 
+    async def test_email_opt_out_skips_deterministic_fallback(self):
+        with self._mock_conversation([]) as (plan, run, speak):
+            await self.core.converse("Don't draft an email yet.")
+
+        plan.assert_awaited_once()
+        run.assert_not_awaited()
+        speak.assert_awaited_once()
+        self.assertEqual(self.last_tasks, [])
+
     async def test_revision_request_sets_revise_last(self):
         message = "Make that draft shorter."
         task = Task(
