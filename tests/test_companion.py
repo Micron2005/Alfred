@@ -148,10 +148,11 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         companion.event("test")
         self.assertEqual(companion._event["kind"], "test")
 
-    async def test_waiting_for_user_until_a_turn_follows_the_last_remark(self):
+    async def test_waiting_for_user_until_a_turn_follows_last_delivery(self):
         self.companion.event("task_finished", detail="code.write ok")
         remark = await self.companion.maybe_remark()
         self.assertIsNotNone(remark)
+        self.assertTrue(self.companion.take(remark["id"], delivered=True))
         self.assertEqual(
             self.companion.blocked(self.clock()), "waiting for you")
 
