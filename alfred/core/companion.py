@@ -112,6 +112,7 @@ class Companion:
         self.last_at = 0.0
         self.recent = []
         self._daily_times = []
+        self._last_delivered_at = 0.0
         self._event = None
         self.pending = None
         self._speaking = False
@@ -312,8 +313,8 @@ class Companion:
             last = self._last_user()
             if last and now - last["at"] < 90:
                 return "talked just now"
-            if self._daily_times and (
-                last is None or last["at"] < self._daily_times[-1]
+            if self._last_delivered_at and (
+                last is None or last["at"] < self._last_delivered_at
             ):
                 return "waiting for you"
             limits = self.MODES[self.mode]
@@ -523,6 +524,7 @@ class Companion:
                     "Alfred", pending["text"],
                     pending["event"].get("project_id"),
                 )
+                self._last_delivered_at = now
         finally:
             self.pending = None
         return True

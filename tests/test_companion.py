@@ -525,6 +525,23 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.companion.pending)
         self.assertFalse(self.companion.take(replaced["id"], delivered=True))
 
+    async def test_waiting_for_you_tracks_only_delivered_remarks(self):
+        self.companion.event("task_finished", detail="first result")
+        dismissed = await self.companion.maybe_remark()
+        self.assertIsNotNone(dismissed)
+        self.assertTrue(self.companion.take(dismissed["id"], delivered=False))
+
+        self.clock.advance(46 * 60)
+        self.companion.event("task_finished", detail="second result")
+        delivered = await self.companion.maybe_remark()
+        self.assertIsNotNone(delivered)
+        self.assertTrue(self.companion.take(delivered["id"], delivered=True))
+        self.assertEqual(self.companion.blocked(self.clock()), "waiting for you")
+
+        self.state.log_turn("User", "Thanks, I see.", at=self.clock())
+        self.clock.advance(91)
+        self.assertNotEqual(self.companion.blocked(self.clock()), "waiting for you")
+
     async def test_snooze_drops_pending_companion_remark(self):
         self.companion.event("task_finished", detail="code.write ok")
         remark = await self.companion.maybe_remark()
