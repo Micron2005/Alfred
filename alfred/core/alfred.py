@@ -1992,7 +1992,11 @@ class Alfred:
         reply_folded = reply.casefold()
         for task in tasks:
             result = results[task.id]
-            if result.ok or task.capability == "email.draft":
+            if (
+                result.ok
+                or result.status == "pending"
+                or task.capability == "email.draft"
+            ):
                 continue
             error = result.error or result.summary or "failed"
             if error[:60].casefold() not in reply_folded:
