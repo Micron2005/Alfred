@@ -120,6 +120,8 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         result = self.last_records[0][1]
         self.assertEqual(task.capability, "email.draft")
         self.assertNotIn("revise_last", task.inputs)
+        self.assertEqual(task.inputs["to"], "Sam")
+        self.assertEqual(task.inputs["subject"], "Enclosure build")
         self.assertEqual(task.inputs["must_include"], ["this is a damn mess"])
         self.assertIn("Required phrases (verbatim): this is a damn mess",
                       complete.await_args.args[0])

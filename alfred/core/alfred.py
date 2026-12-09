@@ -1135,6 +1135,23 @@ class Alfred:
                 )
                 and "email.draft" in available
             ):
+                to_match = re.search(
+                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+                    message,
+                )
+                subject_match = re.search(
+                    r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
+                    r"(?=\s+(?:that|which|and|saying|telling|asking)\b"
+                    r"|[.,;!?]|$)",
+                    message,
+                    re.IGNORECASE,
+                )
+                to = to_match.group(1) if to_match else ""
+                subject = subject_match.group(1).strip() if subject_match else ""
+                subject = subject[:80]
+                if subject:
+                    subject = subject[0].upper() + subject[1:]
                 tasks = [Task(
                     capability="email.draft",
                     prompt=message,
@@ -1142,6 +1159,8 @@ class Alfred:
                         "instruction": message,
                         "tone": "professional",
                         "must_include": _quoted_phrases(message),
+                        "to": to,
+                        "subject": subject,
                     },
                     project_id=project_id,
                 )]
