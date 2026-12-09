@@ -1138,7 +1138,10 @@ class Alfred:
                 and "email.draft" in available
             ):
                 to_match = re.search(
-                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"\b(?:e-?mail|reply|message|note)\s+"
+                    r"(?:back\s+)?to\s+"
+                    r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"the\s+[a-z]\w*|"
                     r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
                     message,
                 )

@@ -135,6 +135,28 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.state.count_turns("User"), 1)
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
 
+    async def test_email_fallback_extracts_only_a_recipient_after_email_noun(self):
+        cases = (
+            ("Draft an email to the team about switching to Google Workspace",
+             "the team"),
+            ("Draft an email to Sam about switching to Google Workspace", "Sam"),
+            ("Draft an email about switching to Google Workspace", ""),
+        )
+        for message, recipient in cases:
+            with self.subTest(message=message):
+                with (
+                    self._mock_conversation([]) as (plan, run, _),
+                    patch(
+                        "alfred.worker.handlers.email.llm.complete",
+                        new_callable=AsyncMock, return_value="A draft.",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                plan.assert_awaited_once()
+                run.assert_awaited_once()
+                self.assertEqual(self.last_tasks[0].inputs["to"], recipient)
+
     async def test_email_opt_out_skips_deterministic_fallback(self):
         for message in ("Don't draft an email yet.", "Don’t draft an email yet."):
             with self.subTest(message=message):
