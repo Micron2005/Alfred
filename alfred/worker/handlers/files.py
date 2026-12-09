@@ -268,13 +268,16 @@ async def files_local(task: Task, _cfg: dict) -> TaskResult:
                 return fail(task, "content must be a string")
             if not path.is_file():
                 return fail(task, f"{path} is not an existing file")
-            with path.open("r+b") as output:
-                output.seek(0, os.SEEK_END)
-                if output.tell():
-                    output.seek(-1, os.SEEK_END)
-                    if output.read(1) != b"\n":
-                        output.write(b"\n")
-                output.write(content.encode("utf-8"))
+            needs_newline = False
+            with path.open("rb") as source:
+                source.seek(0, os.SEEK_END)
+                if source.tell():
+                    source.seek(-1, os.SEEK_END)
+                    needs_newline = source.read(1) != b"\n"
+            with path.open("a", encoding="utf-8") as output:
+                if needs_newline:
+                    output.write("\n")
+                output.write(content)
             return ok(task, f"Added to {path}.", data={"path": str(path)})
         return fail(task, f"unknown files.local action {action!r}")
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
