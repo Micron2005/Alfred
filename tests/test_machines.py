@@ -1,8 +1,10 @@
+import asyncio
 import json
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from alfred.bus.local import LocalBus
@@ -66,6 +68,26 @@ class MachineContractTests(unittest.IsolatedAsyncioTestCase):
                 ("alfred.task.code.test", _durable_name("code.test")),
             ],
         )
+
+    async def test_nats_bus_ignores_untracked_results(self):
+        bus = NatsBus.__new__(NatsBus)
+        bus._results = {}
+
+        unsolicited = TaskResult(
+            task_id="remote-screenshot", worker_id="work",
+            data={"image_b64": "large"},
+        )
+        await bus._on_result(
+            SimpleNamespace(data=unsolicited.to_json().encode()))
+        self.assertEqual(bus._results, {})
+
+        task_id = "submitted-task"
+        future = asyncio.get_running_loop().create_future()
+        bus._results[task_id] = future
+        expected = TaskResult(
+            task_id=task_id, worker_id="work", summary="done")
+        await bus._on_result(SimpleNamespace(data=expected.to_json().encode()))
+        self.assertEqual(future.result().task_id, task_id)
 
     def test_contract_readers_ignore_unknown_json_keys(self):
         self.assertEqual(
@@ -355,6 +377,30 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.core.converse("Project Atlas lives on my zenbook")
         self.assertEqual(reply, "Okay, Atlas lives on the zenbook.")
         self.assertEqual(self.core.state.project(project_id)["machine"], "zenbook")
+
+    async def test_project_pin_preserves_planner_target_for_hands_tasks(self):
+        project_id = self.core.state.create_project("Atlas")
+        self.core.state.set_project_machine(project_id, "zenbook")
+        screen_task = Task(
+            capability="screen.grab", prompt="look at the work screen",
+            project_id=project_id, target="work",
+        )
+        plain_task = Task(
+            capability="code.test", prompt="run tests", project_id=project_id,
+        )
+        workers = [
+            advert("work", ["screen.grab"]),
+            advert("zenbook", ["code.test"]),
+        ]
+
+        reroute = await self.core._route_tasks(
+            [screen_task, plain_task], "Check the next project task",
+            project_id, workers,
+        )
+
+        self.assertIsNone(reroute)
+        self.assertEqual(screen_task.target, "work")
+        self.assertEqual(plain_task.target, "zenbook")
 
     async def test_project_machine_offline_response_names_the_project(self):
         self.add_machine()

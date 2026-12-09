@@ -222,6 +222,7 @@ class Alfred:
                                 f"{machine}'s screen picture arrived without an image."
                             )
                             result.error = "screen capture result had no image"
+                            result.status = "error"
                         else:
                             question = (
                                 task.inputs.get("question") or task.prompt
@@ -241,6 +242,7 @@ class Alfred:
                                     f"model failed: {exc}"
                                 )
                                 result.error = f"vision model failed: {exc}"
+                                result.status = "error"
                 self.state.finish(task.id, result.status, result.summary, result.error or "")
                 for uri in result.artifacts:
                     self.state.add_artifact(task.project_id or "", task.id, uri)
@@ -627,9 +629,16 @@ class Alfred:
         named = self._named_machine(message)
         project_target = project.get("machine") if project else None
         target = forced_target or named or project_target
-        if target:
+        if forced_target or named:
             for task in tasks:
                 task.target = target
+        elif project_target:
+            for task in tasks:
+                if (
+                    task.capability not in {"screen.grab", "ui.windows", "ui.act"}
+                    or not task.target
+                ):
+                    task.target = project_target
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:
@@ -1628,7 +1637,24 @@ class Alfred:
             return False
         m = message.lower()
         others = (self._online_nodes | self._offline_nodes) - {self.local_node_id}
-        return not any(n.lower() in m for n in others)
+        if any(n.lower() in m for n in others):
+            return False
+        for node in self.state.all_nodes():
+            name = (node.get("name") or "").strip()
+            if (
+                not name
+                or node.get("node_id") == self.local_node_id
+                or name.casefold() == self.local_worker_id.casefold()
+            ):
+                continue
+            escaped = re.escape(name)
+            machine_reference = (
+                rf"\b(?:on|using|with|from|of)\s+(?:the\s+|my\s+)?{escaped}\b"
+                rf"|\b{escaped}(?:['’]s\b|\s+(?:screen|computer|laptop|pc|machine)\b)"
+            )
+            if re.search(machine_reference, message, re.IGNORECASE):
+                return False
+        return True
 
     async def _fresh_look(self, question: str) -> str:
         try:

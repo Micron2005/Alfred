@@ -14,6 +14,7 @@ from alfred.bus.local import LocalBus
 from alfred.contracts import Task, TaskResult, WorkerAdvert
 from alfred.core.alfred import Alfred
 from alfred.core.hands import Hands
+from alfred.worker.handlers.screen import MAX_SCREEN_IMAGE_B64_CHARS
 from alfred.worker import handlers
 import run_server
 
@@ -97,6 +98,11 @@ class HandsGrantTests(unittest.TestCase):
             ("drive the work computer for 10 minutes", "work", False),
             ("drive on work for 10 minutes", "work", False),
             ("drive work for 10 min", "work", False),
+            ("drive for 10 minutes on work", "work", False),
+            ("drive for 10 min on the work computer", "work", False),
+            ("take over for 5 minutes on work", "work", False),
+            ("drive for 10 minutes\nthanks", "zenbook", False),
+            ("drive for 10 minutes on work\nthanks", "work", False),
             ("you can drive the work computer", "work", True),
             ("you can drive work", "work", True),
             ("take over the work computer", "work", True),
@@ -119,6 +125,16 @@ class HandsGrantTests(unittest.TestCase):
         hands.command("you can drive the work computer", resolver)
         self.assertEqual(resolver.attempts[:2], ["work computer", "work"])
 
+    def test_unknown_trailing_timed_machine_name_is_not_granted_locally(self):
+        hands = Hands("zenbook")
+        reply = hands.command(
+            "drive for 10 minutes on mystery", machine_resolver())
+        self.assertEqual(
+            reply,
+            "I don't know a machine called mystery. Known machines: work, zenbook.",
+        )
+        self.assertEqual(hands.grants, {})
+
     def test_unlimited_reply_uses_the_required_revocation_guidance(self):
         reply = Hands("zenbook").command("you can drive work", machine_resolver())
         self.assertEqual(
@@ -127,6 +143,14 @@ class HandsGrantTests(unittest.TestCase):
             "keystroke is logged on my page; say \"take away hands\" or press STOP "
             "to end it. Restarting me also ends it.",
         )
+
+    def test_bare_local_grant_is_case_insensitive(self):
+        for phrase in ("You can drive.", "YOU CAN DRIVE"):
+            with self.subTest(phrase=phrase):
+                hands = Hands("zenbook")
+                reply = hands.command(phrase, machine_resolver())
+                self.assertIsNotNone(reply)
+                self.assertTrue(hands.driving_on("zenbook"))
 
     def test_revocation_phrases_revoke_one_machine_or_every_machine(self):
         for phrase in (
@@ -334,6 +358,24 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.data["image_b64"], base64.b64encode(png).decode())
         self.assertEqual(result.data["mime"], "image/png")
 
+    async def test_worker_screen_grab_rejects_oversized_base64(self):
+        too_large = b"x" * (MAX_SCREEN_IMAGE_B64_CHARS * 3 // 4 + 1)
+
+        async def fake_capture(dest):
+            dest.write_bytes(too_large)
+            return True, ""
+
+        screen_grab = handlers.get_handler("screen.grab")
+        with patch("alfred.worker.handlers.screen.capture",
+                   new_callable=AsyncMock, side_effect=fake_capture):
+            result = await screen_grab(
+                Task(capability="screen.grab", prompt="capture"), {})
+
+        self.assertEqual(result.status, "error")
+        self.assertNotIn("image_b64", result.data)
+        self.assertIn("too large to send over the machine network", result.error)
+        self.assertIn("MB", result.error)
+
     async def test_brain_describes_capture_and_scrubs_image_before_state_finish(self):
         temp_dir = tempfile.TemporaryDirectory()
         core = Alfred(LocalBus(), {
@@ -381,7 +423,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
             complete.await_args.kwargs["model"], "local-vision")
         self.assertTrue(complete.await_args.args[0].startswith("Read the error message"))
 
-    async def test_brain_keeps_ok_status_but_records_vision_failure(self):
+    async def test_brain_marks_vision_failure_as_error(self):
         temp_dir = tempfile.TemporaryDirectory()
         core = Alfred(LocalBus(), {
             "core": {
@@ -394,7 +436,10 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         })
         self.addCleanup(temp_dir.cleanup)
         self.addCleanup(core.state.db.close)
-        task = Task(capability="screen.grab", prompt="capture", target="work")
+        task = Task(
+            capability="screen.grab", prompt="capture", target="work",
+            max_retries=0,
+        )
         result = TaskResult(
             task_id=task.id, worker_id="work", status="ok",
             data={"image_b64": "cG5n", "mime": "image/png"},
@@ -407,10 +452,84 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
                   side_effect=RuntimeError("offline")),
         ):
             received = await core._dispatch_now(task)
-        self.assertEqual(received.status, "ok")
+        self.assertEqual(received.status, "error")
         self.assertIn("picture arrived, but the vision model failed", received.summary)
         self.assertIn("offline", received.error)
         self.assertNotIn("image_b64", received.data)
+
+    async def test_brain_marks_missing_image_as_error(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        core = Alfred(LocalBus(), {
+            "core": {
+                "state_db": str(Path(temp_dir.name) / "state.db"),
+                "ollama_url": "http://127.0.0.1:9",
+                "fallback_after_s": 1,
+            },
+            "worker": {"id": "zenbook"},
+            "sight": {"enabled": False},
+        })
+        self.addCleanup(temp_dir.cleanup)
+        self.addCleanup(core.state.db.close)
+        task = Task(
+            capability="screen.grab", prompt="capture", target="work",
+            max_retries=0,
+        )
+        result = TaskResult(
+            task_id=task.id, worker_id="work", status="ok",
+            data={"mime": "image/png"},
+        )
+        core.bus.submit = AsyncMock()
+        core.bus.await_result = AsyncMock(return_value=result)
+        with patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete:
+            received = await core._dispatch_now(task)
+
+        self.assertEqual(received.status, "error")
+        self.assertIn("arrived without an image", received.summary)
+        self.assertEqual(received.error, "screen capture result had no image")
+        complete.assert_not_awaited()
+
+
+class ScreenQuestionRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.core = Alfred(LocalBus(), {
+            "core": {
+                "state_db": str(Path(self.temp_dir.name) / "state.db"),
+                "ollama_url": "http://127.0.0.1:9",
+            },
+            "worker": {"id": "zenbook"},
+            "sight": {"enabled": True},
+        })
+        self.core.sight.open = True
+        self.core.sight.available = True
+
+    def tearDown(self):
+        self.core.state.db.close()
+        self.temp_dir.cleanup()
+
+    def test_enrolled_machine_name_routes_screen_question_away(self):
+        self.core.state._write(
+            "INSERT INTO nodes (node_id,name,capabilities,last_seen) VALUES (?,?,?,?)",
+            ("work-node", "work", json.dumps(["screen.grab"]), time.time()),
+        )
+
+        for message in (
+            "what's on work's screen?",
+            "what's on the work computer's screen",
+            "what's on work",
+            "Using work, read the error on the screen",
+            "with the work computer, what's on screen",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(self.core._asks_about_own_screen(message))
+        self.assertTrue(
+            self.core._asks_about_own_screen(
+                "can you see the work I'm doing on my screen?"))
+        self.assertTrue(self.core._asks_about_own_screen("what's on my screen?"))
+
+    def test_synthetic_desktop_alias_is_not_a_remote_node_name(self):
+        self.assertTrue(
+            self.core._asks_about_own_screen("what's on my desktop screen?"))
 
 
 class HandsApiTests(unittest.TestCase):
