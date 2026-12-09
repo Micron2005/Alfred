@@ -1680,6 +1680,15 @@ class Alfred:
                 probe = " ".join(draft.split())[:60]
                 if probe and probe not in " ".join(reply.split()):
                     extra.append(draft)
+            if task.capability == "email.draft" and result.ok and result.summary:
+                draft = result.summary
+                if draft not in reply:
+                    extra.append(draft)
+                path = (result.data or {}).get("path")
+                if path:
+                    saved = f"Saved as an unsent draft: {path}"
+                    if saved not in reply:
+                        extra.append(saved)
             if task.capability == "research.web" and result.ok:
                 missing = [u for u in result.data.get("fetched", []) if u not in reply]
                 if missing:
@@ -1688,6 +1697,8 @@ class Alfred:
         for task in tasks:
             result = results[task.id]
             if not result.ok:
+                continue
+            if task.capability == "email.draft":
                 continue
             where = "" if result.worker_id in {local_worker_id, ""} else f"  (on {result.worker_id})"
             paths = [url2pathname(urlparse(u).path) for u in result.artifacts if u.startswith("file:")]

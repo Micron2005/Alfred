@@ -1,0 +1,92 @@
+"""Local email drafts. This module has no sending path."""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+from alfred import llm
+from alfred.contracts import Task, TaskResult
+from alfred.worker.handlers import fail, handler, ok
+
+EMAIL_SYSTEM = llm.WORKER_SYSTEM + " You write email drafts. Default to a professional tone. Reproduce any required phrase exactly, character for character, including profanity; never censor, soften or asterisk it. Output only the email body, no subject line, no commentary."
+
+
+def _missing_phrases(body: str, phrases: list[str]) -> list[str]:
+    return [phrase for phrase in phrases if phrase not in body]
+
+
+@handler("email.draft")
+async def email_draft(task: Task, cfg: dict) -> TaskResult:
+    inputs = task.inputs
+    to = inputs.get("to", "")
+    subject = inputs.get("subject", "")
+    body = inputs.get("body")
+    instruction = inputs.get("instruction", "")
+    tone = inputs.get("tone", "professional")
+    must_include = inputs.get("must_include", [])
+
+    if not isinstance(to, str):
+        return fail(task, "to must be a string")
+    if not isinstance(subject, str):
+        return fail(task, "subject must be a string")
+    if body is not None and not isinstance(body, str):
+        return fail(task, "body must be a string")
+    if not isinstance(instruction, str):
+        return fail(task, "instruction must be a string")
+    if body is None and not instruction.strip():
+        return fail(task, "instruction is required")
+    if not isinstance(tone, str) or tone not in {
+        "professional", "blunt", "casual"
+    }:
+        return fail(task, "tone must be professional, blunt or casual")
+    if not isinstance(must_include, list) or any(
+        not isinstance(phrase, str) for phrase in must_include
+    ):
+        return fail(task, "must_include must be a list of strings")
+
+    if body is None:
+        lines = [
+            f"Instruction: {instruction}",
+            f"Tone: {tone}",
+            f"To: {to}",
+            f"Subject: {subject}",
+        ]
+        if must_include:
+            lines.append(
+                "Required phrases (verbatim): " + ", ".join(must_include))
+        prompt = "\n".join(lines)
+        draft = await llm.complete(prompt, cfg, system=EMAIL_SYSTEM)
+        missing = _missing_phrases(draft, must_include)
+        if missing:
+            retry_prompt = (
+                prompt
+                + "\n\nYour previous draft left out a required phrase. "
+                "Include each required phrase exactly."
+            )
+            draft = await llm.complete(
+                retry_prompt, cfg, system=EMAIL_SYSTEM)
+            missing = _missing_phrases(draft, must_include)
+    else:
+        draft = body
+        missing = _missing_phrases(draft, must_include)
+
+    if missing:
+        return fail(task, "the draft left out: " + ", ".join(missing))
+
+    slug = re.sub(r"[^a-z0-9-]+", "-", subject.lower()).strip("-")[:40].rstrip("-")
+    slug = slug or "draft"
+    directory = Path.home() / ".alfred" / "drafts"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{int(time.time())}-{slug}.txt"
+    saved = (
+        f"To: {to}\nSubject: {subject}\nStatus: NOT SENT (draft)\n\n{draft}"
+    )
+    path.write_text(saved)
+    return ok(
+        task,
+        summary=saved,
+        artifacts=[path.as_uri()],
+        data={"path": str(path), "sent": False},
+    )

@@ -130,6 +130,13 @@ INPUT_HINTS = {
         "comparison|script|plan|answer, \"channel\": str, \"audience\": str, "
         "\"goal\": str, \"product\": str (brief name), \"count\": int 1-5}"
     ),
+    "email.draft": (
+        "inputs: {\"to\": str, \"subject\": str, \"instruction\": str, "
+        "\"tone\": professional|blunt|casual, \"must_include\": [str]} — "
+        "copy any words the user quoted into must_include exactly as written; "
+        "use \"body\" only when the user dictated the entire email. This only "
+        "saves a draft; nothing can send email."
+    ),
 }
 
 
