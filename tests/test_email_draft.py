@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,18 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "including profanity; never censor, soften or asterisk it. Output "
             "only the email body, no subject line, no commentary.",
         )
+
+    async def test_draft_file_is_private_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("file modes are POSIX-specific")
+        result = await email_draft(
+            self.task({"subject": "Private", "body": "Unsent draft."}),
+            self.cfg,
+        )
+
+        mode = Path(result.data["path"]).stat().st_mode & 0o777
+
+        self.assertEqual(mode, 0o600)
 
     async def test_censored_phrase_gets_one_retry(self):
         task = self.task({

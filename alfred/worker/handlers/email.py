@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -84,15 +85,23 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
     )
     stem = f"{int(time.time())}-{slug}"
     suffix = 1
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     while True:
         numbered = "" if suffix == 1 else f"-{suffix}"
         path = directory / f"{stem}{numbered}.txt"
         try:
-            with path.open("x", encoding="utf-8") as draft_file:
-                draft_file.write(saved)
-            break
+            descriptor = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             suffix += 1
+            continue
+        with os.fdopen(descriptor, "w", encoding="utf-8") as draft_file:
+            draft_file.write(saved)
+        break
     return ok(
         task,
         summary=saved,
