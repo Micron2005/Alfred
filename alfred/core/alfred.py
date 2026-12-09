@@ -1139,13 +1139,31 @@ class Alfred:
         for task in tasks:
             if task.capability != "email.draft":
                 continue
+            task.inputs["instruction"] = message
+            if re.search(
+                r"\b(blunt|swear\w*|profan\w*|harsh|don'?t soften)\b",
+                message, re.IGNORECASE,
+            ):
+                task.inputs["tone"] = "blunt"
+            elif re.search(r"\bcasual\b", message, re.IGNORECASE):
+                task.inputs["tone"] = "casual"
+            else:
+                task.inputs["tone"] = "professional"
             existing = task.inputs.get("must_include")
-            phrases = existing if isinstance(existing, list) else []
+            planner_phrases = existing if isinstance(existing, list) else []
             merged = []
-            for phrase in [*phrases, *_quoted_phrases(message)]:
-                if phrase not in merged:
+            for phrase in [*_quoted_phrases(message), *planner_phrases]:
+                if (
+                    isinstance(phrase, str)
+                    and phrase
+                    and phrase in message
+                    and phrase not in merged
+                ):
                     merged.append(phrase)
             task.inputs["must_include"] = merged
+            body = task.inputs.get("body")
+            if not isinstance(body, str) or not body or body not in message:
+                task.inputs.pop("body", None)
 
         if not tasks:
             # Nothing worth delegating. Answer directly.

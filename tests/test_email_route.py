@@ -132,7 +132,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.state.count_turns("User"), 1)
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
 
-    async def test_planned_email_draft_gets_quoted_phrases_merged(self):
+    async def test_planned_email_draft_filters_non_verbatim_phrases(self):
         message = 'Write an email reply with “use this wording”.'
         task = Task(
             capability="email.draft",
@@ -144,18 +144,92 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "alfred.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock,
-                return_value="planner phrase and use this wording",
+                return_value="use this wording",
             ),
         ):
             reply = await self.core.converse(message)
 
         self.assertEqual(
             self.last_tasks[0].inputs["must_include"],
-            ["planner phrase", "use this wording"],
+            ["use this wording"],
         )
-        self.assertIn("planner phrase and use this wording", reply)
+        self.assertIn("use this wording", reply)
         run.assert_awaited_once()
         speak.assert_not_awaited()
+
+    async def test_planned_email_draft_overrides_instruction_tone_and_body(self):
+        message = "Draft an email to Sam about the enclosure."
+        task = Task(
+            capability="email.draft",
+            prompt=message,
+            inputs={
+                "instruction": "Nothing has been sent yet; call tomorrow.",
+                "tone": "blunt",
+                "body": "This is a stale dictated email.",
+                "to": "sam@example.com",
+                "subject": "Enclosure",
+            },
+        )
+        with (
+            self._mock_conversation([task]) as (_, run, _),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="Draft body",
+            ),
+        ):
+            await self.core.converse(message)
+
+        inputs = self.last_tasks[0].inputs
+        self.assertEqual(inputs["instruction"], message)
+        self.assertEqual(inputs["tone"], "professional")
+        self.assertNotIn("body", inputs)
+        self.assertEqual(inputs["to"], "sam@example.com")
+        self.assertEqual(inputs["subject"], "Enclosure")
+        run.assert_awaited_once()
+
+    async def test_planned_email_draft_derives_blunt_tone_and_filters_phrases(self):
+        message = 'Write an email reply saying "call tomorrow". Be blunt.'
+        task = Task(
+            capability="email.draft",
+            prompt=message,
+            inputs={
+                "instruction": "stale",
+                "tone": "professional",
+                "must_include": ["call tomorrow", "made up", "Be blunt"],
+            },
+        )
+        with (
+            self._mock_conversation([task]) as (_, run, _),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="Draft body",
+            ),
+        ):
+            await self.core.converse(message)
+
+        inputs = self.last_tasks[0].inputs
+        self.assertEqual(inputs["tone"], "blunt")
+        self.assertEqual(inputs["instruction"], message)
+        self.assertEqual(inputs["must_include"], ["call tomorrow", "Be blunt"])
+        run.assert_awaited_once()
+
+    async def test_planned_email_draft_uses_casual_tone_when_requested(self):
+        message = "Write a casual email reply to Sam."
+        task = Task(
+            capability="email.draft",
+            prompt=message,
+            inputs={"instruction": "stale", "tone": "blunt"},
+        )
+        with (
+            self._mock_conversation([task]),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="Draft body",
+            ),
+        ):
+            await self.core.converse(message)
+
+        self.assertEqual(self.last_tasks[0].inputs["tone"], "casual")
 
     async def test_non_email_request_does_not_get_email_fallback(self):
         with self._mock_conversation([]) as (plan, run, speak):
