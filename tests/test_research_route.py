@@ -154,6 +154,42 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         run.assert_not_awaited()
         self.assertEqual(self.dispatched, [])
 
+    async def test_research_opt_out_does_not_trigger_fallback(self):
+        for message in (
+            "Don't look up anything, just tell me what you think about X",
+            "Don’t search for it",
+        ):
+            with self.subTest(message=message):
+                self.dispatched = []
+                with (
+                    self._mock_conversation([]) as (_, run),
+                    patch(
+                        "alfred.core.alfred.llm.complete",
+                        new_callable=AsyncMock,
+                        return_value="I won't search.",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                run.assert_not_awaited()
+                self.assertEqual(self.dispatched, [])
+
+    async def test_research_opt_out_ignores_quoted_negation(self):
+        message = 'Look up the song "don\'t search for me"'
+        with (
+            self._mock_conversation([]) as (_, run),
+            patch(
+                "alfred.core.alfred.llm.complete",
+                new_callable=AsyncMock,
+                return_value="Here are the results.",
+            ),
+        ):
+            await self.core.converse(message)
+
+        run.assert_awaited_once()
+        self.assertEqual(len(self.dispatched), 1)
+        self.assertEqual(self.dispatched[0].capability, "research.web")
+
     async def test_no_tool_instruction_is_absent_when_a_task_ran(self):
         task = Task(
             capability="research.web",

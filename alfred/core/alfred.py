@@ -63,6 +63,11 @@ _RESEARCH_RE = re.compile(
     r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
 )
+_RESEARCH_OPT_OUT_RE = re.compile(
+    r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
+    r"[^.?!]{0,20}\b(?:look(?:ing)?\s+up|search|google|research|find)\b",
+    re.I,
+)
 _RESEARCH_REQUEST_PREFIX = re.compile(
     r"^(?:please\s+)?(?:can you\s+|could you\s+)?"
     r"(?:look(?:ing)?\s+up|search\s+(?:for|the\s+web\s+for|online\s+for)|"
@@ -1200,6 +1205,8 @@ class Alfred:
             if (
                 not tasks
                 and _RESEARCH_RE.search(message)
+                and not _RESEARCH_OPT_OUT_RE.search(
+                    _QUOTED_PHRASES_RE.sub("", message))
                 and "research.web" in available
             ):
                 tasks = [Task(
