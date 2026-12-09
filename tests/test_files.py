@@ -241,6 +241,22 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("outside the approved folders", result.error)
         self.assertTrue(source.exists())
 
+    async def test_delete_refuses_symlinks_without_touching_target(self):
+        target = self.approved / "target.txt"
+        link = self.approved / "link.txt"
+        target.write_text("safe")
+        link.symlink_to(target)
+
+        result = await files.files_change(
+            self.change_task("delete", path=str(link)), {})
+
+        self.assertEqual(
+            result.error,
+            f"{link} is a symlink; Alfred won't delete or rename links",
+        )
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(), "safe")
+
 
 class ApprovedFoldersAPITests(unittest.TestCase):
     def setUp(self):

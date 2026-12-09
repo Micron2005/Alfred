@@ -38,11 +38,7 @@ def _inside(path: Path, folder: Path) -> bool:
         return False
 
 
-def _resolve_inside(raw: str, folders: list[str]) -> Path:
-    if not folders:
-        raise ValueError(NO_APPROVED_FOLDERS)
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("path is required")
+def _approved_roots(folders: list[str]) -> list[Path]:
     roots = []
     for folder in folders:
         if not isinstance(folder, str) or not folder.strip():
@@ -53,6 +49,15 @@ def _resolve_inside(raw: str, folders: list[str]) -> Path:
                 roots.append(root)
         except (OSError, RuntimeError):
             continue
+    return roots
+
+
+def _resolve_inside(raw: str, folders: list[str]) -> Path:
+    if not folders:
+        raise ValueError(NO_APPROVED_FOLDERS)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("path is required")
+    roots = _approved_roots(folders)
     if not roots:
         raise ValueError(NO_APPROVED_FOLDERS)
     path = Path(raw).expanduser()
@@ -64,6 +69,19 @@ def _resolve_inside(raw: str, folders: list[str]) -> Path:
     if is_protected_path(path):
         raise ValueError(f"{path} is protected")
     return path
+
+
+def _symlink_inside(raw: str, folders: list[str]) -> Path | None:
+    roots = _approved_roots(folders)
+    if not roots:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = roots[0] / path
+    path = Path(os.path.abspath(path))
+    if path.is_symlink() and any(_inside(path, root) for root in roots):
+        return path
+    return None
 
 
 def _walk_files(root: Path):
@@ -266,6 +284,13 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
         raw_path = inputs.get("path")
         if not isinstance(raw_path, str):
             return fail(task, "path must be a string")
+        if action in ("delete", "rename"):
+            symlink = _symlink_inside(raw_path, folders)
+            if symlink is not None:
+                return fail(
+                    task,
+                    f"{symlink} is a symlink; Alfred won't delete or rename links",
+                )
         path = _resolve_inside(raw_path, folders)
         if action == "replace":
             old, new = inputs.get("old"), inputs.get("new")
