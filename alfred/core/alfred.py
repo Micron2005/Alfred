@@ -58,6 +58,10 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_RESEARCH_RE = re.compile(
+    r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research)\b",
+    re.IGNORECASE,
+)
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -1097,12 +1101,31 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            if (
+                not tasks
+                and _RESEARCH_RE.search(message)
+                and "research.web" in available
+            ):
+                tasks = [Task(
+                    capability="research.web",
+                    prompt=message,
+                    inputs={"query": message},
+                    project_id=project_id,
+                )]
         else:
             tasks = []
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
-            reply = await self._speak_via(message, briefing, recent, [], via)
+            no_tool_instruction = (
+                "No tool ran for this message: nothing was searched, opened, "
+                "played or saved. Don't say you will look something up or that "
+                "you are checking; if he wants that, say plainly you haven't."
+            )
+            reply = await self._speak_via(
+                message, f"{briefing}\n\n{no_tool_instruction}".strip(),
+                recent, [], via,
+            )
             remember_reply(reply)
             self._learn_in_background(message)
             return reply
