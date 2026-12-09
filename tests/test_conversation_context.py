@@ -341,7 +341,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         planner_json.return_value = {
             "tasks": [{
                 "ref": "remove-file",
-                "capability": "files.change",
+                "capability": "files.local",
                 "prompt": "Delete the file.",
                 "inputs": {
                     "action": "delete",
@@ -361,11 +361,12 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             "",
             core.cfg,
             "A",
-            available=["files.change"],
+            available=["files.local", "files.change"],
         )
 
         self.assertEqual(len(tasks), 1)
         task = tasks[0]
+        self.assertEqual(task.capability, "files.change")
         self.assertTrue(task.idempotency_key)
         self.assertNotIn("_approved", task.inputs)
         self.assertNotIn("_folders", task.inputs)
@@ -378,6 +379,36 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         parked = json.loads(parked_row["task_json"])
         self.assertEqual(parked["inputs"]["_folders"], [])
         self.assertNotIn("_approved", parked["inputs"])
+
+    async def test_file_local_read_stays_local(self):
+        core = self.make_core()
+        planner_json = self.enterContext(
+            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+        )
+        planner_json.return_value = {
+            "tasks": [{
+                "ref": "read-file",
+                "capability": "files.local",
+                "prompt": "Read the file.",
+                "inputs": {
+                    "action": "read",
+                    "path": "/tmp/never-read",
+                },
+                "depends_on": [],
+            }]
+        }
+
+        tasks = await planner.plan(
+            "Read the file.",
+            "",
+            core.cfg,
+            "A",
+            available=["files.local", "files.change"],
+        )
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].capability, "files.local")
+        self.assertIsNone(tasks[0].idempotency_key)
 
 
 if __name__ == "__main__":

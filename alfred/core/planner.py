@@ -245,11 +245,18 @@ def _build(
         inputs = entry.get("inputs")
         if isinstance(inputs, dict):
             inputs = {key: value for key, value in inputs.items() if not key.startswith("_")}
+        else:
+            inputs = {}
+        if (
+            capability == "files.local"
+            and inputs.get("action") in ("delete", "overwrite", "replace", "rename")
+        ):
+            capability = "files.change"
         task = Task(
             capability=capability,
             prompt=prompt_text,
             project_id=project_id,
-            inputs=inputs if isinstance(inputs, dict) else {},
+            inputs=inputs,
             timeout_s=_int(entry.get("timeout_s"), 300, 30, 3600),
         )
         machine = entry.get("machine")
