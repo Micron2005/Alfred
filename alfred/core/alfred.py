@@ -1684,6 +1684,18 @@ class Alfred:
                 missing = [u for u in result.data.get("fetched", []) if u not in reply]
                 if missing:
                     extra.append("Sources read:\n" + "\n".join(f"  {u}" for u in missing))
+        failures = []
+        reply_folded = reply.casefold()
+        for task in tasks:
+            result = results[task.id]
+            if result.ok:
+                continue
+            error = result.error or result.summary or "failed"
+            if error[:60].casefold() not in reply_folded:
+                failures.append(f"{task.capability}: {error}")
+        if failures:
+            extra.append("What didn't work:\n" + "\n".join(
+                f"  {line}" for line in failures))
         files = []
         for task in tasks:
             result = results[task.id]
