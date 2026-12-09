@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from alfred.bus.local import LocalBus
 from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred
+from alfred.core.alfred import Alfred, _research_query
 
 
 NO_TOOL_INSTRUCTION = (
@@ -77,7 +77,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.core, "_learn_in_background"))
             yield plan, run
 
-    async def test_empty_plan_falls_back_to_research_with_message_query(self):
+    async def test_empty_plan_falls_back_to_clean_research_query(self):
         message = (
             "Look up the main arguments for and against the death penalty "
             "and give me links."
@@ -96,7 +96,34 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.dispatched), 1)
         task = self.dispatched[0]
         self.assertEqual(task.capability, "research.web")
-        self.assertEqual(task.inputs["query"], message)
+        self.assertEqual(task.prompt, message)
+        self.assertEqual(
+            task.inputs["query"],
+            "the main arguments for and against the death penalty",
+        )
+
+    def test_research_query_strips_wrappers_and_link_requests(self):
+        self.assertEqual(
+            _research_query(
+                "Look up the main arguments for and against the death penalty "
+                "and give me links."
+            ),
+            "the main arguments for and against the death penalty",
+        )
+        self.assertEqual(
+            _research_query(
+                "Please could you find me articles about climate change "
+                "and show me some links."
+            ),
+            "climate change",
+        )
+        self.assertEqual(
+            _research_query(
+                "Could you search online for the next Artemis launch with sources."
+            ),
+            "the next Artemis launch",
+        )
+        self.assertEqual(_research_query("please look up "), "please look up ")
 
     async def test_hello_does_not_trigger_research_fallback(self):
         with (

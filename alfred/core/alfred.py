@@ -62,6 +62,22 @@ _RESEARCH_RE = re.compile(
     r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
 )
+_RESEARCH_REQUEST_PREFIX = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+)?"
+    r"(?:look(?:ing)?\s+up|search\s+(?:for|the\s+web\s+for|online\s+for)|"
+    r"google|find\s+(?:me\s+)?(?:links|sources|articles)\s+(?:on|about|for)|"
+    r"research\s+(?:on|about|into))\s+",
+    re.IGNORECASE,
+)
+_RESEARCH_LINKS_SUFFIX = re.compile(
+    r"\s*(?:,|and)?\s*(?:give|send|show)\s+me\s+"
+    r"(?:some\s+)?(?:links|sources)\.?$",
+    re.IGNORECASE,
+)
+_RESEARCH_WITH_LINKS_SUFFIX = re.compile(
+    r"\s+with\s+(?:links|sources)\.?$",
+    re.IGNORECASE,
+)
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -99,6 +115,14 @@ def describe_gated(task: Task) -> str:
     else:
         from alfred.worker.handlers.oscontrol import describe_action
     return describe_action(action, args)
+
+
+def _research_query(message: str) -> str:
+    query = _RESEARCH_REQUEST_PREFIX.sub("", message, count=1)
+    query = _RESEARCH_LINKS_SUFFIX.sub("", query)
+    query = _RESEARCH_WITH_LINKS_SUFFIX.sub("", query)
+    query = query.strip().rstrip(".,;:!?").strip()
+    return query or message
 
 
 def _procedure_problem(body: str, step: str) -> str:
@@ -1109,7 +1133,7 @@ class Alfred:
                 tasks = [Task(
                     capability="research.web",
                     prompt=message,
-                    inputs={"query": message},
+                    inputs={"query": _research_query(message)},
                     project_id=project_id,
                 )]
         else:

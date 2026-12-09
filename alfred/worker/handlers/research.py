@@ -36,6 +36,12 @@ USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0 Safari/537.36 Alfred/0.1")
 DDG_HTML = "https://html.duckduckgo.com/html/"
 PAGE_CHARS = 12000
+_RELEVANCE_STOPWORDS = frozenset({
+    "about", "against", "between", "from", "give", "have", "into", "links",
+    "look", "main", "more", "most", "over", "show", "some", "that", "their",
+    "them", "there", "these", "they", "this", "what", "when", "where",
+    "which", "with", "would", "your",
+})
 
 
 class _Text(HTMLParser):
@@ -78,37 +84,56 @@ async def _searxng(client: httpx.AsyncClient, base: str, query: str) -> list[str
     return [r["url"] for r in resp.json().get("results", [])[:6]]
 
 
-async def _duckduckgo(client: httpx.AsyncClient, query: str) -> list[str]:
+def _title(markup: str) -> str:
+    return " ".join(
+        html.unescape(re.sub(r"<[^>]*>", "", markup)).split())
+
+
+async def _duckduckgo(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
     """No-key fallback when the household has no SearXNG. Scrapes the HTML
     results page; brittle by nature, so it fails loudly rather than quietly
     returning nothing."""
     resp = await client.get(DDG_HTML, params={"q": query})
     resp.raise_for_status()
-    urls: list[str] = []
-    for href in re.findall(r'class="result__a"[^>]*href="([^"]+)"', resp.text):
+    results: list[tuple[str, str]] = []
+    anchors = re.finditer(
+        r'<a\b(?=[^>]*\bclass="[^"]*\bresult__a\b[^"]*")'
+        r'[^>]*\bhref="([^"]+)"[^>]*>(.*?)</a>',
+        resp.text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    for match in anchors:
+        href, markup = match.groups()
+        href = html.unescape(href)
         qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
         target = qs.get("uddg", [href])[0]
         if target.startswith("http") and "duckduckgo.com" not in target:
-            urls.append(target)
-    if not urls:
+            results.append((target, _title(markup)))
+    if not results:
         if resp.status_code == 202 or "anomaly" in resp.text.casefold():
             raise RuntimeError(
                 "DuckDuckGo answered with a bot check instead of results")
         raise RuntimeError("DuckDuckGo returned a page with no results")
-    return urls[:6]
+    return results[:6]
 
 
-async def _bing(client: httpx.AsyncClient, query: str) -> list[str]:
+async def _bing(client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
     resp = await client.get(
         "https://www.bing.com/search",
         params={"q": query, "setlang": "en"},
     )
     resp.raise_for_status()
-    urls: list[str] = []
+    results: list[tuple[str, str]] = []
     seen: set[str] = set()
-    hrefs = re.findall(
-        r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"', resp.text, re.IGNORECASE)
-    for href in hrefs:
+    anchors = re.finditer(
+        r'<h2\b[^>]*>\s*<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+        resp.text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    for match in anchors:
+        href, markup = match.groups()
         href = html.unescape(href)
         parsed = urllib.parse.urlparse(href)
         target = href
@@ -137,11 +162,51 @@ async def _bing(client: httpx.AsyncClient, query: str) -> list[str]:
         ):
             continue
         seen.add(target)
-        urls.append(target)
-        if len(urls) == 6:
+        results.append((target, _title(markup)))
+        if len(results) == 6:
             break
-    if not urls:
+    if not results:
         raise RuntimeError("Bing returned no results")
+    return results
+
+
+def _relevant(results: list[tuple[str, str]], query: str) -> list[str]:
+    terms = {
+        word for word in re.findall(r"[a-z]{4,}", query.lower())
+        if word not in _RELEVANCE_STOPWORDS
+    }
+    if not terms:
+        return [url for url, _ in results]
+    minimum = min(2, len(terms))
+    return [
+        url for url, title in results
+        if sum(term in f"{title} {url}".lower() for term in terms) >= minimum
+    ]
+
+
+async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[str]:
+    resp = await client.get(
+        "https://en.wikipedia.org/w/api.php",
+        params={
+            "action": "query",
+            "list": "search",
+            "srsearch": query,
+            "format": "json",
+            "srlimit": 5,
+        },
+    )
+    resp.raise_for_status()
+    results = resp.json().get("query", {}).get("search", [])
+    urls = [
+        "https://en.wikipedia.org/wiki/"
+        + urllib.parse.quote(result["title"].replace(" ", "_"))
+        for result in results[:5]
+        if isinstance(result, dict)
+        and isinstance(result.get("title"), str)
+        and result["title"]
+    ]
+    if not urls:
+        raise RuntimeError("Wikipedia returned no results")
     return urls
 
 
@@ -219,24 +284,38 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
                                      follow_redirects=True) as client:
             if search_url:
                 try:
-                    urls = await _searxng(client, search_url, query)
+                    results = await _searxng(client, search_url, query)
+                    urls = _relevant([(url, "") for url in results], query)
                     if not urls:
-                        raise RuntimeError("SearXNG returned no results")
+                        raise RuntimeError("SearXNG returned no relevant results")
                     engine = "searxng"
                 except Exception as exc:
                     errors.append(f"searxng: {exc}")
             if not urls:
                 try:
-                    urls = await _duckduckgo(client, query)
+                    results = await _duckduckgo(client, query)
+                    urls = _relevant(results, query)
+                    if not urls:
+                        raise RuntimeError(
+                            "DuckDuckGo returned no relevant results")
                     engine = "duckduckgo"
                 except Exception as exc:
                     errors.append(f"duckduckgo: {exc}")
             if not urls:
                 try:
-                    urls = await _bing(client, query)
+                    results = await _bing(client, query)
+                    urls = _relevant(results, query)
+                    if not urls:
+                        raise RuntimeError("Bing returned no relevant results")
                     engine = "bing"
                 except Exception as exc:
                     errors.append(f"bing: {exc}")
+            if not urls:
+                try:
+                    urls = await _wikipedia(client, query)
+                    engine = "wikipedia"
+                except Exception as exc:
+                    errors.append(f"wikipedia: {exc}")
         if not urls:
             return fail(
                 task,
