@@ -113,6 +113,20 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.dispatched, [])
         self.assertIn(NO_TOOL_INSTRUCTION, complete.await_args.args[0])
 
+    async def test_research_status_question_does_not_trigger_fallback(self):
+        with (
+            self._mock_conversation([]) as (plan, run),
+            patch(
+                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                return_value="It's going well.",
+            ),
+        ):
+            await self.core.converse("how's the research going?")
+
+        plan.assert_awaited_once()
+        run.assert_not_awaited()
+        self.assertEqual(self.dispatched, [])
+
     async def test_no_tool_instruction_is_absent_when_a_task_ran(self):
         task = Task(
             capability="research.web",

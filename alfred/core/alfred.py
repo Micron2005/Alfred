@@ -59,7 +59,7 @@ _WATCH_TOGETHER = re.compile(
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
 _RESEARCH_RE = re.compile(
-    r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research)\b",
+    r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
 )
 _AGAIN = re.compile(
