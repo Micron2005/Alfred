@@ -58,6 +58,8 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
+_FILE_PATH_TOKEN_RE = re.compile(r"^(?:/|~/|[A-Za-z]:\\)")
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -1120,6 +1122,36 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            if (
+                not tasks
+                and _FILE_DELETE_RE.search(message)
+                and "files.change" in available
+            ):
+                candidates = [
+                    token.rstrip(".,;:!?\"'")
+                    for token in message.split()
+                    if _FILE_PATH_TOKEN_RE.match(token)
+                ]
+                if len(candidates) == 1:
+                    from alfred.worker.handlers.files import _resolve_inside
+
+                    try:
+                        resolved = _resolve_inside(
+                            candidates[0], self._approved_folders())
+                    except (OSError, RuntimeError, ValueError):
+                        resolved = None
+                    if resolved is not None:
+                        resolved_path = str(resolved)
+                        tasks = [Task(
+                            capability="files.change",
+                            prompt=message,
+                            inputs={"action": "delete", "path": resolved_path},
+                            project_id=project_id,
+                            idempotency_key=(
+                                f"{project_id or 'adhoc'}:files-delete:"
+                                f"{resolved_path}"
+                            ),
+                        )]
         else:
             tasks = []
 

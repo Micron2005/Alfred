@@ -53,6 +53,34 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(core, "_learn_in_background"))
         return network, offline
 
+    def mock_file_delete_conversation(self, core):
+        self.mock_conversation_environment(core, capabilities=("files.change",))
+        plan = self.enterContext(patch.object(
+            planner, "plan", new_callable=AsyncMock, return_value=[]))
+        self.enterContext(patch.object(
+            core, "_machine_context", new_callable=AsyncMock,
+            return_value=("", [])))
+        self.enterContext(patch.object(
+            core, "_route_tasks", new_callable=AsyncMock, return_value=None))
+        dispatch_now = self.enterContext(patch.object(
+            core, "_dispatch_now", new_callable=AsyncMock))
+
+        async def run(tasks, _offline):
+            records = []
+            for task in tasks:
+                result = await core._dispatch(task)
+                records.append((task, result, "pending"))
+            return records, []
+
+        run_and_check = self.enterContext(patch.object(
+            core, "_run_and_check", new_callable=AsyncMock, side_effect=run))
+        self.enterContext(patch.object(
+            core, "_speak_and_attach", new_callable=AsyncMock,
+            return_value="Waiting for approval."))
+        self.enterContext(patch.object(
+            core, "_speak", new_callable=AsyncMock, return_value="No change."))
+        return plan, run_and_check, dispatch_now
+
     def test_recent_turns_are_scoped_and_chronological(self):
         state = State(self.db_path)
         self.states.append(state)
@@ -409,6 +437,58 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tasks), 1)
         self.assertEqual(tasks[0].capability, "files.local")
         self.assertIsNone(tasks[0].idempotency_key)
+
+    async def test_empty_delete_plan_is_parked_for_approval(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        path = approved / "alfred-scratch.txt"
+        path.write_text("scratch")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, dispatch_now = self.mock_file_delete_conversation(core)
+        message = f"Delete the file {path}."
+
+        await core.converse(message, project_id="A")
+
+        plan.assert_awaited_once()
+        run.assert_awaited_once()
+        dispatch_now.assert_not_awaited()
+        pending = core.state.pending_actions()
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(
+            pending[0]["description"], f"Delete file {path.resolve()}")
+        self.assertTrue(path.exists())
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions"
+        ).fetchone()
+        parked = json.loads(task_row["task_json"])
+        self.assertEqual(
+            parked["idempotency_key"],
+            f"A:files-delete:{path.resolve()}",
+        )
+
+    async def test_delete_fallback_rejects_outside_multiple_and_missing_paths(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        outside = Path(self.temp_dir.name) / "outside"
+        outside.mkdir()
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, dispatch_now = self.mock_file_delete_conversation(core)
+        messages = (
+            f"Delete the file {outside / 'outside.txt'}",
+            f"Delete {approved / 'first.txt'} and {approved / 'second.txt'}",
+            "Remove the bug.",
+        )
+
+        for message in messages:
+            with self.subTest(message=message):
+                await core.converse(message)
+
+        self.assertEqual(plan.await_count, len(messages))
+        run.assert_not_awaited()
+        dispatch_now.assert_not_awaited()
+        self.assertEqual(core.state.pending_actions(), [])
 
 
 if __name__ == "__main__":
