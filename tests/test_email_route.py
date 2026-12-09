@@ -372,3 +372,17 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         )
         run.assert_awaited_once()
         speak.assert_awaited_once()
+
+
+class QuotedRecipientTests(unittest.TestCase):
+    def test_recipient_ignores_quoted_text(self):
+        import re
+        from alfred.core import alfred as core
+        message = 'Draft an email that says "Note to Self is out" to Sam'
+        match = re.search(
+            r"\b(?i:e-?mail|reply|message|note)\s+(?:(?i:back)\s+)?(?i:to)\s+"
+            r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|the\s+[a-z]\w*|"
+            r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+            core._QUOTED_PHRASES_RE.sub("", message),
+        )
+        self.assertIsNone(match)

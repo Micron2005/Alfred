@@ -1143,7 +1143,7 @@ class Alfred:
                     r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
                     r"the\s+[a-z]\w*|"
                     r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
-                    message,
+                    _QUOTED_PHRASES_RE.sub("", message),
                 )
                 subject_match = re.search(
                     r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
