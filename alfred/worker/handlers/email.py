@@ -79,11 +79,20 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
     slug = slug or "draft"
     directory = Path.home() / ".alfred" / "drafts"
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{int(time.time())}-{slug}.txt"
     saved = (
         f"To: {to}\nSubject: {subject}\nStatus: NOT SENT (draft)\n\n{draft}"
     )
-    path.write_text(saved)
+    stem = f"{int(time.time())}-{slug}"
+    suffix = 1
+    while True:
+        numbered = "" if suffix == 1 else f"-{suffix}"
+        path = directory / f"{stem}{numbered}.txt"
+        try:
+            with path.open("x", encoding="utf-8") as draft_file:
+                draft_file.write(saved)
+            break
+        except FileExistsError:
+            suffix += 1
     return ok(
         task,
         summary=saved,

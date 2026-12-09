@@ -58,6 +58,15 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_EMAIL_DRAFT_RE = re.compile(
+    r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
+    re.IGNORECASE,
+)
+_QUOTED_PHRASES_RE = re.compile(
+    r'"(?P<double>[^"]*)"|“(?P<curly>[^”]*)”|'
+    r"(?<!\S)'(?P<single>[^']*)'(?!\S)",
+    re.DOTALL,
+)
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -103,6 +112,21 @@ def _procedure_problem(body: str, step: str) -> str:
         detail = body[len(prefix):].strip()
         return f"{step}: {detail}" if detail else step
     return body
+
+
+def _quoted_phrases(message: str) -> list[str]:
+    phrases = []
+    seen = set()
+    for match in _QUOTED_PHRASES_RE.finditer(message):
+        phrase = next(value for value in match.groups() if value is not None)
+        phrase = phrase.strip()
+        if not 1 <= len(phrase) <= 200 or phrase in seen:
+            continue
+        seen.add(phrase)
+        phrases.append(phrase)
+        if len(phrases) == 5:
+            break
+    return phrases
 
 
 class Alfred:
@@ -1094,8 +1118,34 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            if (
+                not tasks
+                and _EMAIL_DRAFT_RE.search(message)
+                and "email.draft" in available
+            ):
+                tasks = [Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={
+                        "instruction": message,
+                        "tone": "professional",
+                        "must_include": _quoted_phrases(message),
+                    },
+                    project_id=project_id,
+                )]
         else:
             tasks = []
+
+        for task in tasks:
+            if task.capability != "email.draft":
+                continue
+            existing = task.inputs.get("must_include")
+            phrases = existing if isinstance(existing, list) else []
+            merged = []
+            for phrase in [*phrases, *_quoted_phrases(message)]:
+                if phrase not in merged:
+                    merged.append(phrase)
+            task.inputs["must_include"] = merged
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
@@ -1118,8 +1168,36 @@ class Alfred:
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
         self._save_last_run(message, project_id, attachments, tasks)
-        reply = await self._speak_and_attach(
-            message, tasks, records, checked, briefing, recent, via=via)
+        email_tasks = [
+            task for task in tasks if task.capability == "email.draft"
+        ]
+        results = {task.id: result for task, result, _ in records}
+        if (
+            email_tasks
+            and len(email_tasks) == len(tasks)
+            and all(results[task.id].ok for task in email_tasks)
+        ):
+            drafts = []
+            for task in email_tasks:
+                result = results[task.id]
+                path = (result.data or {}).get("path", "")
+                drafts.append(
+                    f"{result.summary}\n\nSaved as an unsent draft: {path}")
+            reply = (
+                "Here's the draft. It's saved, not sent; nothing goes out "
+                "without you.\n\n" + "\n\n".join(drafts)
+            )
+        else:
+            reply = await self._speak_and_attach(
+                message, tasks, records, checked, briefing, recent, via=via)
+            for task in email_tasks:
+                result = results[task.id]
+                if result.ok:
+                    continue
+                error = result.error or result.summary or "failed"
+                failure = "The draft failed: " + error
+                if failure not in reply:
+                    reply = reply.rstrip() + "\n\n" + failure
         remember_reply(reply)
         self._learn_in_background(message)
         return reply

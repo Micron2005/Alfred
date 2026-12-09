@@ -121,9 +121,23 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(MANIFEST["email.draft"].owner_only)
         self.assertIn("email.draft", registered_capabilities())
         self.assertFalse(any(
-            name.startswith("email.send")
+            "send" in name
             for name in set(MANIFEST) | registered_capabilities()
         ))
+
+    async def test_same_subject_in_same_second_never_overwrites(self):
+        inputs = {"subject": "Same subject", "body": "The draft body."}
+        with patch(
+            "alfred.worker.handlers.email.time.time", return_value=1234):
+            first = await email_draft(self.task(inputs), self.cfg)
+            second = await email_draft(self.task(inputs), self.cfg)
+
+        first_path = Path(first.data["path"])
+        second_path = Path(second.data["path"])
+        self.assertNotEqual(first_path, second_path)
+        self.assertEqual(first_path.name, "1234-same-subject.txt")
+        self.assertEqual(second_path.name, "1234-same-subject-2.txt")
+        self.assertEqual(first_path.read_text(), second_path.read_text())
 
     def test_attach_deliverables_includes_full_draft_and_unsent_path(self):
         task = self.task({})
