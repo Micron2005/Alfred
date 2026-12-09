@@ -7,6 +7,8 @@ Alfred never sees the 200 pages. That, not spare CPU, is why the node exists.
 
 from __future__ import annotations
 
+import base64
+import html
 import json
 import re
 import urllib.parse
@@ -88,7 +90,59 @@ async def _duckduckgo(client: httpx.AsyncClient, query: str) -> list[str]:
         target = qs.get("uddg", [href])[0]
         if target.startswith("http") and "duckduckgo.com" not in target:
             urls.append(target)
+    if not urls:
+        if resp.status_code == 202 or "anomaly" in resp.text.casefold():
+            raise RuntimeError(
+                "DuckDuckGo answered with a bot check instead of results")
+        raise RuntimeError("DuckDuckGo returned a page with no results")
     return urls[:6]
+
+
+async def _bing(client: httpx.AsyncClient, query: str) -> list[str]:
+    resp = await client.get(
+        "https://www.bing.com/search",
+        params={"q": query, "setlang": "en"},
+    )
+    resp.raise_for_status()
+    urls: list[str] = []
+    seen: set[str] = set()
+    hrefs = re.findall(
+        r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"', resp.text, re.IGNORECASE)
+    for href in hrefs:
+        href = html.unescape(href)
+        parsed = urllib.parse.urlparse(href)
+        target = href
+        hostname = (parsed.hostname or "").casefold()
+        if hostname == "bing.com" or hostname.endswith(".bing.com"):
+            wrapped = urllib.parse.parse_qs(parsed.query).get("u", [""])[0]
+            if not wrapped.startswith("a1"):
+                continue
+            encoded = wrapped[2:]
+            encoded += "=" * ((-len(encoded)) % 4)
+            try:
+                target = base64.urlsafe_b64decode(encoded).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                continue
+        target = html.unescape(target)
+        parsed_target = urllib.parse.urlparse(target)
+        target_host = (parsed_target.hostname or "").casefold()
+        if (
+            parsed_target.scheme not in {"http", "https"}
+            or not target_host
+            or target_host == "bing.com"
+            or target_host.endswith(".bing.com")
+            or target_host == "microsoft.com"
+            or target_host.endswith(".microsoft.com")
+            or target in seen
+        ):
+            continue
+        seen.add(target)
+        urls.append(target)
+        if len(urls) == 6:
+            break
+    if not urls:
+        raise RuntimeError("Bing returned no results")
+    return urls
 
 
 @handler("research.document")
@@ -153,6 +207,7 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
     """
     urls: list[str] = task.inputs.get("urls", [])
     engine = "given urls"
+    errors: list[str] = []
     if not urls:
         # Self-hosted SearXNG on the Pi: no API key, no rate limit, no quota
         # to run out of in the middle of a long research task.
@@ -160,39 +215,63 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
         # Without one, DuckDuckGo's HTML page is the no-key fallback.
         query = str(task.inputs.get("query") or task.prompt)
         search_url = cfg.get("research", {}).get("searxng_url")
-        errors: list[str] = []
         async with httpx.AsyncClient(timeout=20, headers={"User-Agent": USER_AGENT},
                                      follow_redirects=True) as client:
             if search_url:
                 try:
-                    urls, engine = await _searxng(client, search_url, query), "searxng"
+                    urls = await _searxng(client, search_url, query)
+                    if not urls:
+                        raise RuntimeError("SearXNG returned no results")
+                    engine = "searxng"
                 except Exception as exc:
-                    errors.append(f"searxng at {search_url}: {exc}")
+                    errors.append(f"searxng: {exc}")
             if not urls:
                 try:
-                    urls, engine = await _duckduckgo(client, query), "duckduckgo"
+                    urls = await _duckduckgo(client, query)
+                    engine = "duckduckgo"
                 except Exception as exc:
                     errors.append(f"duckduckgo: {exc}")
+            if not urls:
+                try:
+                    urls = await _bing(client, query)
+                    engine = "bing"
+                except Exception as exc:
+                    errors.append(f"bing: {exc}")
         if not urls:
-            return fail(task, "search returned no results"
-                        + (f" ({'; '.join(errors)})" if errors else ""))
+            return fail(
+                task,
+                "I couldn't search the web: " + "; ".join(errors)
+                + ". Nothing was looked up.",
+            )
 
     pages: list[str] = []
     fetched: list[str] = []
+    fetch_errors: list[str] = []
     async with httpx.AsyncClient(timeout=30, follow_redirects=True,
                                  headers={"User-Agent": USER_AGENT}) as client:
         for url in urls[:8]:
             try:
                 resp = await client.get(url)
                 if resp.status_code >= 400:
-                    pages.append(f"[{url}] fetch failed: HTTP {resp.status_code}")
+                    error = f"[{url}] fetch failed: HTTP {resp.status_code}"
+                    pages.append(error)
+                    fetch_errors.append(error)
                     continue
                 text = _visible_text(resp.text) if "html" in resp.headers.get(
                     "content-type", "html") else resp.text
                 pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")
                 fetched.append(url)
             except Exception as exc:
-                pages.append(f"[{url}] fetch failed: {exc}")
+                error = f"[{url}] fetch failed: {exc}"
+                pages.append(error)
+                fetch_errors.append(error)
+
+    if not fetched:
+        return fail(
+            task,
+            "Found results but couldn't open any of them: "
+            + "; ".join(fetch_errors[:3]),
+        )
 
     findings = await llm.complete(
         f"Question: {task.prompt}\n\nSources:\n" + "\n\n".join(pages) + "\n\n"
@@ -213,5 +292,8 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
         task,
         summary=findings,
         artifacts=[(notes / "sources.json").as_uri()],
-        data={"fetched": fetched, "requested": len(urls), "engine": engine},
+        data={
+            "fetched": fetched, "requested": len(urls), "engine": engine,
+            "errors": errors,
+        },
     )
