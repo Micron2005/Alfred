@@ -970,7 +970,7 @@
     const wasActive = recording || handsFree;
     micGen++; setHandsFree(false);
     if (recording) cancelListening();
-    if (wasActive) showStopped();
+    if (wasActive && !speaking) showStopped();
   }
   $("micchip").onclick = stopMic; $("pm-micstop").onclick = stopMic;
   $("handsfree").onclick = () => {
@@ -1782,7 +1782,7 @@
       active.reduce((latest, grant) => Math.max(latest, grant.expiresAt), 0);
     const driving = active.length > 0;
     const left = driving && !driveUnlimited ? Math.max(0, Math.round((driveUntil - now) / 1000)) : 0;
-    $("stopall").classList.toggle("on", driving || recording || handsFree || speaking || !!(cam && cam.camera));
+    $("stopall").classList.toggle("on", driving || recording || handsFree || speaking || !!chatAbort || !!(cam && cam.camera));
     const where = active.map((grant) => grant.machine).join(", ");
     $("rcchip").classList.toggle("live", driving);
     $("rcchip").querySelector(".eye").className = "eye" + (driving ? " on" : "");
