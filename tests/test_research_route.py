@@ -202,6 +202,22 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.dispatched), 1)
         self.assertEqual(self.dispatched[0].capability, "research.web")
 
+    async def test_research_verb_before_topic_negation_triggers_fallback(self):
+        message = "Look up why people don't trust Google"
+        with (
+            self._mock_conversation([]) as (_, run),
+            patch(
+                "alfred.core.alfred.llm.complete",
+                new_callable=AsyncMock,
+                return_value="Here are the results.",
+            ),
+        ):
+            await self.core.converse(message)
+
+        run.assert_awaited_once()
+        self.assertEqual(len(self.dispatched), 1)
+        self.assertEqual(self.dispatched[0].capability, "research.web")
+
     async def test_no_tool_instruction_is_absent_when_a_task_ran(self):
         task = Task(
             capability="research.web",

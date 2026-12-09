@@ -1202,11 +1202,13 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            stripped = _QUOTED_PHRASES_RE.sub("", message)
+            research = _RESEARCH_RE.search(stripped)
+            opt_out = _RESEARCH_OPT_OUT_RE.search(stripped)
             if (
                 not tasks
-                and _RESEARCH_RE.search(message)
-                and not _RESEARCH_OPT_OUT_RE.search(
-                    _QUOTED_PHRASES_RE.sub("", message))
+                and research
+                and (opt_out is None or opt_out.start() >= research.start())
                 and "research.web" in available
             ):
                 tasks = [Task(
