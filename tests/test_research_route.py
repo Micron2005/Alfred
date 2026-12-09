@@ -172,6 +172,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
             "Don’t search for it",
             "Tell me about Google, but don't look up anything.",
             "Don't google it",
+            "Don't google the election results",
         ):
             with self.subTest(message=message):
                 self.dispatched = []

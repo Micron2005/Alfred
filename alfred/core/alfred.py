@@ -66,7 +66,8 @@ _RESEARCH_RE = re.compile(
 _RESEARCH_OPT_OUT_RE = re.compile(
     r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
     r"[^.?!]{0,20}\b(?:look(?:ing)?\s+up|search|research|find|"
-    r"google\s+(?:it|that|this|anything))\b",
+    r"google\s+(?:it|that|this|anything))\b"
+    r"|\b(?:don['’]?t|do\s+not|never)\s+google\b",
     re.I,
 )
 _RESEARCH_REQUEST_PREFIX = re.compile(
