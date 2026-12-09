@@ -298,12 +298,17 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                 return fail(task, "old and new must be strings")
             if not path.is_file():
                 return fail(task, f"{path} is not an existing file")
-            text = path.read_text(encoding="utf-8", errors="replace")
+            try:
+                with path.open("r", encoding="utf-8", newline="") as source:
+                    text = source.read()
+            except UnicodeDecodeError:
+                return fail(task, f"{path} isn't UTF-8 text; not editing it")
             count = _occurrences(text, old)
             if count != 1:
                 return fail(
                     task, f"old text must occur exactly once (found {count})")
-            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            with path.open("w", encoding="utf-8", newline="") as output:
+                output.write(text.replace(old, new, 1))
             return ok(task, f"Replaced text in {path}.")
         if action == "overwrite":
             content = inputs.get("content")
@@ -311,7 +316,13 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                 return fail(task, "content must be a string")
             if not path.is_file():
                 return fail(task, f"{path} is not an existing file")
-            path.write_text(content, encoding="utf-8")
+            try:
+                with path.open("r", encoding="utf-8", newline="") as source:
+                    source.read()
+            except UnicodeDecodeError:
+                return fail(task, f"{path} isn't UTF-8 text; not editing it")
+            with path.open("w", encoding="utf-8", newline="") as output:
+                output.write(content)
             return ok(task, f"Overwrote {path}.")
         if action == "delete":
             if path.is_dir():

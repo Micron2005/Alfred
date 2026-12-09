@@ -227,6 +227,27 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.ok)
         self.assertEqual(path.read_text(), "one new")
 
+    async def test_replace_preserves_crlf_and_refuses_non_utf8(self):
+        path = self.approved / "line-endings.txt"
+        path.write_bytes(b"first\r\none same\r\nlast\r\n")
+
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="same", new="new"), {})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            path.read_bytes(), b"first\r\none new\r\nlast\r\n")
+
+        original = b"not utf-8: \xff same"
+        path.write_bytes(original)
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="same", new="new"), {})
+        self.assertEqual(
+            result.error, f"{path} isn't UTF-8 text; not editing it")
+        self.assertEqual(path.read_bytes(), original)
+
     async def test_delete_refuses_directories_and_rename_refuses_outside_target(self):
         directory = self.approved / "folder"
         directory.mkdir()
