@@ -76,8 +76,8 @@ _RESEARCH_REQUEST_PREFIX = re.compile(
     re.IGNORECASE,
 )
 _RESEARCH_LINKS_SUFFIX = re.compile(
-    r"\s*(?:,|and)?\s*(?:give|send|show)\s+me\s+"
-    r"(?:some\s+)?(?:links|sources)\.?$",
+    r"(?:\s*,\s*|\s+and\s+|\s+)"
+    r"(?:give|send|show)\s+me\s+(?:some\s+)?(?:links|sources)\.?$",
     re.IGNORECASE,
 )
 _RESEARCH_WITH_LINKS_SUFFIX = re.compile(

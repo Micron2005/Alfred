@@ -104,6 +104,18 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
 
     def test_research_query_strips_wrappers_and_link_requests(self):
         self.assertEqual(
+            _research_query("Look up flights to Poland give me links"),
+            "flights to Poland",
+        )
+        self.assertEqual(
+            _research_query("Look up X, and give me links."),
+            "X",
+        )
+        self.assertEqual(
+            _research_query("Look up X and give me links."),
+            "X",
+        )
+        self.assertEqual(
             _research_query(
                 "Look up the main arguments for and against the death penalty "
                 "and give me links."
