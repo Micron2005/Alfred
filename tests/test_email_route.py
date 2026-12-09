@@ -136,13 +136,34 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
 
     async def test_email_opt_out_skips_deterministic_fallback(self):
-        with self._mock_conversation([]) as (plan, run, speak):
-            await self.core.converse("Don't draft an email yet.")
+        for message in ("Don't draft an email yet.", "Don’t draft an email yet."):
+            with self.subTest(message=message):
+                with self._mock_conversation([]) as (plan, run, speak):
+                    await self.core.converse(message)
+
+                plan.assert_awaited_once()
+                run.assert_not_awaited()
+                speak.assert_awaited_once()
+        self.assertEqual(self.last_tasks, [])
+
+    async def test_quoted_opt_out_phrase_does_not_suppress_draft_fallback(self):
+        message = 'Draft an email to Sam that says "don\'t write back until Friday"'
+        with (
+            self._mock_conversation([]) as (plan, run, _),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="A draft.",
+            ),
+        ):
+            await self.core.converse(message)
 
         plan.assert_awaited_once()
-        run.assert_not_awaited()
-        speak.assert_awaited_once()
-        self.assertEqual(self.last_tasks, [])
+        run.assert_awaited_once()
+        self.assertEqual(len(self.last_tasks), 1)
+        self.assertEqual(
+            self.last_tasks[0].inputs["must_include"],
+            ["don't write back until Friday"],
+        )
 
     async def test_revision_request_sets_revise_last(self):
         message = "Make that draft shorter."

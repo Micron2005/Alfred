@@ -1130,9 +1130,9 @@ class Alfred:
                 not tasks
                 and _EMAIL_DRAFT_RE.search(message)
                 and not re.search(
-                    r"\b(?:don'?t|do\s+not|never|no\s+need\s+to)\b"
+                    r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
                     r"[^.?!]{0,20}\b(?:draft|write|compose|prepare)\b",
-                    message,
+                    _QUOTED_PHRASES_RE.sub("", message),
                     re.IGNORECASE,
                 )
                 and "email.draft" in available
