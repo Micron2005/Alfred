@@ -65,7 +65,8 @@ _RESEARCH_RE = re.compile(
 )
 _RESEARCH_OPT_OUT_RE = re.compile(
     r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
-    r"[^.?!]{0,20}\b(?:look(?:ing)?\s+up|search|google|research|find)\b",
+    r"[^.?!]{0,20}\b(?:look(?:ing)?\s+up|search|research|find|"
+    r"google\s+(?:it|that|this|anything))\b",
     re.I,
 )
 _RESEARCH_REQUEST_PREFIX = re.compile(
@@ -1208,7 +1209,7 @@ class Alfred:
             if (
                 not tasks
                 and research
-                and (opt_out is None or opt_out.start() >= research.start())
+                and opt_out is None
                 and "research.web" in available
             ):
                 tasks = [Task(
