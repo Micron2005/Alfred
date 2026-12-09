@@ -102,6 +102,83 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             [("https://example.com/research", "A useful result & guide")],
         )
 
+    async def test_searxng_returns_titles_with_urls(self):
+        target = "https://example.com/death-penalty"
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"results": [
+                    {"url": target, "title": "Death penalty arguments"},
+                    {"url": "https://example.com/other"},
+                ]},
+                request=request,
+            )
+        )) as client:
+            results = await research._searxng(
+                client, "https://searx.example", "death penalty arguments")
+
+        self.assertEqual(
+            results,
+            [
+                (target, "Death penalty arguments"),
+                ("https://example.com/other", ""),
+            ],
+        )
+
+    async def test_searxng_titles_are_used_for_relevance(self):
+        target = "https://example.com/article"
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host == "searx.example":
+                return httpx.Response(
+                    200,
+                    json={"results": [{
+                        "url": target,
+                        "title": "Death penalty arguments",
+                    }]},
+                    request=request,
+                )
+            if request.url.host == "example.com":
+                return httpx.Response(
+                    200,
+                    text="<html><body>Source text.</body></html>",
+                    headers={"content-type": "text/html"},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Find death penalty arguments.",
+            inputs={"query": "death penalty arguments"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task,
+                    {
+                        "core": {"artifact_dir": directory},
+                        "research": {"searxng_url": "https://searx.example"},
+                    },
+                )
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["engine"], "searxng")
+        self.assertEqual(result.data["fetched"], [target])
+        self.assertEqual(
+            [request.url.host for request in requests],
+            ["searx.example", "example.com"],
+        )
+
     async def test_bing_decodes_wrapped_result_urls(self):
         target = "https://en.wikipedia.org/wiki/Capital_punishment"
         href = self.wrapped_bing_href(target)

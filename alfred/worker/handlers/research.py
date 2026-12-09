@@ -78,10 +78,15 @@ def _visible_text(html: str) -> str:
     return "\n".join(parser.parts)
 
 
-async def _searxng(client: httpx.AsyncClient, base: str, query: str) -> list[str]:
+async def _searxng(
+    client: httpx.AsyncClient, base: str, query: str,
+) -> list[tuple[str, str]]:
     resp = await client.get(base + "/search",
                             params={"q": query, "format": "json", "language": "en"})
-    return [r["url"] for r in resp.json().get("results", [])[:6]]
+    return [
+        (result["url"], result.get("title") or "")
+        for result in resp.json().get("results", [])[:6]
+    ]
 
 
 def _title(markup: str) -> str:
@@ -285,7 +290,7 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
             if search_url:
                 try:
                     results = await _searxng(client, search_url, query)
-                    urls = _relevant([(url, "") for url in results], query)
+                    urls = _relevant(results, query)
                     if not urls:
                         raise RuntimeError("SearXNG returned no relevant results")
                     engine = "searxng"
