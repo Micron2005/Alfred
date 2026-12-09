@@ -163,6 +163,32 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.last_tasks[0].inputs["revise_last"])
         run.assert_awaited_once()
 
+    async def test_revision_detection_does_not_treat_every_shorter_email_as_revision(self):
+        cases = (
+            ("Draft a shorter email to Sam about the meeting", False),
+            ("make it shorter", True),
+            ("Draft the email to Sam", False),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                task = Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={"instruction": message},
+                )
+                with (
+                    self._mock_conversation([task]) as (_, run, _),
+                    patch(
+                        "alfred.worker.handlers.email.llm.complete",
+                        new_callable=AsyncMock, return_value="A draft.",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                self.assertEqual(
+                    "revise_last" in self.last_tasks[0].inputs, expected)
+                run.assert_awaited_once()
+
     async def test_planned_email_draft_filters_non_verbatim_phrases(self):
         message = 'Write an email reply with “use this wording”.'
         task = Task(

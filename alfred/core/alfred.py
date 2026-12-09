@@ -63,9 +63,11 @@ _EMAIL_DRAFT_RE = re.compile(
     re.IGNORECASE,
 )
 _REVISE_DRAFT_RE = re.compile(
-    r"\b(?:(?:that|this|the|last|previous|same)\s+"
-    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
-    r"soften|reword)\b",
+    r"\b(?:(?:that|last|previous|same)\s+(?:draft|email|one)|"
+    r"the\s+(?:last|previous)\s+(?:draft|email)|"
+    r"revise|rewrite|reword|redo|tweak|"
+    r"make\s+(?:it|that|this)\s+"
+    r"(?:shorter|longer|softer|friendlier|more\s+\w+|less\s+\w+))\b",
     re.IGNORECASE,
 )
 _QUOTED_PHRASES_RE = re.compile(
