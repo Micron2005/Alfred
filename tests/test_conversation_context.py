@@ -5,10 +5,11 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from alfred.bus.local import LocalBus
-from alfred.contracts import TaskResult
+from alfred.contracts import Task, TaskResult
 from alfred.core.alfred import Alfred
 from alfred.core import planner
 from alfred.core.state import State
+from alfred.worker.handlers import files
 
 
 class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
@@ -489,6 +490,81 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         run.assert_not_awaited()
         dispatch_now.assert_not_awaited()
         self.assertEqual(core.state.pending_actions(), [])
+
+    async def test_relative_delete_is_fixed_before_parking_for_approval(self):
+        core = self.make_core()
+        original = Path(self.temp_dir.name) / "first-approved"
+        other = Path(self.temp_dir.name) / "second-approved"
+        original.mkdir()
+        other.mkdir()
+        original_file = original / "same.txt"
+        other_file = other / "same.txt"
+        original_file.write_text("first")
+        other_file.write_text("second")
+        core.state.set_setting(
+            "approved_folders", json.dumps([str(original), str(other)]))
+        task = Task(
+            capability="files.change",
+            prompt="Delete same.txt",
+            project_id="A",
+            idempotency_key="relative-delete",
+            inputs={"action": "delete", "path": "same.txt"},
+        )
+
+        result = await core._dispatch(task)
+
+        self.assertEqual(result.status, "pending")
+        pending = core.state.pending_actions()[0]
+        self.assertEqual(
+            pending["description"], f"Delete file {original_file.resolve()}")
+        parked = Task.from_json(pending["task_json"])
+        self.assertEqual(parked.inputs["path"], str(original_file.resolve()))
+        core.state.set_setting("approved_folders", json.dumps([str(other)]))
+        parked.inputs["_approved"] = True
+
+        async def dispatch(task):
+            return await files.files_change(task, {})
+
+        with patch.object(
+            core, "_dispatch_now", new_callable=AsyncMock,
+            side_effect=dispatch,
+        ):
+            result = await core._dispatch(parked)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(original_file.read_text(), "first")
+        self.assertEqual(other_file.read_text(), "second")
+
+    async def test_relative_rename_destination_is_fixed_when_parked(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        source = approved / "source.txt"
+        destination = approved / "renamed.txt"
+        source.write_text("source")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        task = Task(
+            capability="files.change",
+            prompt="Rename source.txt.",
+            idempotency_key="relative-rename",
+            inputs={
+                "action": "rename",
+                "path": "source.txt",
+                "to": "renamed.txt",
+            },
+        )
+
+        result = await core._dispatch(task)
+
+        self.assertEqual(result.status, "pending")
+        pending = core.state.pending_actions()[0]
+        self.assertEqual(
+            pending["description"],
+            f"Rename {source.resolve()} → {destination.resolve()}",
+        )
+        parked = json.loads(pending["task_json"])
+        self.assertEqual(parked["inputs"]["path"], str(source.resolve()))
+        self.assertEqual(parked["inputs"]["to"], str(destination.resolve()))
 
 
 if __name__ == "__main__":

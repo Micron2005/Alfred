@@ -210,6 +210,18 @@ class Alfred:
             else bool(task.inputs.get("_approved"))
         )
         if task.capability in GATED and not approved:
+            if task.capability == "files.change":
+                from alfred.worker.handlers.files import _resolve_inside
+
+                for key in ("path", "to"):
+                    raw = task.inputs.get(key)
+                    if not isinstance(raw, str):
+                        continue
+                    try:
+                        task.inputs[key] = str(_resolve_inside(
+                            raw, self._approved_folders()))
+                    except (OSError, RuntimeError, ValueError):
+                        pass
             description = describe_gated(task)
             machine = task.target or self.local_worker_id
             if machine.casefold() != self.local_worker_id.casefold():
