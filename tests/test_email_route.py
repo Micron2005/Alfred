@@ -135,14 +135,58 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.state.count_turns("User"), 1)
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
 
+    async def test_email_fallback_extracts_only_a_recipient_after_email_noun(self):
+        cases = (
+            ("Draft an email to the team about switching to Google Workspace",
+             "the team"),
+            ("Draft an email to Sam about switching to Google Workspace", "Sam"),
+            ("Draft an Email to Sam about the build", "Sam"),
+            ("Draft an email about switching to Google Workspace", ""),
+        )
+        for message, recipient in cases:
+            with self.subTest(message=message):
+                with (
+                    self._mock_conversation([]) as (plan, run, _),
+                    patch(
+                        "alfred.worker.handlers.email.llm.complete",
+                        new_callable=AsyncMock, return_value="A draft.",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                plan.assert_awaited_once()
+                run.assert_awaited_once()
+                self.assertEqual(self.last_tasks[0].inputs["to"], recipient)
+
     async def test_email_opt_out_skips_deterministic_fallback(self):
-        with self._mock_conversation([]) as (plan, run, speak):
-            await self.core.converse("Don't draft an email yet.")
+        for message in ("Don't draft an email yet.", "Don’t draft an email yet."):
+            with self.subTest(message=message):
+                with self._mock_conversation([]) as (plan, run, speak):
+                    await self.core.converse(message)
+
+                plan.assert_awaited_once()
+                run.assert_not_awaited()
+                speak.assert_awaited_once()
+        self.assertEqual(self.last_tasks, [])
+
+    async def test_quoted_opt_out_phrase_does_not_suppress_draft_fallback(self):
+        message = 'Draft an email to Sam that says "don\'t write back until Friday"'
+        with (
+            self._mock_conversation([]) as (plan, run, _),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="A draft.",
+            ),
+        ):
+            await self.core.converse(message)
 
         plan.assert_awaited_once()
-        run.assert_not_awaited()
-        speak.assert_awaited_once()
-        self.assertEqual(self.last_tasks, [])
+        run.assert_awaited_once()
+        self.assertEqual(len(self.last_tasks), 1)
+        self.assertEqual(
+            self.last_tasks[0].inputs["must_include"],
+            ["don't write back until Friday"],
+        )
 
     async def test_revision_request_sets_revise_last(self):
         message = "Make that draft shorter."
@@ -162,6 +206,34 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(self.last_tasks[0].inputs["revise_last"])
         run.assert_awaited_once()
+
+    async def test_revision_detection_does_not_treat_every_shorter_email_as_revision(self):
+        cases = (
+            ("Draft a shorter email to Sam about the meeting", False),
+            ("Make this draft shorter", True),
+            ("make it shorter", True),
+            ("Draft the email to Sam", False),
+            ("Draft this email to Sam", False),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                task = Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={"instruction": message},
+                )
+                with (
+                    self._mock_conversation([task]) as (_, run, _),
+                    patch(
+                        "alfred.worker.handlers.email.llm.complete",
+                        new_callable=AsyncMock, return_value="A draft.",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                self.assertEqual(
+                    "revise_last" in self.last_tasks[0].inputs, expected)
+                run.assert_awaited_once()
 
     async def test_planned_email_draft_filters_non_verbatim_phrases(self):
         message = 'Write an email reply with “use this wording”.'
@@ -300,3 +372,17 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         )
         run.assert_awaited_once()
         speak.assert_awaited_once()
+
+
+class QuotedRecipientTests(unittest.TestCase):
+    def test_recipient_ignores_quoted_text(self):
+        import re
+        from alfred.core import alfred as core
+        message = 'Draft an email that says "Note to Self is out" to Sam'
+        match = re.search(
+            r"\b(?i:e-?mail|reply|message|note)\s+(?:(?i:back)\s+)?(?i:to)\s+"
+            r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|the\s+[a-z]\w*|"
+            r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+            core._QUOTED_PHRASES_RE.sub("", message),
+        )
+        self.assertIsNone(match)

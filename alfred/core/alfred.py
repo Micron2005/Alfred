@@ -66,9 +66,11 @@ _EMAIL_DRAFT_RE = re.compile(
     re.IGNORECASE,
 )
 _REVISE_DRAFT_RE = re.compile(
-    r"\b(?:(?:that|this|the|last|previous|same)\s+"
-    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
-    r"soften|reword)\b",
+    r"\b(?:(?:that|last|previous|same)\s+(?:draft|email|one)|this\s+draft|"
+    r"the\s+(?:last|previous)\s+(?:draft|email)|"
+    r"revise|rewrite|reword|redo|tweak|"
+    r"make\s+(?:it|that|this)\s+"
+    r"(?:shorter|longer|softer|friendlier|more\s+\w+|less\s+\w+))\b",
     re.IGNORECASE,
 )
 _QUOTED_PHRASES_RE = re.compile(
@@ -1199,17 +1201,20 @@ class Alfred:
                 not tasks
                 and _EMAIL_DRAFT_RE.search(message)
                 and not re.search(
-                    r"\b(?:don'?t|do\s+not|never|no\s+need\s+to)\b"
+                    r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
                     r"[^.?!]{0,20}\b(?:draft|write|compose|prepare)\b",
-                    message,
+                    _QUOTED_PHRASES_RE.sub("", message),
                     re.IGNORECASE,
                 )
                 and "email.draft" in available
             ):
                 to_match = re.search(
-                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"\b(?i:e-?mail|reply|message|note)\s+"
+                    r"(?:(?i:back)\s+)?(?i:to)\s+"
+                    r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"the\s+[a-z]\w*|"
                     r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
-                    message,
+                    _QUOTED_PHRASES_RE.sub("", message),
                 )
                 subject_match = re.search(
                     r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
