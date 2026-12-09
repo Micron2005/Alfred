@@ -140,6 +140,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
             ("Draft an email to the team about switching to Google Workspace",
              "the team"),
             ("Draft an email to Sam about switching to Google Workspace", "Sam"),
+            ("Draft an Email to Sam about the build", "Sam"),
             ("Draft an email about switching to Google Workspace", ""),
         )
         for message, recipient in cases:
