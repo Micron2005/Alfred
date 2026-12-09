@@ -639,6 +639,9 @@ class Alfred:
                     or not task.target
                 ):
                     task.target = project_target
+        for task in tasks:
+            if task.capability == "media.play" and not named:
+                task.target = self.local_worker_id
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:

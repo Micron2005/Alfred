@@ -34,6 +34,10 @@ class WebHandlerTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(web, "_client", return_value=client),
             patch.object(web, "open_url", opener),
+            patch.object(
+                web, "_playback_state", new_callable=AsyncMock,
+                return_value="playing",
+            ) as playback,
         ):
             result = await web.media_play(
                 Task(capability="media.play", prompt="play music",
@@ -44,9 +48,11 @@ class WebHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "ok")
         self.assertEqual(
             result.summary,
-            'Playing "Rock & Roll" on YouTube: '
+            'Playing "Rock & Roll" on YouTube on this computer '
+            '(confirmed by the system media controls): '
             "https://www.youtube.com/watch?v=abcdefghijk",
         )
+        self.assertEqual(result.data["playback"], "playing")
         self.assertEqual(
             str(requests[0].url),
             "https://www.youtube.com/results?search_query=rock+and+roll",
@@ -55,12 +61,17 @@ class WebHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(requests[0].headers["user-agent"].startswith("Mozilla/5.0"))
         opener.assert_awaited_once_with(
             "https://www.youtube.com/watch?v=abcdefghijk")
+        playback.assert_awaited_once_with("Rock & Roll")
 
     async def test_valid_direct_video_url_is_normalized(self):
         with (
             patch.object(web, "_client") as client_factory,
             patch.object(web, "open_url", new_callable=AsyncMock,
                          return_value=True) as opener,
+            patch.object(
+                web, "_playback_state", new_callable=AsyncMock,
+                return_value="unknown",
+            ),
         ):
             result = await web.media_play(
                 Task(capability="media.play", prompt="Play this video",
@@ -71,12 +82,52 @@ class WebHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "ok")
         self.assertEqual(
             result.summary,
-            'Playing "abcdefghijk" on YouTube: '
+            'Opened "abcdefghijk" on YouTube on this computer. '
+            "I can't confirm it's playing: "
             "https://www.youtube.com/watch?v=abcdefghijk",
         )
+        self.assertEqual(result.data["playback"], "unknown")
+        self.assertNotIn("Playing", result.summary)
         client_factory.assert_not_called()
         opener.assert_awaited_once_with(
             "https://www.youtube.com/watch?v=abcdefghijk")
+
+    async def test_paused_video_is_reported_without_claiming_playing(self):
+        with (
+            patch.object(web, "_client") as client_factory,
+            patch.object(
+                web, "open_url", new_callable=AsyncMock, return_value=True),
+            patch.object(
+                web, "_playback_state", new_callable=AsyncMock,
+                return_value="paused",
+            ),
+        ):
+            result = await web.media_play(
+                Task(capability="media.play", prompt="Play this video",
+                     inputs={"url": "https://youtu.be/abcdefghijk"}),
+                {},
+            )
+
+        self.assertEqual(
+            result.summary,
+            'Opened "abcdefghijk" on YouTube on this computer, '
+            "but it is paused: "
+            "https://www.youtube.com/watch?v=abcdefghijk",
+        )
+        self.assertEqual(result.data["playback"], "paused")
+        self.assertNotIn("Playing", result.summary)
+        client_factory.assert_not_called()
+
+    def test_playback_parser_matches_a_media_session_title(self):
+        output = (
+            "Playing\tRick Astley - Never Gonna Give You Up "
+            "(Official Video)\n"
+        )
+
+        self.assertEqual(
+            web._parse_playback_state(output, "Never Gonna Give You Up"),
+            "playing",
+        )
 
     async def test_no_results_is_rejected(self):
         client = httpx.AsyncClient(

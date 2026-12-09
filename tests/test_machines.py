@@ -362,6 +362,31 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core._named_machine("Run it on my computer"), "desktop")
         self.assertEqual(self.core._named_machine("Run it on this computer"), "desktop")
 
+    async def test_media_play_defaults_local_but_honors_named_machine(self):
+        self.add_machine()
+        workers = [
+            advert("desktop", ["media.play"]),
+            advert("zenbook", ["media.play"]),
+        ]
+        task = Task(
+            capability="media.play",
+            prompt="play this video",
+            target="zenbook",
+        )
+
+        reroute = await self.core._route_tasks(
+            [task], "Play this video", None, workers)
+
+        self.assertIsNone(reroute)
+        self.assertEqual(task.target, "desktop")
+
+        task = Task(capability="media.play", prompt="play this video")
+        reroute = await self.core._route_tasks(
+            [task], "Play this video on my zenbook", None, workers)
+
+        self.assertIsNone(reroute)
+        self.assertEqual(task.target, "zenbook")
+
     async def test_machine_roles_listing_and_project_pinning(self):
         self.add_machine()
         await self.bus.heartbeat(advert(
