@@ -68,7 +68,7 @@ _AGAIN = re.compile(
 
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
-GATED = frozenset({"os.apply", "ui.act"})
+GATED = frozenset({"os.apply", "ui.act", "files.change"})
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -90,6 +90,9 @@ def describe_gated(task: Task) -> str:
     """The sentence on the approval card."""
     action = str(task.inputs.get("action", "?"))
     args = task.inputs.get("args") or {}
+    if task.capability == "files.change":
+        from alfred.worker.handlers.files import describe_action
+        return describe_action(action, task.inputs)
     if task.capability == "ui.act":
         from alfred.worker.handlers.hands import describe_action
     else:
@@ -110,6 +113,8 @@ class Alfred:
         self.bus = bus
         self.cfg = cfg
         self.state = State(cfg["core"]["state_db"])
+        if not self.state.setting("approved_folders"):
+            self.state.set_setting("approved_folders", "[]")
         current_project = self.state.setting("current_project")
         current = self.state.project(current_project) if current_project else None
         self.active_project: str | None = (
@@ -141,12 +146,25 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self.hands = Hands(self.local_worker_id)
 
+    def _approved_folders(self) -> list[str]:
+        try:
+            folders = json.loads(
+                self.state.setting("approved_folders", "[]") or "[]")
+        except (json.JSONDecodeError, TypeError):
+            return []
+        if not isinstance(folders, list):
+            return []
+        return [folder for folder in folders if isinstance(folder, str)]
+
     # ---- dispatch --------------------------------------------------------
 
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
+        if task.capability in {"files.local", "files.change"}:
+            task.target = self.local_worker_id
+            task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
         # OS changes and touches on a machine never run on Alfred's
@@ -154,7 +172,12 @@ class Alfred:
         # /approve) is what dispatches them. A machine-scoped hands grant is
         # the exception for ui.act, and STOP ends all grants.
         granted = False
-        if task.capability in GATED and not task.inputs.get("_approved"):
+        approved = (
+            task.inputs.get("_approved") is True
+            if task.capability == "files.change"
+            else bool(task.inputs.get("_approved"))
+        )
+        if task.capability in GATED and not approved:
             description = describe_gated(task)
             machine = task.target or self.local_worker_id
             if machine.casefold() != self.local_worker_id.casefold():
@@ -639,6 +662,9 @@ class Alfred:
                     or not task.target
                 ):
                     task.target = project_target
+        for task in tasks:
+            if task.capability in {"files.local", "files.change"}:
+                task.target = self.local_worker_id
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:

@@ -1,0 +1,308 @@
+"""Local file work, restricted to folders the owner has approved."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from alfred.contracts import Task, TaskResult
+from alfred.worker.handlers import fail, handler, ok, refuse
+from alfred.worker.handlers.oscontrol import PROTECTED_PATHS
+
+NO_APPROVED_FOLDERS = (
+    "No approved folders yet. Add one under Devices & Permissions → Approved folders."
+)
+MAX_READ_BYTES = 200 * 1024
+MAX_TEXT_BYTES = 1024 * 1024
+MAX_SEARCH_RESULTS = 50
+MAX_SCANNED_FILES = 5000
+
+
+def is_protected_path(path: Path) -> bool:
+    try:
+        relative = path.resolve().relative_to(Path.home().resolve()).as_posix()
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return any(
+        relative == protected
+        or relative.startswith(protected.rstrip("/") + "/")
+        for protected in PROTECTED_PATHS
+    )
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        path.relative_to(folder)
+        return True
+    except ValueError:
+        return False
+
+
+def _resolve_inside(raw: str, folders: list[str]) -> Path:
+    if not folders:
+        raise ValueError(NO_APPROVED_FOLDERS)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("path is required")
+    roots = [
+        Path(folder).expanduser().resolve()
+        for folder in folders
+        if isinstance(folder, str) and folder.strip()
+    ]
+    if not roots:
+        raise ValueError(NO_APPROVED_FOLDERS)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = roots[0] / path
+    path = path.resolve()
+    if not any(_inside(path, folder) for folder in roots):
+        raise ValueError(f"{raw} is outside the approved folders")
+    if is_protected_path(path):
+        raise ValueError(f"{path} is protected")
+    return path
+
+
+def _walk_files(root: Path):
+    if root.is_file():
+        yield root
+        return
+    for current, directories, names in os.walk(root, followlinks=False):
+        directories[:] = sorted(
+            name for name in directories if not name.startswith("."))
+        for name in sorted(names):
+            yield Path(current) / name
+
+
+def _folders(task: Task) -> list[str]:
+    folders = task.inputs.get("_folders")
+    return folders if isinstance(folders, list) else []
+
+
+def _text_value(task: Task, name: str, default: str = "") -> str | None:
+    value = task.inputs.get(name, default)
+    if not isinstance(value, str):
+        return None
+    return value
+
+
+def _occurrences(text: str, value: str) -> int:
+    if not value:
+        return 0
+    count = 0
+    start = 0
+    while (index := text.find(value, start)) >= 0:
+        count += 1
+        if count > 1:
+            return count
+        start = index + 1
+    return count
+
+
+def _find(task: Task, folders: list[str]) -> TaskResult:
+    query = _text_value(task, "query")
+    if query is None or not query.strip():
+        return fail(task, "query is required")
+    needle = query.strip().casefold()
+    raw_path = _text_value(task, "path")
+    if raw_path is None:
+        return fail(task, "path must be a string")
+    try:
+        roots = (
+            [_resolve_inside(raw_path, folders)]
+            if raw_path.strip()
+            else [_resolve_inside(folder, folders) for folder in folders]
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        return fail(task, str(exc))
+    if not roots:
+        return fail(task, NO_APPROVED_FOLDERS)
+    if any(not root.exists() or not (root.is_dir() or root.is_file())
+           for root in roots):
+        return fail(task, "the search path does not exist")
+
+    matches: list[str] = []
+    seen: set[str] = set()
+    scanned = 0
+    for root in roots:
+        for candidate in _walk_files(root):
+            if scanned >= MAX_SCANNED_FILES:
+                break
+            scanned += 1
+            try:
+                candidate = candidate.resolve()
+                if not _inside(candidate, root) or is_protected_path(candidate):
+                    continue
+                key = str(candidate)
+                if key in seen or not candidate.is_file():
+                    continue
+                seen.add(key)
+                matched = needle in candidate.name.casefold()
+                if not matched and candidate.stat().st_size <= MAX_TEXT_BYTES:
+                    with candidate.open("rb") as source:
+                        content = source.read(MAX_TEXT_BYTES + 1)
+                    if len(content) <= MAX_TEXT_BYTES and b"\x00" not in content:
+                        matched = needle in content.decode(
+                            "utf-8", errors="replace").casefold()
+                if matched:
+                    matches.append(key)
+                    if len(matches) >= MAX_SEARCH_RESULTS:
+                        break
+            except (OSError, RuntimeError):
+                continue
+            if scanned >= MAX_SCANNED_FILES or len(matches) >= MAX_SEARCH_RESULTS:
+                break
+        if scanned >= MAX_SCANNED_FILES or len(matches) >= MAX_SEARCH_RESULTS:
+            break
+
+    summary = (
+        "No files matched."
+        if not matches
+        else "Found files:\n" + "\n".join(matches)
+    )
+    return ok(task, summary, data={"matches": matches})
+
+
+@handler("files.local")
+async def files_local(task: Task, _cfg: dict) -> TaskResult:
+    action = task.inputs.get("action")
+    folders = _folders(task)
+    try:
+        if action == "find":
+            return _find(task, folders)
+        path = _resolve_inside(_text_value(task, "path") or "", folders)
+        if action == "read":
+            if not path.is_file():
+                return fail(task, f"{path} is not a file")
+            size = path.stat().st_size
+            if size > MAX_READ_BYTES:
+                return fail(
+                    task,
+                    f"{path} is too large to read ({size} bytes; "
+                    f"limit {MAX_READ_BYTES}).",
+                )
+            with path.open("rb") as source:
+                content = source.read(MAX_READ_BYTES + 1)
+            if len(content) > MAX_READ_BYTES:
+                size = path.stat().st_size
+                return fail(
+                    task,
+                    f"{path} is too large to read ({size} bytes; "
+                    f"limit {MAX_READ_BYTES}).",
+                )
+            return ok(
+                task, content.decode("utf-8", errors="replace"),
+                data={"path": str(path)})
+        if action == "create":
+            content = _text_value(task, "content")
+            if content is None:
+                return fail(task, "content must be a string")
+            if path.exists():
+                return fail(
+                    task,
+                    f"{path} already exists; changing it needs your OK",
+                )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path = _resolve_inside(_text_value(task, "path") or "", folders)
+            try:
+                with path.open("x", encoding="utf-8") as output:
+                    output.write(content)
+            except FileExistsError:
+                return fail(
+                    task,
+                    f"{path} already exists; changing it needs your OK",
+                )
+            return ok(task, f"Created {path}.", data={"path": str(path)})
+        if action == "append":
+            content = _text_value(task, "content")
+            if content is None:
+                return fail(task, "content must be a string")
+            if not path.is_file():
+                return fail(task, f"{path} is not an existing file")
+            with path.open("r+b") as output:
+                output.seek(0, os.SEEK_END)
+                if output.tell():
+                    output.seek(-1, os.SEEK_END)
+                    if output.read(1) != b"\n":
+                        output.write(b"\n")
+                output.write(content.encode("utf-8"))
+            return ok(task, f"Added to {path}.", data={"path": str(path)})
+        return fail(task, f"unknown files.local action {action!r}")
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        return fail(task, str(exc))
+
+
+def describe_action(action: str, inputs: dict) -> str:
+    path = str(inputs.get("path", ""))
+    if action == "delete":
+        return f"Delete file {path}"
+    if action == "overwrite":
+        return f"Overwrite {path}"
+    if action == "replace":
+        return f"Replace text in {path}"
+    if action == "rename":
+        return f"Rename {path} → {inputs.get('to', '')}"
+    return f"Change file {path}"
+
+
+@handler("files.change")
+async def files_change(task: Task, _cfg: dict) -> TaskResult:
+    inputs = task.inputs
+    action = inputs.get("action")
+    if inputs.get("_approved") is not True:
+        return refuse(
+            task,
+            "files.change without owner approval; this task should have been "
+            "parked as a pending action, not dispatched",
+        )
+    if not task.idempotency_key:
+        return fail(task, "refusing a file change without an idempotency_key")
+
+    folders = _folders(task)
+    try:
+        raw_path = inputs.get("path")
+        if not isinstance(raw_path, str):
+            return fail(task, "path must be a string")
+        path = _resolve_inside(raw_path, folders)
+        if action == "replace":
+            old, new = inputs.get("old"), inputs.get("new")
+            if not isinstance(old, str) or not isinstance(new, str):
+                return fail(task, "old and new must be strings")
+            if not path.is_file():
+                return fail(task, f"{path} is not an existing file")
+            text = path.read_text(encoding="utf-8", errors="replace")
+            count = _occurrences(text, old)
+            if count != 1:
+                return fail(
+                    task, f"old text must occur exactly once (found {count})")
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            return ok(task, f"Replaced text in {path}.")
+        if action == "overwrite":
+            content = inputs.get("content")
+            if not isinstance(content, str):
+                return fail(task, "content must be a string")
+            if not path.is_file():
+                return fail(task, f"{path} is not an existing file")
+            path.write_text(content, encoding="utf-8")
+            return ok(task, f"Overwrote {path}.")
+        if action == "delete":
+            if path.is_dir():
+                return fail(task, "refusing to delete a directory")
+            if not path.is_file():
+                return fail(task, f"{path} is not an existing file")
+            path.unlink()
+            return ok(task, f"Deleted {path}.")
+        if action == "rename":
+            destination_raw = inputs.get("to")
+            if not isinstance(destination_raw, str):
+                return fail(task, "to must be a string")
+            destination = _resolve_inside(destination_raw, folders)
+            if not path.is_file():
+                return fail(task, f"{path} is not an existing file")
+            if destination.exists():
+                return fail(task, f"{destination} already exists")
+            if not destination.parent.is_dir():
+                return fail(task, f"{destination.parent} is not a directory")
+            path.rename(destination)
+            return ok(task, f"Renamed {path} to {destination}.")
+        return fail(task, f"unknown files.change action {action!r}")
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        return fail(task, str(exc))

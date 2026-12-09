@@ -397,6 +397,16 @@
       <div class="perm"><span class="what">Screen</span><span class="state" id="pm-eyes"></span><button class="btn" id="pm-eyesstop">Look away</button></div>
       <div class="perm"><span class="what">Remote control</span><span class="state" id="pm-rc"></span><button class="btn danger" id="pm-rcstop">Take away all</button></div>
     </div>
+    <div class="sec">
+      <h3>Approved folders</h3>
+      <div class="hint">He can find, read and add to files here. Deleting, overwriting or renaming asks you first.</div>
+      <div id="folderlist"><div class="empty">No approved folders yet.</div></div>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="folderpath" placeholder="Folder path" aria-label="Folder path">
+        <button class="btn" id="folderadd">Add</button>
+      </div>
+      <div class="hint" id="foldererror" role="status"></div>
+    </div>
     <div class="sec"><h3>Needs your OK <span class="count" id="approvals"></span></h3><div class="hint">These also appear in Talk, next to what you said.</div><div id="actions"><div class="empty">Nothing waiting.</div></div></div>
     <div class="sec">
       <h3>Hands</h3>
@@ -943,8 +953,57 @@
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${name}`));
     $("pagetitle").textContent = document.querySelector(`#side .nav[data-page="${name}"] .label`).textContent;
     if (name === "workshop") { loadWorkshop(); if (wtab === "memory") loadMemory(); }
+    if (name === "devices") loadFolders();
     if (name === "talk") $("text").focus();
   }
+  function renderFolders(folders) {
+    const box = $("folderlist");
+    box.textContent = "";
+    if (!Array.isArray(folders) || !folders.length) {
+      box.innerHTML = '<div class="empty">No approved folders yet.</div>';
+      return;
+    }
+    for (const folder of folders) {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.style.marginTop = "6px";
+      const path = document.createElement("span");
+      path.textContent = folder;
+      path.style.cssText = "flex:1;min-width:0;overflow-wrap:anywhere";
+      const remove = document.createElement("button");
+      remove.className = "btn";
+      remove.textContent = "Remove";
+      remove.onclick = () => changeFolder({remove: folder});
+      row.append(path, remove);
+      box.appendChild(row);
+    }
+  }
+  async function loadFolders() {
+    try {
+      const result = await api("/api/folders");
+      renderFolders(result.folders);
+      $("foldererror").textContent = "";
+    } catch (err) {
+      $("foldererror").textContent = err.message;
+    }
+  }
+  async function changeFolder(change) {
+    $("foldererror").textContent = "";
+    try {
+      const result = await api("/api/folders", {method: "POST", body: change});
+      renderFolders(result.folders);
+      if (Object.hasOwn(change, "add")) $("folderpath").value = "";
+    } catch (err) {
+      $("foldererror").textContent = err.message;
+    }
+  }
+  $("folderadd").onclick = () => changeFolder({add: $("folderpath").value});
+  $("folderpath").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      changeFolder({add: $("folderpath").value});
+    }
+  });
   function showTab(name) {
     wtab = name;
     document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("on", b.dataset.wtab === name));

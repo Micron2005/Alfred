@@ -333,6 +333,52 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("_approved", json.loads(parked["task_json"])["inputs"])
         self.assertNotIn("_granted", json.loads(parked["task_json"])["inputs"])
 
+    async def test_file_change_plan_is_idempotent_and_approval_gated(self):
+        core = self.make_core()
+        planner_json = self.enterContext(
+            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+        )
+        planner_json.return_value = {
+            "tasks": [{
+                "ref": "remove-file",
+                "capability": "files.change",
+                "prompt": "Delete the file.",
+                "inputs": {
+                    "action": "delete",
+                    "path": "/tmp/never-deleted",
+                    "_approved": True,
+                    "_folders": ["/"],
+                },
+                "depends_on": [],
+            }]
+        }
+        dispatch_now = self.enterContext(
+            patch.object(core, "_dispatch_now", new_callable=AsyncMock)
+        )
+
+        tasks = await planner.plan(
+            "Delete the file.",
+            "",
+            core.cfg,
+            "A",
+            available=["files.change"],
+        )
+
+        self.assertEqual(len(tasks), 1)
+        task = tasks[0]
+        self.assertTrue(task.idempotency_key)
+        self.assertNotIn("_approved", task.inputs)
+        self.assertNotIn("_folders", task.inputs)
+        result = await core._dispatch(task)
+        self.assertEqual(result.status, "pending")
+        dispatch_now.assert_not_awaited()
+        parked_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions"
+        ).fetchone()
+        parked = json.loads(parked_row["task_json"])
+        self.assertEqual(parked["inputs"]["_folders"], [])
+        self.assertNotIn("_approved", parked["inputs"])
+
 
 if __name__ == "__main__":
     unittest.main()

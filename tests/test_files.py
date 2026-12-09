@@ -1,0 +1,324 @@
+import json
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from unittest.mock import patch
+
+import run_server
+from alfred.capabilities import MANIFEST
+from alfred.contracts import Task
+from alfred.core.alfred import GATED
+from alfred.core.state import State
+from alfred.worker.handlers import files
+
+
+class FileCapabilityTests(unittest.TestCase):
+    def test_file_capability_metadata_and_gate(self):
+        local = MANIFEST["files.local"]
+        change = MANIFEST["files.change"]
+        self.assertEqual(local.weight, "light")
+        self.assertFalse(local.needs_model)
+        self.assertTrue(local.owner_only)
+        self.assertEqual(change.weight, "light")
+        self.assertFalse(change.needs_model)
+        self.assertTrue(change.owner_only)
+        self.assertNotIn("files.local", GATED)
+        self.assertIn("files.change", GATED)
+
+
+class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp_dir.name)
+        self.approved = self.base / "approved"
+        self.approved.mkdir()
+        self.outside = self.base / "outside"
+        self.outside.mkdir()
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def task(self, capability, action, **inputs):
+        return Task(
+            capability=capability,
+            prompt=action,
+            inputs={"action": action, **inputs},
+            idempotency_key="test-change",
+        )
+
+    def local_task(self, action, **inputs):
+        return self.task(
+            "files.local", action, _folders=[str(self.approved)], **inputs)
+
+    def change_task(self, action, **inputs):
+        return self.task(
+            "files.change", action, _folders=[str(self.approved)],
+            _approved=True, **inputs)
+
+    def test_resolver_rejects_parent_absolute_symlink_protected_and_no_folder(self):
+        outside_file = self.outside / "outside.txt"
+        outside_file.write_text("outside")
+        with self.assertRaisesRegex(ValueError, "outside the approved folders"):
+            files._resolve_inside("../outside/outside.txt", [str(self.approved)])
+        with self.assertRaisesRegex(ValueError, "outside the approved folders"):
+            files._resolve_inside(str(outside_file), [str(self.approved)])
+
+        link = self.approved / "escape"
+        link.symlink_to(self.outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "outside the approved folders"):
+            files._resolve_inside(str(link / "outside.txt"), [str(self.approved)])
+
+        fake_home = self.base / "home"
+        protected = fake_home / ".ssh"
+        protected.mkdir(parents=True)
+        with patch.object(Path, "home", return_value=fake_home):
+            with self.assertRaisesRegex(ValueError, "protected"):
+                files._resolve_inside(
+                    str(protected / "key"), [str(fake_home)])
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "No approved folders yet. Add one under Devices & Permissions → Approved folders.",
+        ):
+            files._resolve_inside("note.txt", [])
+
+    async def test_find_matches_names_and_text_and_skips_dot_directories(self):
+        named = self.approved / "Needle-notes.md"
+        named.write_text("ordinary")
+        content = self.approved / "journal.txt"
+        content.write_text("The needle is in this text.")
+        hidden = self.approved / ".private"
+        hidden.mkdir()
+        (hidden / "needle.txt").write_text("hidden")
+
+        result = await files.files_local(
+            self.local_task("find", query="needle"), {})
+
+        self.assertEqual(
+            result.data["matches"], [str(named), str(content)])
+        result = await files.files_local(
+            self.local_task("find", query="needle", path=str(content)), {})
+        self.assertEqual(result.data["matches"], [str(content)])
+
+    async def test_find_stops_at_hit_and_scan_limits(self):
+        for index in range(55):
+            (self.approved / f"match-{index:02}.txt").write_text("x")
+        result = await files.files_local(
+            self.local_task("find", query="match"), {})
+        self.assertEqual(len(result.data["matches"]), 50)
+
+        for child in self.approved.iterdir():
+            child.unlink()
+        (self.approved / "a.txt").write_text("none")
+        (self.approved / "b.txt").write_text("none")
+        (self.approved / "z.txt").write_text("needle in content")
+        with patch.object(files, "MAX_SCANNED_FILES", 2):
+            result = await files.files_local(
+                self.local_task("find", query="needle"), {})
+        self.assertEqual(result.data["matches"], [])
+
+    async def test_read_size_cap_and_create_refuses_existing_file(self):
+        text = self.approved / "text.txt"
+        text.write_bytes(b"caf\xe9")
+        result = await files.files_local(
+            self.local_task("read", path=str(text)), {})
+        self.assertEqual(result.summary, "caf\ufffd")
+
+        large = self.approved / "large.txt"
+        large.write_bytes(b"x" * (files.MAX_READ_BYTES + 1))
+        result = await files.files_local(
+            self.local_task("read", path=str(large)), {})
+        self.assertIn(str(files.MAX_READ_BYTES + 1), result.error)
+
+        existing = self.approved / "existing.txt"
+        existing.write_text("original")
+        result = await files.files_local(
+            self.local_task(
+                "create", path=str(existing), content="replacement"), {})
+        self.assertIn("already exists; changing it needs your OK", result.error)
+        self.assertEqual(existing.read_text(), "original")
+
+    async def test_create_and_append_add_a_newline_when_needed(self):
+        created = self.approved / "nested" / "note.txt"
+        result = await files.files_local(
+            self.local_task("create", path=str(created), content="first"), {})
+        self.assertTrue(result.ok)
+        result = await files.files_local(
+            self.local_task("append", path=str(created), content="second"), {})
+        self.assertTrue(result.ok)
+        self.assertEqual(created.read_text(), "first\nsecond")
+
+    async def test_local_file_action_reports_exact_no_folder_message(self):
+        task = Task(
+            capability="files.local",
+            prompt="find note",
+            inputs={"action": "find", "query": "note", "_folders": []},
+        )
+        result = await files.files_local(task, {})
+        self.assertEqual(result.error, files.NO_APPROVED_FOLDERS)
+
+    async def test_change_requires_owner_approval(self):
+        task = self.task(
+            "files.change", "delete", path=str(self.approved / "note.txt"))
+        result = await files.files_change(task, {})
+        self.assertEqual(result.status, "rejected")
+
+        task = Task(
+            capability="files.change",
+            prompt="delete",
+            inputs={
+                "action": "delete",
+                "path": str(self.approved / "note.txt"),
+                "_folders": [str(self.approved)],
+                "_approved": True,
+            },
+        )
+        result = await files.files_change(task, {})
+        self.assertIn("without an idempotency_key", result.error)
+
+    def test_change_approval_descriptions(self):
+        self.assertEqual(
+            files.describe_action("delete", {"path": "/a"}),
+            "Delete file /a",
+        )
+        self.assertEqual(
+            files.describe_action("overwrite", {"path": "/a"}),
+            "Overwrite /a",
+        )
+        self.assertEqual(
+            files.describe_action("replace", {"path": "/a"}),
+            "Replace text in /a",
+        )
+        self.assertEqual(
+            files.describe_action(
+                "rename", {"path": "/a", "to": "/b"}),
+            "Rename /a → /b",
+        )
+
+    async def test_replace_requires_exactly_one_occurrence(self):
+        path = self.approved / "replace.txt"
+        path.write_text("same and same")
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="same", new="new"), {})
+        self.assertIn("exactly once (found 2)", result.error)
+        self.assertEqual(path.read_text(), "same and same")
+
+        path.write_text("one same")
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="same", new="new"), {})
+        self.assertTrue(result.ok)
+        self.assertEqual(path.read_text(), "one new")
+
+    async def test_delete_refuses_directories_and_rename_refuses_outside_target(self):
+        directory = self.approved / "folder"
+        directory.mkdir()
+        result = await files.files_change(
+            self.change_task("delete", path=str(directory)), {})
+        self.assertIn("refusing to delete a directory", result.error)
+        self.assertTrue(directory.is_dir())
+
+        source = self.approved / "source.txt"
+        source.write_text("safe")
+        result = await files.files_change(
+            self.change_task(
+                "rename", path=str(source),
+                to=str(self.outside / "renamed.txt")), {})
+        self.assertIn("outside the approved folders", result.error)
+        self.assertTrue(source.exists())
+
+
+class ApprovedFoldersAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp_dir.name)
+        self.state = State(str(self.base / "state.db"))
+        bridge = SimpleNamespace(
+            alfred=SimpleNamespace(state=self.state),
+            _presence_call=lambda action: action(),
+        )
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), run_server.make_handler(bridge))
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.state.db.close()
+        self.temp_dir.cleanup()
+
+    def request(self, method, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = Request(
+            self.url + path, data=data,
+            headers={"Content-Type": "application/json"},
+            method=method,
+        )
+        with patch.object(run_server.shell_lock, "is_set", return_value=False):
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, json.loads(response.read())
+            except HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+
+    def test_add_remove_and_get_approved_folders(self):
+        folder = self.base / "approved"
+        folder.mkdir()
+        status, payload = self.request("GET", "/api/folders")
+        self.assertEqual((status, payload), (200, {"folders": []}))
+
+        status, payload = self.request(
+            "POST", "/api/folders", {"add": str(folder)})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["folders"], [str(folder.resolve())])
+
+        _, payload = self.request("POST", "/api/folders", {"add": str(folder)})
+        self.assertEqual(payload["folders"], [str(folder.resolve())])
+        status, payload = self.request(
+            "POST", "/api/folders", {"remove": str(folder.resolve())})
+        self.assertEqual((status, payload), (200, {"folders": []}))
+
+    def test_add_expands_home_and_stores_resolved_path(self):
+        home = self.base / "home"
+        folder = home / "notes"
+        folder.mkdir(parents=True)
+        with patch.dict("os.environ", {"HOME": str(home)}):
+            status, payload = self.request(
+                "POST", "/api/folders", {"add": "~/notes"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["folders"], [str(folder.resolve())])
+
+    def test_folder_api_rejects_invalid_paths_and_payloads(self):
+        folder = self.base / "approved"
+        folder.mkdir()
+        home = self.base / "home"
+        (home / ".ssh").mkdir(parents=True)
+
+        for payload in (
+            {"add": "relative"},
+            {"add": str(self.base / "missing")},
+            {"add": "/"},
+            {"add": str(home / ".ssh")},
+            {"add": str(folder), "remove": str(folder)},
+            {"other": str(folder)},
+        ):
+            if payload == {"add": str(home / ".ssh")}:
+                with patch.object(Path, "home", return_value=home):
+                    status, _ = self.request("POST", "/api/folders", payload)
+            else:
+                status, _ = self.request("POST", "/api/folders", payload)
+            self.assertEqual(status, 400, payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

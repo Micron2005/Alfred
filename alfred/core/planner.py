@@ -99,6 +99,19 @@ INPUT_HINTS = {
         " e.g. pkg_install {\"package\"}, service_ctl {\"name\", \"verb\"}, "
         "file_write {\"path\", \"content\"}; needs_idempotency: true"
     ),
+    "files.local": (
+        "inputs: {\"action\": find|read|create|append, \"path\": str, "
+        "\"query\": str, \"content\": str} — find, read, create or add to notes "
+        "in approved folders. There is no way to share or upload a file; "
+        "nothing leaves this computer."
+    ),
+    "files.change": (
+        "inputs: {\"action\": replace|overwrite|delete|rename, \"path\": str, "
+        "\"old\": str, \"new\": str, \"content\": str, \"to\": str} — edit "
+        "existing text, overwrite, delete or rename in approved folders; needs "
+        "the owner's approval. There is no way to share or upload a file; "
+        "nothing leaves this computer."
+    ),
     "ui.windows": (
         "inputs: {} — screen size, the window in front, every open window on the "
         "target machine's desktop; run it FIRST (and again after opening something) "
@@ -248,7 +261,8 @@ def _build(
             )
             if advert and advert.can(capability):
                 task.target = advert.worker_id
-        if (entry.get("needs_idempotency") or capability in ("os.apply", "ui.act")
+        if (entry.get("needs_idempotency")
+                or capability in ("os.apply", "ui.act", "files.change")
                 or capability.startswith(("hw.", "cad."))):
             task.idempotency_key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
         if capability == "ui.act":
@@ -294,7 +308,7 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
     Alfred read the artifact himself.
     """
     if result.status == "pending":
-        if task.capability in ("os.apply", "ui.act"):
+        if task.capability in ("os.apply", "ui.act", "files.change"):
             return True, ("NOT DONE: parked as a pending change; nothing happens until "
                           "the owner approves it")
         return True, "NOT DONE: waiting on a change awaiting the owner's approval"

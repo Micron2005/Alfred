@@ -47,6 +47,7 @@ capabilities = [
     "cad.measure", "cad.variables", "cad.export", "cad.evaluate",
     "cad.generate", "cad.inspect",
     "os.observe", "os.apply",
+    "files.local", "files.change",
     "ui.windows", "ui.act",
     "media.inspect", "media.play", "docs.google",
     # Image and video work once the owner enables those capabilities:
