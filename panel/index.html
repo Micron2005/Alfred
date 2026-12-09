@@ -446,6 +446,10 @@
         <input type="time" id="quiet-end" aria-label="Quiet hours end">
         <button class="btn" id="quiet-save">Save</button>
       </div>
+      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
+        <input type="text" id="companion-topics" placeholder="Topics he can bring up, comma separated" aria-label="Topics he can bring up" style="flex:1">
+        <button class="btn" id="companion-topics-save">Save</button>
+      </div>
       <div class="hint" id="companion-blocked"></div>
       <div class="row" style="margin-top:8px">
         <label class="hint"><input type="checkbox" id="companion-test"> Test mode (fake project, nothing saved)</label>
@@ -1189,6 +1193,7 @@
     "he's speaking": "he's waiting while you speak",
     "you're mid-reply": "he'll wait until you've finished",
     "talked just now": "he's letting the conversation breathe",
+    "waiting for you": "he's waiting for you to answer his last remark",
     cooldown: "he's giving the last remark some space",
     "daily limit": "he's said enough for today",
   };
@@ -1217,7 +1222,7 @@
       };
     }
   }
-  let quietDirty = false;
+  let quietDirty = false, topicsDirty = false;
   function renderCompanionSettings(companion) {
     if (!companion) return;
     document.querySelectorAll("[data-companion-mode]").forEach((button) => {
@@ -1227,6 +1232,10 @@
     if (!quietDirty) {
       $("quiet-start").value = start;
       $("quiet-end").value = end;
+    }
+    if (!topicsDirty) {
+      $("companion-topics").value = Array.isArray(companion.topics)
+        ? companion.topics.join(", ") : "";
     }
     if (document.activeElement !== $("companion-test")) {
       $("companion-test").checked = !!companion.test_mode;
@@ -1279,6 +1288,7 @@
   });
   $("quiet-start").addEventListener("input", () => { quietDirty = true; });
   $("quiet-end").addEventListener("input", () => { quietDirty = true; });
+  $("companion-topics").addEventListener("input", () => { topicsDirty = true; });
   $("quiet-save").onclick = async () => {
     const start = $("quiet-start").value, end = $("quiet-end").value;
     if (!!start !== !!end) {
@@ -1289,6 +1299,16 @@
       await updateCompanion({quiet_hours: start ? `${start}-${end}` : ""});
       quietDirty = false;
       $("companion-hint").textContent = "Quiet hours saved.";
+    } catch (err) { $("companion-hint").textContent = err.message; }
+  };
+  $("companion-topics-save").onclick = async () => {
+    const topics = $("companion-topics").value
+      .split(",").map((topic) => topic.trim()).filter(Boolean);
+    try {
+      const companion = await updateCompanion({topics});
+      topicsDirty = false;
+      renderCompanionSettings(companion);
+      $("companion-hint").textContent = "Topics saved.";
     } catch (err) { $("companion-hint").textContent = err.message; }
   };
   $("companion-test").onchange = async () => {

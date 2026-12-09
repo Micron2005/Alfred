@@ -106,6 +106,7 @@ class Companion:
         settings = cfg.get("companion", {})
         self.mode = settings.get("mode", "normal")
         self.quiet_hours = settings.get("quiet_hours", "22:00-08:00")
+        self.topics = []
         self.test_mode = bool(settings.get("test_mode", False))
         self.snoozed_until = None
         self.last_at = 0.0
@@ -146,6 +147,20 @@ class Companion:
             end_hour * 60 + end_minute,
         )
 
+    @staticmethod
+    def _validate_topics(topics):
+        if not isinstance(topics, list) or len(topics) > 8:
+            raise ValueError(
+                "topics must be up to 8 non-empty strings of at most 60 characters")
+        if any(not isinstance(topic, str) for topic in topics):
+            raise ValueError(
+                "topics must be up to 8 non-empty strings of at most 60 characters")
+        cleaned = [topic.strip() for topic in topics]
+        if any(not topic or len(topic) > 60 for topic in cleaned):
+            raise ValueError(
+                "topics must be up to 8 non-empty strings of at most 60 characters")
+        return cleaned
+
     def _load_persisted(self, defaults):
         mode_default = defaults.get("mode", "normal")
         self.mode = (
@@ -163,6 +178,11 @@ class Companion:
             self._parse_quiet_hours(self.quiet_hours)
         except ValueError:
             self.quiet_hours = quiet_default
+        try:
+            self.topics = self._validate_topics(json.loads(
+                self.state.setting("companion_topics", "[]")))
+        except (TypeError, ValueError):
+            self.topics = []
         try:
             snoozed = float(self.state.setting("companion_snooze_until", "0"))
         except (TypeError, ValueError):
@@ -292,6 +312,10 @@ class Companion:
             last = self._last_user()
             if last and now - last["at"] < 90:
                 return "talked just now"
+            if self._daily_times and (
+                last is None or last["at"] < self._daily_times[-1]
+            ):
+                return "waiting for you"
             limits = self.MODES[self.mode]
             if self.last_at and now - self.last_at < limits["cooldown"]:
                 return "cooldown"
@@ -410,10 +434,17 @@ class Companion:
             event_line = EVENT_LINE[event_kind].format(minutes=minutes)
         else:
             event_line = EVENT_LINE["test"]
+        ask = REMARK_ASK[kind]
+        if kind == "curious" and self.topics:
+            ask += (
+                "\n\nHe has said he is happy to hear about: "
+                + ", ".join(self.topics)
+                + ". You may pick one of these, or something else genuinely interesting."
+            )
         return (
             f"{context}\n\nThings you said lately:\n"
             f"{recent or 'nothing yet'}\n\n{event_line}\n\n"
-            f"{REMARK_ASK[kind]}\n\n{REMARK_RULES}"
+            f"{ask}\n\n{REMARK_RULES}"
         )
 
     @staticmethod
@@ -547,7 +578,7 @@ class Companion:
         return None
 
     def set(self, mode=None, quiet_hours=None, test_mode=None,
-            snooze_minutes=None):
+            snooze_minutes=None, topics=None):
         snoozed_until = None
         if test_mode is not None and not isinstance(test_mode, bool):
             raise ValueError("test_mode must be a boolean")
@@ -555,6 +586,8 @@ class Companion:
             self._validate_mode(mode)
         if quiet_hours is not None:
             self._parse_quiet_hours(quiet_hours)
+        validated_topics = (
+            self._validate_topics(topics) if topics is not None else None)
         if snooze_minutes is not None:
             if (isinstance(snooze_minutes, bool)
                     or not isinstance(snooze_minutes, (int, float))):
@@ -594,6 +627,9 @@ class Companion:
                 "companion_snooze_until",
                 self.snoozed_until or 0,
             )
+        if validated_topics is not None:
+            self.topics = validated_topics
+            self._save("companion_topics", json.dumps(self.topics))
         if mode == "quiet" or (
             snooze_minutes is not None and snooze_minutes > 0
         ):
@@ -610,6 +646,7 @@ class Companion:
             "quiet_hours": self.quiet_hours,
             "snoozed_until": self.snoozed_until,
             "test_mode": self.test_mode,
+            "topics": list(self.topics),
             "blocked": reason,
             "next_ok_at": next_ok_at,
             "pending": dict(self.pending) if self.pending else None,
@@ -627,6 +664,8 @@ class Companion:
         if reason == "talked just now":
             last = self._last_user()
             return last["at"] + 90 if last else None
+        if reason == "waiting for you":
+            return None
         if reason == "cooldown":
             return self.last_at + self.MODES[self.mode]["cooldown"]
         if reason == "daily limit" and self._daily_times:
