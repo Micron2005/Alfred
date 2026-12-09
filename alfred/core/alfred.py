@@ -738,7 +738,7 @@ class Alfred:
                 ):
                     task.target = project_target
         for task in tasks:
-            if task.capability == "media.play" and not named:
+            if task.capability == "media.play":
                 task.target = self.local_worker_id
             if task.capability in {"files.local", "files.change"}:
                 task.target = self.local_worker_id

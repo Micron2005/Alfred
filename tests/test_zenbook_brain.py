@@ -5,8 +5,11 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from alfred.bus import hosting
+from alfred.bus.local import LocalBus
 from alfred.config import load
+from alfred.contracts import NodeProfile
 from alfred.worker.handlers import screen
+from alfred.worker.runtime import WorkerRuntime
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -33,6 +36,22 @@ class ZenbookBrainConfigTests(unittest.TestCase):
                 patch.object(hosting, "SEARCH_DIRS", [Path(directory)]),
             ):
                 self.assertEqual(hosting.find_binary(), str(binary))
+
+
+class DesktopMediaCapabilityTests(unittest.TestCase):
+    def test_desktop_worker_loads_media_play(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict(os.environ, {"HOME": home}):
+                cfg = load(REPO / "configs" / "desktop.toml")
+
+        with patch(
+            "alfred.worker.runtime.probe",
+            return_value=NodeProfile(node_id="desktop", hostname="desktop"),
+        ):
+            worker = WorkerRuntime(LocalBus(), cfg)
+
+        self.assertIn("media.play", cfg["worker"]["capabilities"])
+        self.assertIn("media.play", worker.capabilities)
 
 
 class NativeWindowsSightTests(unittest.IsolatedAsyncioTestCase):

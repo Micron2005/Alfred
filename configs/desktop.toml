@@ -81,6 +81,7 @@ capabilities = [
     # says "drive for N minutes"; STOP on the panel ends that at once.
     "ui.windows", "ui.act",
     "media.inspect",
+    "media.play",
     # Image and video work once llava:7b is pulled; uncomment then:
     # "vision.describe", "media.video", "media.watch",
     # screen.view is for looking at OTHER machines' screens on request; the
