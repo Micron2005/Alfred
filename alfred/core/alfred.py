@@ -62,6 +62,12 @@ _EMAIL_DRAFT_RE = re.compile(
     r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
     re.IGNORECASE,
 )
+_REVISE_DRAFT_RE = re.compile(
+    r"\b(?:(?:that|this|the|last|previous|same)\s+"
+    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
+    r"soften|reword)\b",
+    re.IGNORECASE,
+)
 _QUOTED_PHRASES_RE = re.compile(
     r'"(?P<double>[^"]*)"|“(?P<curly>[^”]*)”|'
     r"(?<!\S)'(?P<single>[^']*)'(?!\S)",
@@ -1161,6 +1167,10 @@ class Alfred:
                 ):
                     merged.append(phrase)
             task.inputs["must_include"] = merged
+            if _REVISE_DRAFT_RE.search(message):
+                task.inputs["revise_last"] = True
+            else:
+                task.inputs.pop("revise_last", None)
             body = task.inputs.get("body")
             if not isinstance(body, str) or not body or body not in message:
                 task.inputs.pop("body", None)

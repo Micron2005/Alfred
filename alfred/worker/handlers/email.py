@@ -47,6 +47,31 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
     ):
         return fail(task, "must_include must be a list of strings")
 
+    previous_body = None
+    if inputs.get("revise_last") and body is None:
+        directory = Path.home() / ".alfred" / "drafts"
+        try:
+            latest = max(
+                directory.glob("*.txt"),
+                key=lambda path: path.stat().st_mtime,
+            )
+            previous = latest.read_text(encoding="utf-8")
+        except (OSError, UnicodeError, ValueError):
+            previous = None
+        if previous is not None:
+            header, separator, previous_body = previous.partition("\n\n")
+            if separator:
+                for line in header.splitlines():
+                    key, separator, value = line.partition(":")
+                    if not separator:
+                        continue
+                    if key == "To" and not to:
+                        to = value.strip()
+                    elif key == "Subject" and not subject:
+                        subject = value.strip()
+            else:
+                previous_body = None
+
     if body is None:
         lines = [
             f"Instruction: {instruction}",
@@ -57,6 +82,10 @@ async def email_draft(task: Task, cfg: dict) -> TaskResult:
         if must_include:
             lines.append(
                 "Required phrases (verbatim): " + ", ".join(must_include))
+        if previous_body is not None:
+            lines.append(
+                "Draft to revise (keep its recipient and subject unless told "
+                f"otherwise):\n{previous_body}")
         prompt = "\n".join(lines)
         draft = await llm.complete(prompt, cfg, system=EMAIL_SYSTEM)
         missing = _missing_phrases(draft, must_include)

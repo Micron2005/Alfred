@@ -119,6 +119,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         task = self.last_tasks[0]
         result = self.last_records[0][1]
         self.assertEqual(task.capability, "email.draft")
+        self.assertNotIn("revise_last", task.inputs)
         self.assertEqual(task.inputs["must_include"], ["this is a damn mess"])
         self.assertIn("Required phrases (verbatim): this is a damn mess",
                       complete.await_args.args[0])
@@ -131,6 +132,25 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Status: NOT SENT (draft)", saved.read_text())
         self.assertEqual(self.core.state.count_turns("User"), 1)
         self.assertEqual(self.core.state.count_turns("Alfred"), 1)
+
+    async def test_revision_request_sets_revise_last(self):
+        message = "Make that draft shorter."
+        task = Task(
+            capability="email.draft",
+            prompt=message,
+            inputs={"instruction": message},
+        )
+        with (
+            self._mock_conversation([task]) as (_, run, _),
+            patch(
+                "alfred.worker.handlers.email.llm.complete",
+                new_callable=AsyncMock, return_value="A shorter draft.",
+            ),
+        ):
+            await self.core.converse(message)
+
+        self.assertTrue(self.last_tasks[0].inputs["revise_last"])
+        run.assert_awaited_once()
 
     async def test_planned_email_draft_filters_non_verbatim_phrases(self):
         message = 'Write an email reply with “use this wording”.'

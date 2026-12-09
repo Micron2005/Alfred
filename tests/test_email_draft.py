@@ -74,6 +74,40 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(mode, 0o600)
 
+    async def test_revise_last_includes_latest_draft_and_reuses_headers(self):
+        drafts = Path.home() / ".alfred" / "drafts"
+        drafts.mkdir(parents=True)
+        older = drafts / "older.txt"
+        latest = drafts / "latest.txt"
+        older.write_text("To: Old\nSubject: Older\n\nOlder body.")
+        latest.write_text(
+            "To: Sam\nSubject: Enclosure build\n"
+            "Status: NOT SENT (draft)\n\nOriginal draft body."
+        )
+        os.utime(older, (100, 100))
+        os.utime(latest, (200, 200))
+        task = self.task({
+            "instruction": "Make that draft shorter.",
+            "revise_last": True,
+        })
+        with patch(
+            "alfred.worker.handlers.email.llm.complete",
+            new_callable=AsyncMock,
+            return_value="Shorter draft body.",
+        ) as complete:
+            result = await email_draft(task, self.cfg)
+
+        prompt = complete.await_args.args[0]
+        self.assertIn(
+            "Draft to revise (keep its recipient and subject unless told "
+            "otherwise):\nOriginal draft body.",
+            prompt,
+        )
+        self.assertIn("To: Sam", prompt)
+        self.assertIn("Subject: Enclosure build", prompt)
+        self.assertTrue(result.summary.startswith(
+            "To: Sam\nSubject: Enclosure build\n"))
+
     async def test_censored_phrase_gets_one_retry(self):
         task = self.task({
             "instruction": "Explain the issue.",
