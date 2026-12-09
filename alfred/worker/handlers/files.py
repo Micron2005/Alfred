@@ -43,11 +43,16 @@ def _resolve_inside(raw: str, folders: list[str]) -> Path:
         raise ValueError(NO_APPROVED_FOLDERS)
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("path is required")
-    roots = [
-        Path(folder).expanduser().resolve()
-        for folder in folders
-        if isinstance(folder, str) and folder.strip()
-    ]
+    roots = []
+    for folder in folders:
+        if not isinstance(folder, str) or not folder.strip():
+            continue
+        root = Path(folder).expanduser()
+        try:
+            if root.resolve() == root:
+                roots.append(root)
+        except (OSError, RuntimeError):
+            continue
     if not roots:
         raise ValueError(NO_APPROVED_FOLDERS)
     path = Path(raw).expanduser()

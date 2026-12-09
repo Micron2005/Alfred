@@ -87,6 +87,14 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         ):
             files._resolve_inside("note.txt", [])
 
+    def test_resolver_rejects_approved_folder_replaced_by_symlink(self):
+        self.approved.rmdir()
+        self.approved.symlink_to(self.outside, target_is_directory=True)
+
+        with self.assertRaisesRegex(ValueError, "No approved folders"):
+            files._resolve_inside(
+                str(self.approved / "outside.txt"), [str(self.approved)])
+
     async def test_find_matches_names_and_text_and_skips_dot_directories(self):
         named = self.approved / "Needle-notes.md"
         named.write_text("ordinary")
