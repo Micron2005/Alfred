@@ -129,6 +129,26 @@ class WebHandlerTests(unittest.IsolatedAsyncioTestCase):
             "playing",
         )
 
+    def test_playback_parser_ignores_unrelated_playing_sessions(self):
+        output = (
+            "Playing\tShow Episode 1 - Part One - YouTube\n"
+            "Paused\tShow Episode 2 - Part One - YouTube\n"
+        )
+        self.assertEqual(
+            web._parse_playback_state(output, "Show Episode 2 - Part One"),
+            "paused",
+        )
+
+        output = (
+            "Playing\tShow Episode 2 - Part One - Original - YouTube\n"
+            "Paused\tShow Episode 2 - Part One - Extended - YouTube\n"
+        )
+        self.assertEqual(
+            web._parse_playback_state(
+                output, "Show Episode 2 - Part One - Extended"),
+            "paused",
+        )
+
     async def test_no_results_is_rejected(self):
         client = httpx.AsyncClient(
             transport=httpx.MockTransport(lambda request: httpx.Response(200, text=""))

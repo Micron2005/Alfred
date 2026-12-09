@@ -63,7 +63,7 @@ def _parse_playback_state(output: str, title: str) -> str:
         session = _playback_title(session_title)
         if not session or not wanted:
             continue
-        if wanted[:25] != session[:25] and wanted not in session and session not in wanted:
+        if wanted not in session and session not in wanted:
             continue
         status = status.strip().casefold()
         if status == "playing":
