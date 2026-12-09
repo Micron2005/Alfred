@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 from alfred import llm
 from alfred.contracts import Task, TaskResult, WorkerAdvert
@@ -99,6 +100,19 @@ INPUT_HINTS = {
         " e.g. pkg_install {\"package\"}, service_ctl {\"name\", \"verb\"}, "
         "file_write {\"path\", \"content\"}; needs_idempotency: true"
     ),
+    "files.local": (
+        "inputs: {\"action\": find|read|create|append, \"path\": str, "
+        "\"query\": str, \"content\": str} — find, read, create or add to notes "
+        "in approved folders. There is no way to share or upload a file; "
+        "nothing leaves this computer."
+    ),
+    "files.change": (
+        "inputs: {\"action\": replace|overwrite|delete|rename, \"path\": str, "
+        "\"old\": str, \"new\": str, \"content\": str, \"to\": str} — edit "
+        "existing text, overwrite, delete or rename in approved folders; needs "
+        "the owner's approval. There is no way to share or upload a file; "
+        "nothing leaves this computer."
+    ),
     "ui.windows": (
         "inputs: {} — screen size, the window in front, every open window on the "
         "target machine's desktop; run it FIRST (and again after opening something) "
@@ -132,6 +146,13 @@ INPUT_HINTS = {
         "inputs: {\"kind\": one of post|thread|email|followup|ad|landing|"
         "comparison|script|plan|answer, \"channel\": str, \"audience\": str, "
         "\"goal\": str, \"product\": str (brief name), \"count\": int 1-5}"
+    ),
+    "email.draft": (
+        "inputs: {\"to\": str, \"subject\": str, \"instruction\": str, "
+        "\"tone\": professional|blunt|casual, \"must_include\": [str]} — "
+        "copy any words the user quoted into must_include exactly as written; "
+        "use \"body\" only when the user dictated the entire email. This only "
+        "saves a draft; nothing can send email."
     ),
 }
 
@@ -235,11 +256,18 @@ def _build(
         inputs = entry.get("inputs")
         if isinstance(inputs, dict):
             inputs = {key: value for key, value in inputs.items() if not key.startswith("_")}
+        else:
+            inputs = {}
+        if (
+            capability == "files.local"
+            and inputs.get("action") in ("delete", "overwrite", "replace", "rename")
+        ):
+            capability = "files.change"
         task = Task(
             capability=capability,
             prompt=prompt_text,
             project_id=project_id,
-            inputs=inputs if isinstance(inputs, dict) else {},
+            inputs=inputs,
             timeout_s=_int(entry.get("timeout_s"), 300, 30, 3600),
         )
         machine = entry.get("machine")
@@ -251,9 +279,13 @@ def _build(
             )
             if advert and advert.can(capability):
                 task.target = advert.worker_id
-        if (entry.get("needs_idempotency") or capability in ("os.apply", "ui.act")
+        if (entry.get("needs_idempotency")
+                or capability in ("os.apply", "ui.act", "files.change")
                 or capability.startswith(("hw.", "cad."))):
-            task.idempotency_key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+            key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+            if capability == "files.change":
+                key = f"{key}:{uuid.uuid4().hex}"
+            task.idempotency_key = key
         if capability == "ui.act":
             # A click that failed is not re-clicked on Alfred's initiative.
             task.max_retries = 0
@@ -297,7 +329,7 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
     Alfred read the artifact himself.
     """
     if result.status == "pending":
-        if task.capability in ("os.apply", "ui.act"):
+        if task.capability in ("os.apply", "ui.act", "files.change"):
             return True, ("NOT DONE: parked as a pending change; nothing happens until "
                           "the owner approves it")
         return True, "NOT DONE: waiting on a change awaiting the owner's approval"

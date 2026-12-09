@@ -124,7 +124,8 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         companion.last_at = self.clock() - 60
         self.assertEqual(companion.blocked(self.clock()), "cooldown")
         companion.last_at = self.clock() - 46 * 60
-        companion._daily_times = [self.clock() - 60 for _ in range(6)]
+        companion._daily_times = [self.clock() - 200 for _ in range(6)]
+        self.state.log_turn("User", "after the remark", at=self.clock() - 100)
         self.assertEqual(companion.blocked(self.clock()), "daily limit")
 
         companion.set(test_mode=True)
@@ -146,6 +147,70 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(companion._event)
         companion.event("test")
         self.assertEqual(companion._event["kind"], "test")
+
+    async def test_waiting_for_user_until_a_turn_follows_last_delivery(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+        self.assertIsNotNone(remark)
+        self.assertTrue(self.companion.take(remark["id"], delivered=True))
+        self.assertEqual(
+            self.companion.blocked(self.clock()), "waiting for you")
+
+        self.clock.advance(46 * 60)
+        self.assertEqual(
+            self.companion.blocked(self.clock()), "waiting for you")
+        self.assertIsNone(
+            self.companion._next_ok_at(self.clock(), "waiting for you"))
+
+        self.state.log_turn("User", "Thanks.", at=self.clock())
+        self.clock.advance(91)
+        self.assertIsNone(self.companion.blocked(self.clock()))
+
+    async def test_test_mode_is_not_blocked_by_waiting_for_user(self):
+        self.companion.set(test_mode=True)
+        self.companion._daily_times = [self.clock()]
+        self.assertIsNone(self.companion.blocked(self.clock()))
+
+    async def test_topics_are_validated_saved_and_returned(self):
+        status = self.companion.set(topics=["  history  ", " engineering "])
+        self.assertEqual(status["topics"], ["history", "engineering"])
+        self.assertEqual(
+            json.loads(self.state.setting("companion_topics")),
+            ["history", "engineering"],
+        )
+        reloaded = self.make_companion()
+        self.assertEqual(reloaded.status()["topics"], ["history", "engineering"])
+
+        for topics in (
+            "history", [" "], ["x" * 61], ["topic"] * 9, ["topic", 3],
+        ):
+            with self.subTest(topics=topics), self.assertRaises(ValueError):
+                self.companion.set(topics=topics)
+
+    async def test_topics_are_added_to_curious_remark_prompt(self):
+        companion = self.make_companion(rng=FixedRng(value=0.99))
+        companion.set(topics=["astronomy", "old maps"])
+        companion.event("task_finished", detail="code.write ok")
+
+        remark = await companion.maybe_remark()
+
+        self.assertEqual(remark["kind"], "curious")
+        prompt = self.llm.prompts[-1][0]
+        self.assertIn(
+            "He has said he is happy to hear about: astronomy, old maps. "
+            "You may pick one of these, or something else genuinely interesting.",
+            prompt,
+        )
+
+    async def test_topics_changed_in_test_mode_are_not_saved(self):
+        self.companion.set(topics=["history"])
+        saved = self.state.setting("companion_topics")
+
+        self.companion.set(test_mode=True)
+        status = self.companion.set(topics=["astronomy"])
+
+        self.assertEqual(status["topics"], ["astronomy"])
+        self.assertEqual(self.state.setting("companion_topics"), saved)
 
     async def test_activity_speaking_report_expires_after_twenty_seconds(self):
         companion = self.companion
@@ -431,12 +496,18 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.clock.advance(46 * 60)
+        self.state.log_turn(
+            "User", "Thanks for the thought.", project_id, at=self.clock())
+        self.clock.advance(91)
         self.companion.event("task_finished", project_id=project_id)
         dismissed = await self.companion.maybe_remark()
         self.assertTrue(self.companion.take(dismissed["id"], delivered=False))
         self.assertEqual(self.state.count_turns("Alfred"), 1)
 
         self.clock.advance(46 * 60)
+        self.state.log_turn(
+            "User", "I see.", project_id, at=self.clock())
+        self.clock.advance(91)
         self.companion.event("task_finished", project_id=project_id)
         expired = await self.companion.maybe_remark()
         self.clock.advance(180)
@@ -444,6 +515,9 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.companion.take(expired["id"], delivered=True))
 
         self.clock.advance(46 * 60)
+        self.state.log_turn(
+            "User", "Carry on.", project_id, at=self.clock())
+        self.clock.advance(91)
         self.companion.event("task_finished", project_id=project_id)
         replaced = await self.companion.maybe_remark()
         self.clock.advance(1)
@@ -451,6 +525,23 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.companion.user_turn()
         self.assertIsNone(self.companion.pending)
         self.assertFalse(self.companion.take(replaced["id"], delivered=True))
+
+    async def test_waiting_for_you_tracks_only_delivered_remarks(self):
+        self.companion.event("task_finished", detail="first result")
+        dismissed = await self.companion.maybe_remark()
+        self.assertIsNotNone(dismissed)
+        self.assertTrue(self.companion.take(dismissed["id"], delivered=False))
+
+        self.clock.advance(46 * 60)
+        self.companion.event("task_finished", detail="second result")
+        delivered = await self.companion.maybe_remark()
+        self.assertIsNotNone(delivered)
+        self.assertTrue(self.companion.take(delivered["id"], delivered=True))
+        self.assertEqual(self.companion.blocked(self.clock()), "waiting for you")
+
+        self.state.log_turn("User", "Thanks, I see.", at=self.clock())
+        self.clock.advance(91)
+        self.assertNotEqual(self.companion.blocked(self.clock()), "waiting for you")
 
     async def test_snooze_drops_pending_companion_remark(self):
         self.companion.event("task_finished", detail="code.write ok")
@@ -601,6 +692,8 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
                 remark = await self.core.companion.maybe_remark()
                 self.assertIsNotNone(remark)
                 self.core.companion.take(remark["id"], delivered=False)
+                clock.advance(91)
+                self.core.state.log_turn("User", "Go on.", at=clock())
                 clock.advance(13 * 60)
 
         self.assertEqual(self.core.state.recent_tasks(None), [])
@@ -676,10 +769,18 @@ class CompanionHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("companion", status)
         self.assertEqual(status["companion"]["mode"], "normal")
+        self.assertEqual(status["companion"]["topics"], [])
 
         code, status = self.request("/api/companion", method="GET")
         self.assertEqual(code, 200)
         self.assertIn("next_ok_at", status)
+
+        code, status = self.request(
+            "/api/companion", {"topics": ["  science  ", "history"]})
+        self.assertEqual(code, 200)
+        self.assertEqual(status["topics"], ["science", "history"])
+        self.assertEqual(
+            self.request("/api/companion", {"topics": "science"})[0], 400)
 
         self.assertEqual(self.request("/api/companion", [])[0], 400)
         code, error = self.request("/api/companion", {"mode": "friendly"})

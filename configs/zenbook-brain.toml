@@ -43,10 +43,11 @@ claim_delay_s = 0
 capabilities = [
     "code.write", "code.test", "calc.engineering",
     "research.web", "research.document", "docs.write",
-    "marketing.audit", "marketing.draft",
+    "marketing.audit", "marketing.draft", "email.draft",
     "cad.measure", "cad.variables", "cad.export", "cad.evaluate",
     "cad.generate", "cad.inspect",
     "os.observe", "os.apply",
+    "files.local", "files.change",
     "ui.windows", "ui.act",
     "media.inspect", "media.play", "docs.google",
     # Image and video work once the owner enables those capabilities:

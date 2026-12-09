@@ -66,6 +66,10 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         min_ram_gb=1, needs_model=True, weight="light",
     ),
     Capability(
+        "email.draft", "Draft an email and save it locally as an unsent draft. Never sends.",
+        min_ram_gb=1, needs_model=True, weight="light", owner_only=True,
+    ),
+    Capability(
         "hw.mqtt", "Publish commands to MQTT devices",
         python_pkgs=["paho"], min_ram_gb=0.5, weight="light",
     ),
@@ -112,6 +116,15 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
     Capability(
         "media.inspect", "Identify a file and preview it safely without opening it",
         min_ram_gb=0.5, weight="light",
+    ),
+    Capability(
+        "files.local", "Find, read, create and append files in folders approved by the owner",
+        min_ram_gb=0.5, needs_model=False, weight="light", owner_only=True,
+    ),
+    Capability(
+        "files.change", "Replace, overwrite, delete or rename files in approved folders "
+        "with the owner's approval",
+        min_ram_gb=0.5, needs_model=False, weight="light", owner_only=True,
     ),
     Capability(
         "media.play", "Find a video on YouTube and play it in this machine's browser",

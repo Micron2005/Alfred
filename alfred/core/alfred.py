@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from dataclasses import replace
 from datetime import date, datetime, time as dt_time
 from pathlib import Path
@@ -80,6 +81,23 @@ _RESEARCH_WITH_LINKS_SUFFIX = re.compile(
 )
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _BARE_URL_RE = re.compile(r"https?://\S+")
+_FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
+_FILE_PATH_TOKEN_RE = re.compile(r"^(?:/|~/|[A-Za-z]:\\)")
+_EMAIL_DRAFT_RE = re.compile(
+    r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
+    re.IGNORECASE,
+)
+_REVISE_DRAFT_RE = re.compile(
+    r"\b(?:(?:that|this|the|last|previous|same)\s+"
+    r"(?:draft|email|one)|shorter|longer|rewrite|revise|redo|tweak|"
+    r"soften|reword)\b",
+    re.IGNORECASE,
+)
+_QUOTED_PHRASES_RE = re.compile(
+    r'"(?P<double>[^"]*)"|“(?P<curly>[^”]*)”|'
+    r"(?<!\S)'(?P<single>[^']*)'(?!\S)",
+    re.DOTALL,
+)
 _AGAIN = re.compile(
     r"(?:(?:ok|okay|alright|yeah|now)(?:,\s*|\s+))?"
     r"(?:again|(?:do|run|try)\s+(?:that|it|this)\s+again|try\s+again|"
@@ -90,7 +108,7 @@ _AGAIN = re.compile(
 
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
-GATED = frozenset({"os.apply", "ui.act"})
+GATED = frozenset({"os.apply", "ui.act", "files.change"})
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -112,6 +130,9 @@ def describe_gated(task: Task) -> str:
     """The sentence on the approval card."""
     action = str(task.inputs.get("action", "?"))
     args = task.inputs.get("args") or {}
+    if task.capability == "files.change":
+        from alfred.worker.handlers.files import describe_action
+        return describe_action(action, task.inputs)
     if task.capability == "ui.act":
         from alfred.worker.handlers.hands import describe_action
     else:
@@ -135,11 +156,28 @@ def _procedure_problem(body: str, step: str) -> str:
     return body
 
 
+def _quoted_phrases(message: str) -> list[str]:
+    phrases = []
+    seen = set()
+    for match in _QUOTED_PHRASES_RE.finditer(message):
+        phrase = next(value for value in match.groups() if value is not None)
+        phrase = phrase.strip()
+        if not 1 <= len(phrase) <= 200 or phrase in seen:
+            continue
+        seen.add(phrase)
+        phrases.append(phrase)
+        if len(phrases) == 5:
+            break
+    return phrases
+
+
 class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
         self.cfg = cfg
         self.state = State(cfg["core"]["state_db"])
+        if not self.state.setting("approved_folders"):
+            self.state.set_setting("approved_folders", "[]")
         current_project = self.state.setting("current_project")
         current = self.state.project(current_project) if current_project else None
         self.active_project: str | None = (
@@ -171,12 +209,25 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self.hands = Hands(self.local_worker_id)
 
+    def _approved_folders(self) -> list[str]:
+        try:
+            folders = json.loads(
+                self.state.setting("approved_folders", "[]") or "[]")
+        except (json.JSONDecodeError, TypeError):
+            return []
+        if not isinstance(folders, list):
+            return []
+        return [folder for folder in folders if isinstance(folder, str)]
+
     # ---- dispatch --------------------------------------------------------
 
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
+        if task.capability in {"files.local", "files.change"}:
+            task.target = self.local_worker_id
+            task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
         # OS changes and touches on a machine never run on Alfred's
@@ -184,7 +235,24 @@ class Alfred:
         # /approve) is what dispatches them. A machine-scoped hands grant is
         # the exception for ui.act, and STOP ends all grants.
         granted = False
-        if task.capability in GATED and not task.inputs.get("_approved"):
+        approved = (
+            task.inputs.get("_approved") is True
+            if task.capability == "files.change"
+            else bool(task.inputs.get("_approved"))
+        )
+        if task.capability in GATED and not approved:
+            if task.capability == "files.change":
+                from alfred.worker.handlers.files import _resolve_inside
+
+                for key in ("path", "to"):
+                    raw = task.inputs.get(key)
+                    if not isinstance(raw, str):
+                        continue
+                    try:
+                        task.inputs[key] = str(_resolve_inside(
+                            raw, self._approved_folders()))
+                    except (OSError, RuntimeError, ValueError):
+                        pass
             description = describe_gated(task)
             machine = task.target or self.local_worker_id
             if machine.casefold() != self.local_worker_id.casefold():
@@ -672,6 +740,8 @@ class Alfred:
         for task in tasks:
             if task.capability == "media.play" and not named:
                 task.target = self.local_worker_id
+            if task.capability in {"files.local", "files.change"}:
+                task.target = self.local_worker_id
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:
@@ -1138,8 +1208,111 @@ class Alfred:
                     inputs={"query": _research_query(message)},
                     project_id=project_id,
                 )]
+            if (
+                not tasks
+                and _FILE_DELETE_RE.search(message)
+                and "files.change" in available
+            ):
+                candidates = [
+                    token.rstrip(".,;:!?\"'")
+                    for token in message.split()
+                    if _FILE_PATH_TOKEN_RE.match(token)
+                ]
+                if len(candidates) == 1:
+                    from alfred.worker.handlers.files import _resolve_inside
+
+                    try:
+                        resolved = _resolve_inside(
+                            candidates[0], self._approved_folders())
+                    except (OSError, RuntimeError, ValueError):
+                        resolved = None
+                    if resolved is not None:
+                        resolved_path = str(resolved)
+                        tasks = [Task(
+                            capability="files.change",
+                            prompt=message,
+                            inputs={"action": "delete", "path": resolved_path},
+                            project_id=project_id,
+                            idempotency_key=(
+                                f"{project_id or 'adhoc'}:files-delete:"
+                                f"{resolved_path}:{uuid.uuid4().hex}"
+                            ),
+                        )]
+            if (
+                not tasks
+                and _EMAIL_DRAFT_RE.search(message)
+                and not re.search(
+                    r"\b(?:don'?t|do\s+not|never|no\s+need\s+to)\b"
+                    r"[^.?!]{0,20}\b(?:draft|write|compose|prepare)\b",
+                    message,
+                    re.IGNORECASE,
+                )
+                and "email.draft" in available
+            ):
+                to_match = re.search(
+                    r"\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                    r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+                    message,
+                )
+                subject_match = re.search(
+                    r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
+                    r"(?=\s+(?:that|which|and|saying|telling|asking)\b"
+                    r"|[.,;!?]|$)",
+                    message,
+                    re.IGNORECASE,
+                )
+                to = to_match.group(1) if to_match else ""
+                subject = subject_match.group(1).strip() if subject_match else ""
+                subject = subject[:80]
+                if subject:
+                    subject = subject[0].upper() + subject[1:]
+                tasks = [Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={
+                        "instruction": message,
+                        "tone": "professional",
+                        "must_include": _quoted_phrases(message),
+                        "to": to,
+                        "subject": subject,
+                    },
+                    project_id=project_id,
+                )]
         else:
             tasks = []
+
+        for task in tasks:
+            if task.capability != "email.draft":
+                continue
+            task.inputs["instruction"] = message
+            if re.search(
+                r"\b(blunt|swear\w*|profan\w*|harsh|don'?t soften)\b",
+                message, re.IGNORECASE,
+            ):
+                task.inputs["tone"] = "blunt"
+            elif re.search(r"\bcasual\b", message, re.IGNORECASE):
+                task.inputs["tone"] = "casual"
+            else:
+                task.inputs["tone"] = "professional"
+            existing = task.inputs.get("must_include")
+            planner_phrases = existing if isinstance(existing, list) else []
+            merged = []
+            for phrase in [*_quoted_phrases(message), *planner_phrases]:
+                if (
+                    isinstance(phrase, str)
+                    and phrase
+                    and phrase in message
+                    and phrase not in merged
+                ):
+                    merged.append(phrase)
+            task.inputs["must_include"] = merged
+            if _REVISE_DRAFT_RE.search(message):
+                task.inputs["revise_last"] = True
+            else:
+                task.inputs.pop("revise_last", None)
+            body = task.inputs.get("body")
+            if not isinstance(body, str) or not body or body not in message:
+                task.inputs.pop("body", None)
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
@@ -1170,8 +1343,36 @@ class Alfred:
                  ", ".join(sorted({t.capability for t in tasks})))
         records, checked = await self._run_and_check(tasks, offline)
         self._save_last_run(message, project_id, attachments, tasks)
-        reply = await self._speak_and_attach(
-            message, tasks, records, checked, briefing, recent, via=via)
+        email_tasks = [
+            task for task in tasks if task.capability == "email.draft"
+        ]
+        results = {task.id: result for task, result, _ in records}
+        if (
+            email_tasks
+            and len(email_tasks) == len(tasks)
+            and all(results[task.id].ok for task in email_tasks)
+        ):
+            drafts = []
+            for task in email_tasks:
+                result = results[task.id]
+                path = (result.data or {}).get("path", "")
+                drafts.append(
+                    f"{result.summary}\n\nSaved as an unsent draft: {path}")
+            reply = (
+                "Here's the draft. It's saved, not sent; nothing goes out "
+                "without you.\n\n" + "\n\n".join(drafts)
+            )
+        else:
+            reply = await self._speak_and_attach(
+                message, tasks, records, checked, briefing, recent, via=via)
+            for task in email_tasks:
+                result = results[task.id]
+                if result.ok:
+                    continue
+                error = result.error or result.summary or "failed"
+                failure = "The draft failed: " + error
+                if failure not in reply:
+                    reply = reply.rstrip() + "\n\n" + failure
         remember_reply(reply)
         self._learn_in_background(message)
         return reply
@@ -1767,6 +1968,15 @@ class Alfred:
                 probe = " ".join(draft.split())[:60]
                 if probe and probe not in " ".join(reply.split()):
                     extra.append(draft)
+            if task.capability == "email.draft" and result.ok and result.summary:
+                draft = result.summary
+                if draft not in reply:
+                    extra.append(draft)
+                path = (result.data or {}).get("path")
+                if path:
+                    saved = f"Saved as an unsent draft: {path}"
+                    if saved not in reply:
+                        extra.append(saved)
             if task.capability == "research.web" and result.ok:
                 missing = [u for u in result.data.get("fetched", []) if u not in reply]
                 if missing:
@@ -1775,7 +1985,7 @@ class Alfred:
         reply_folded = reply.casefold()
         for task in tasks:
             result = results[task.id]
-            if result.ok:
+            if result.ok or task.capability == "email.draft":
                 continue
             error = result.error or result.summary or "failed"
             if error[:60].casefold() not in reply_folded:
@@ -1787,6 +1997,8 @@ class Alfred:
         for task in tasks:
             result = results[task.id]
             if not result.ok:
+                continue
+            if task.capability == "email.draft":
                 continue
             where = "" if result.worker_id in {local_worker_id, ""} else f"  (on {result.worker_id})"
             paths = [url2pathname(urlparse(u).path) for u in result.artifacts if u.startswith("file:")]

@@ -474,6 +474,39 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(step["status"], "open")
         self.assertFalse((self.project_root / "protected.txt").exists())
 
+    async def test_file_change_is_parked_and_core_overwrites_planner_folders(self):
+        core = self.make_core()
+        self.assertEqual(core.state.setting("approved_folders"), "[]")
+        core.state.set_setting(
+            "approved_folders", json.dumps([str(self.project_root)]))
+        path = self.project_root / "remove.txt"
+        task = Task(
+            capability="files.change",
+            prompt="Delete the file",
+            inputs={
+                "action": "delete",
+                "path": str(path),
+                "_folders": ["/"],
+            },
+        )
+
+        with patch.object(
+            core, "_dispatch_now", new_callable=AsyncMock) as dispatch:
+            result = await core._dispatch(task)
+
+        self.assertEqual(result.status, "pending")
+        self.assertEqual(task.target, core.local_worker_id)
+        self.assertEqual(
+            core.state.pending_actions()[0]["description"],
+            f"Delete file {path}",
+        )
+        parked_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions"
+        ).fetchone()
+        parked = json.loads(parked_row["task_json"])
+        self.assertEqual(parked["inputs"]["_folders"], [str(self.project_root)])
+        dispatch.assert_not_awaited()
+
     async def _resume_with_gated_action(self):
         core = self.make_core()
         pid = core.state.create_project(
