@@ -5,10 +5,11 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from alfred.bus.local import LocalBus
-from alfred.contracts import TaskResult
+from alfred.contracts import Task, TaskResult
 from alfred.core.alfred import Alfred
 from alfred.core import planner
 from alfred.core.state import State
+from alfred.worker.handlers import files
 
 
 class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
@@ -52,6 +53,34 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(core.hands, "briefing", return_value=""))
         self.enterContext(patch.object(core, "_learn_in_background"))
         return network, offline
+
+    def mock_file_delete_conversation(self, core):
+        self.mock_conversation_environment(core, capabilities=("files.change",))
+        plan = self.enterContext(patch.object(
+            planner, "plan", new_callable=AsyncMock, return_value=[]))
+        self.enterContext(patch.object(
+            core, "_machine_context", new_callable=AsyncMock,
+            return_value=("", [])))
+        self.enterContext(patch.object(
+            core, "_route_tasks", new_callable=AsyncMock, return_value=None))
+        dispatch_now = self.enterContext(patch.object(
+            core, "_dispatch_now", new_callable=AsyncMock))
+
+        async def run(tasks, _offline):
+            records = []
+            for task in tasks:
+                result = await core._dispatch(task)
+                records.append((task, result, "pending"))
+            return records, []
+
+        run_and_check = self.enterContext(patch.object(
+            core, "_run_and_check", new_callable=AsyncMock, side_effect=run))
+        self.enterContext(patch.object(
+            core, "_speak_and_attach", new_callable=AsyncMock,
+            return_value="Waiting for approval."))
+        self.enterContext(patch.object(
+            core, "_speak", new_callable=AsyncMock, return_value="No change."))
+        return plan, run_and_check, dispatch_now
 
     def test_recent_turns_are_scoped_and_chronological(self):
         state = State(self.db_path)
@@ -332,6 +361,241 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         ).fetchone()
         self.assertNotIn("_approved", json.loads(parked["task_json"])["inputs"])
         self.assertNotIn("_granted", json.loads(parked["task_json"])["inputs"])
+
+    async def test_file_change_plan_is_idempotent_and_approval_gated(self):
+        core = self.make_core()
+        planner_json = self.enterContext(
+            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+        )
+        planner_json.return_value = {
+            "tasks": [{
+                "ref": "remove-file",
+                "capability": "files.local",
+                "prompt": "Delete the file.",
+                "inputs": {
+                    "action": "delete",
+                    "path": "/tmp/never-deleted",
+                    "_approved": True,
+                    "_folders": ["/"],
+                },
+                "depends_on": [],
+            }]
+        }
+        dispatch_now = self.enterContext(
+            patch.object(core, "_dispatch_now", new_callable=AsyncMock)
+        )
+
+        tasks = await planner.plan(
+            "Delete the file.",
+            "",
+            core.cfg,
+            "A",
+            available=["files.local", "files.change"],
+        )
+
+        self.assertEqual(len(tasks), 1)
+        task = tasks[0]
+        self.assertEqual(task.capability, "files.change")
+        self.assertTrue(task.idempotency_key)
+        self.assertNotIn("_approved", task.inputs)
+        self.assertNotIn("_folders", task.inputs)
+        result = await core._dispatch(task)
+        self.assertEqual(result.status, "pending")
+        dispatch_now.assert_not_awaited()
+        parked_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions"
+        ).fetchone()
+        parked = json.loads(parked_row["task_json"])
+        self.assertEqual(parked["inputs"]["_folders"], [])
+        self.assertNotIn("_approved", parked["inputs"])
+
+    async def test_file_local_read_stays_local(self):
+        core = self.make_core()
+        planner_json = self.enterContext(
+            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+        )
+        planner_json.return_value = {
+            "tasks": [{
+                "ref": "read-file",
+                "capability": "files.local",
+                "prompt": "Read the file.",
+                "inputs": {
+                    "action": "read",
+                    "path": "/tmp/never-read",
+                },
+                "depends_on": [],
+            }]
+        }
+
+        tasks = await planner.plan(
+            "Read the file.",
+            "",
+            core.cfg,
+            "A",
+            available=["files.local", "files.change"],
+        )
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].capability, "files.local")
+        self.assertIsNone(tasks[0].idempotency_key)
+
+    async def test_empty_delete_plan_is_parked_for_approval(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        path = approved / "alfred-scratch.txt"
+        path.write_text("scratch")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, dispatch_now = self.mock_file_delete_conversation(core)
+        message = f"Delete the file {path}."
+
+        await core.converse(message, project_id="A")
+
+        plan.assert_awaited_once()
+        run.assert_awaited_once()
+        dispatch_now.assert_not_awaited()
+        pending = core.state.pending_actions()
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(
+            pending[0]["description"], f"Delete file {path.resolve()}")
+        self.assertTrue(path.exists())
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions"
+        ).fetchone()
+        parked = json.loads(task_row["task_json"])
+        self.assertTrue(
+            parked["idempotency_key"].startswith(
+                f"A:files-delete:{path.resolve()}:"))
+
+    async def test_empty_delete_fallback_keys_are_unique(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        path = approved / "alfred-scratch.txt"
+        path.write_text("scratch")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, _ = self.mock_file_delete_conversation(core)
+        message = f"Delete the file {path}."
+
+        await core.converse(message, project_id="A")
+        await core.converse(message, project_id="A")
+
+        rows = core.state.db.execute(
+            "SELECT task_json FROM pending_actions ORDER BY id"
+        ).fetchall()
+        keys = [json.loads(row["task_json"])["idempotency_key"] for row in rows]
+        self.assertEqual(len(keys), 2)
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertTrue(all(
+            key.startswith(f"A:files-delete:{path.resolve()}:") for key in keys))
+        self.assertEqual(plan.await_count, 2)
+        self.assertEqual(run.await_count, 2)
+
+    async def test_delete_fallback_rejects_outside_multiple_and_missing_paths(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        outside = Path(self.temp_dir.name) / "outside"
+        outside.mkdir()
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        plan, run, dispatch_now = self.mock_file_delete_conversation(core)
+        messages = (
+            f"Delete the file {outside / 'outside.txt'}",
+            f"Delete {approved / 'first.txt'} and {approved / 'second.txt'}",
+            "Remove the bug.",
+        )
+
+        for message in messages:
+            with self.subTest(message=message):
+                await core.converse(message)
+
+        self.assertEqual(plan.await_count, len(messages))
+        run.assert_not_awaited()
+        dispatch_now.assert_not_awaited()
+        self.assertEqual(core.state.pending_actions(), [])
+
+    async def test_relative_delete_is_fixed_before_parking_for_approval(self):
+        core = self.make_core()
+        original = Path(self.temp_dir.name) / "first-approved"
+        other = Path(self.temp_dir.name) / "second-approved"
+        original.mkdir()
+        other.mkdir()
+        original_file = original / "same.txt"
+        other_file = other / "same.txt"
+        original_file.write_text("first")
+        other_file.write_text("second")
+        core.state.set_setting(
+            "approved_folders", json.dumps([str(original), str(other)]))
+        task = Task(
+            capability="files.change",
+            prompt="Delete same.txt",
+            project_id="A",
+            idempotency_key="relative-delete",
+            inputs={"action": "delete", "path": "same.txt"},
+        )
+
+        result = await core._dispatch(task)
+
+        self.assertEqual(result.status, "pending")
+        pending = core.state.pending_actions()[0]
+        self.assertEqual(
+            pending["description"], f"Delete file {original_file.resolve()}")
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending["id"],),
+        ).fetchone()
+        parked = Task.from_json(task_row["task_json"])
+        self.assertEqual(parked.inputs["path"], str(original_file.resolve()))
+        core.state.set_setting("approved_folders", json.dumps([str(other)]))
+        parked.inputs["_approved"] = True
+
+        async def dispatch(task):
+            return await files.files_change(task, {})
+
+        with patch.object(
+            core, "_dispatch_now", new_callable=AsyncMock,
+            side_effect=dispatch,
+        ):
+            result = await core._dispatch(parked)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(original_file.read_text(), "first")
+        self.assertEqual(other_file.read_text(), "second")
+
+    async def test_relative_rename_destination_is_fixed_when_parked(self):
+        core = self.make_core()
+        approved = Path(self.temp_dir.name) / "approved"
+        approved.mkdir()
+        source = approved / "source.txt"
+        destination = approved / "renamed.txt"
+        source.write_text("source")
+        core.state.set_setting("approved_folders", json.dumps([str(approved)]))
+        task = Task(
+            capability="files.change",
+            prompt="Rename source.txt.",
+            idempotency_key="relative-rename",
+            inputs={
+                "action": "rename",
+                "path": "source.txt",
+                "to": "renamed.txt",
+            },
+        )
+
+        result = await core._dispatch(task)
+
+        self.assertEqual(result.status, "pending")
+        pending = core.state.pending_actions()[0]
+        self.assertEqual(
+            pending["description"],
+            f"Rename {source.resolve()} → {destination.resolve()}",
+        )
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending["id"],),
+        ).fetchone()
+        parked = json.loads(task_row["task_json"])
+        self.assertEqual(parked["inputs"]["path"], str(source.resolve()))
+        self.assertEqual(parked["inputs"]["to"], str(destination.resolve()))
 
 
 if __name__ == "__main__":

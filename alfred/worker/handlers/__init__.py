@@ -34,6 +34,7 @@ HANDLER_MODULES = [
     "alfred.worker.handlers.cad_onshape",
     "alfred.worker.handlers.cad_freecad",
     "alfred.worker.handlers.oscontrol",
+    "alfred.worker.handlers.files",
     "alfred.worker.handlers.media",
     "alfred.worker.handlers.web",
     "alfred.worker.handlers.gdocs",

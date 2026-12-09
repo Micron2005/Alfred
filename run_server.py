@@ -20,6 +20,8 @@ Endpoints:
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/workshop        active projects with decisions, questions and recent work
+    GET  /api/folders         owner-approved local folders
+    POST /api/folders         add or remove an owner-approved local folder
     GET  /api/companion       conversation settings and pending remark
     POST /api/companion       update conversation settings
     POST /api/companion/activity report speech and panel visibility
@@ -73,11 +75,13 @@ from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
+from alfred.worker.handlers.files import is_protected_path
 from alfred import shell_lock, wsl
 from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
 _SPELL_WORDS_LOCK = threading.Lock()
+_FOLDERS_LOCK = threading.Lock()
 SHELL = Path(__file__).parent / "shell" / "index.html"
 PANEL = Path(__file__).parent / "panel" / "index.html"
 LOGIN_HTML = (Path(__file__).parent / "shell" / "login.html").read_text() \
@@ -96,6 +100,32 @@ WALLPAPER_MIME = Path("~/.alfred/wallpaper.mime").expanduser()
 MAX_WALLPAPER_BYTES = 15 * 1024 * 1024
 STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
 TTS_HINT = "install piper on the core, or bring the Pi online with speech.synthesize"
+
+
+def _approved_folders(state) -> list[str]:
+    try:
+        folders = json.loads(state.setting("approved_folders", "[]") or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(folders, list):
+        return []
+    return [folder for folder in folders if isinstance(folder, str)]
+
+
+def _folder_path(raw: str) -> Path:
+    if not raw.strip():
+        raise ValueError("folder path is required")
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        raise ValueError("folder path must be absolute")
+    path = path.resolve()
+    if path == Path(path.anchor):
+        raise ValueError("the filesystem root cannot be approved")
+    if not path.is_dir():
+        raise ValueError("folder path must be an existing directory")
+    if is_protected_path(path):
+        raise ValueError("protected folders cannot be approved")
+    return path
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -547,6 +577,10 @@ def make_handler(bridge: Bridge):
                     "turns": bridge.alfred.state.recent_turns_at(
                         bridge.default_project, limit=40),
                 })
+            elif self.path == "/api/folders":
+                self._json(200, {
+                    "folders": _approved_folders(bridge.alfred.state),
+                })
             elif self.path == "/api/workshop":
                 state = bridge.alfred.state
                 projects = []
@@ -699,6 +733,47 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path == "/api/folders":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(payload, dict) or set(payload) not in (
+                        {"add"}, {"remove"},
+                    ):
+                        self._json(
+                            400, {"error": "send exactly one of add or remove"})
+                        return
+                    action, raw = next(iter(payload.items()))
+                    if not isinstance(raw, str):
+                        self._json(400, {"error": "folder path must be a string"})
+                        return
+
+                    def _change_folders():
+                        with _FOLDERS_LOCK:
+                            folders = _approved_folders(bridge.alfred.state)
+                            if action == "add":
+                                path = str(_folder_path(raw))
+                                if path not in folders:
+                                    folders.append(path)
+                            else:
+                                path = Path(raw).expanduser()
+                                if not path.is_absolute():
+                                    raise ValueError("folder path must be absolute")
+                                path = str(path.resolve())
+                                folders = [folder for folder in folders
+                                           if folder != path]
+                            bridge.alfred.state.set_setting(
+                                "approved_folders", json.dumps(folders))
+                            return {"folders": folders}
+
+                    self._json(200, bridge._presence_call(_change_folders))
+                except (ValueError, OSError, RuntimeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
             if self.path == "/api/companion":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

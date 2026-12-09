@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from dataclasses import replace
 from datetime import date, datetime, time as dt_time
 from pathlib import Path
@@ -58,6 +59,8 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
+_FILE_PATH_TOKEN_RE = re.compile(r"^(?:/|~/|[A-Za-z]:\\)")
 _EMAIL_DRAFT_RE = re.compile(
     r"\b(draft|write|compose|prepare)\b[^.?!]{0,60}\b(e-?mail|reply)\b",
     re.IGNORECASE,
@@ -83,7 +86,7 @@ _AGAIN = re.compile(
 
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
-GATED = frozenset({"os.apply", "ui.act"})
+GATED = frozenset({"os.apply", "ui.act", "files.change"})
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -105,6 +108,9 @@ def describe_gated(task: Task) -> str:
     """The sentence on the approval card."""
     action = str(task.inputs.get("action", "?"))
     args = task.inputs.get("args") or {}
+    if task.capability == "files.change":
+        from alfred.worker.handlers.files import describe_action
+        return describe_action(action, task.inputs)
     if task.capability == "ui.act":
         from alfred.worker.handlers.hands import describe_action
     else:
@@ -140,6 +146,8 @@ class Alfred:
         self.bus = bus
         self.cfg = cfg
         self.state = State(cfg["core"]["state_db"])
+        if not self.state.setting("approved_folders"):
+            self.state.set_setting("approved_folders", "[]")
         current_project = self.state.setting("current_project")
         current = self.state.project(current_project) if current_project else None
         self.active_project: str | None = (
@@ -171,12 +179,25 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self.hands = Hands(self.local_worker_id)
 
+    def _approved_folders(self) -> list[str]:
+        try:
+            folders = json.loads(
+                self.state.setting("approved_folders", "[]") or "[]")
+        except (json.JSONDecodeError, TypeError):
+            return []
+        if not isinstance(folders, list):
+            return []
+        return [folder for folder in folders if isinstance(folder, str)]
+
     # ---- dispatch --------------------------------------------------------
 
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
         worker claims from the same queue as everyone else, just later."""
+        if task.capability in {"files.local", "files.change"}:
+            task.target = self.local_worker_id
+            task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
         # OS changes and touches on a machine never run on Alfred's
@@ -184,7 +205,24 @@ class Alfred:
         # /approve) is what dispatches them. A machine-scoped hands grant is
         # the exception for ui.act, and STOP ends all grants.
         granted = False
-        if task.capability in GATED and not task.inputs.get("_approved"):
+        approved = (
+            task.inputs.get("_approved") is True
+            if task.capability == "files.change"
+            else bool(task.inputs.get("_approved"))
+        )
+        if task.capability in GATED and not approved:
+            if task.capability == "files.change":
+                from alfred.worker.handlers.files import _resolve_inside
+
+                for key in ("path", "to"):
+                    raw = task.inputs.get(key)
+                    if not isinstance(raw, str):
+                        continue
+                    try:
+                        task.inputs[key] = str(_resolve_inside(
+                            raw, self._approved_folders()))
+                    except (OSError, RuntimeError, ValueError):
+                        pass
             description = describe_gated(task)
             machine = task.target or self.local_worker_id
             if machine.casefold() != self.local_worker_id.casefold():
@@ -669,6 +707,9 @@ class Alfred:
                     or not task.target
                 ):
                     task.target = project_target
+        for task in tasks:
+            if task.capability in {"files.local", "files.change"}:
+                task.target = self.local_worker_id
 
         by_target: dict[str, list[Task]] = {}
         for task in tasks:
@@ -1124,6 +1165,36 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            if (
+                not tasks
+                and _FILE_DELETE_RE.search(message)
+                and "files.change" in available
+            ):
+                candidates = [
+                    token.rstrip(".,;:!?\"'")
+                    for token in message.split()
+                    if _FILE_PATH_TOKEN_RE.match(token)
+                ]
+                if len(candidates) == 1:
+                    from alfred.worker.handlers.files import _resolve_inside
+
+                    try:
+                        resolved = _resolve_inside(
+                            candidates[0], self._approved_folders())
+                    except (OSError, RuntimeError, ValueError):
+                        resolved = None
+                    if resolved is not None:
+                        resolved_path = str(resolved)
+                        tasks = [Task(
+                            capability="files.change",
+                            prompt=message,
+                            inputs={"action": "delete", "path": resolved_path},
+                            project_id=project_id,
+                            idempotency_key=(
+                                f"{project_id or 'adhoc'}:files-delete:"
+                                f"{resolved_path}:{uuid.uuid4().hex}"
+                            ),
+                        )]
             if (
                 not tasks
                 and _EMAIL_DRAFT_RE.search(message)
