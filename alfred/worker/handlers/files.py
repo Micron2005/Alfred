@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import stat
+import tempfile
 from pathlib import Path
 
 from alfred.contracts import Task, TaskResult
@@ -118,6 +120,32 @@ def _occurrences(text: str, value: str) -> int:
             return count
         start = index + 1
     return count
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    mode = stat.S_IMODE(path.stat().st_mode)
+    fd, temporary_name = tempfile.mkstemp(dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        os.chmod(temporary, mode)
+        output = os.fdopen(fd, "w", encoding="utf-8", newline="")
+        fd = -1
+        with output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _find(task: Task, folders: list[str]) -> TaskResult:
@@ -307,8 +335,7 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
             if count != 1:
                 return fail(
                     task, f"old text must occur exactly once (found {count})")
-            with path.open("w", encoding="utf-8", newline="") as output:
-                output.write(text.replace(old, new, 1))
+            _atomic_write_text(path, text.replace(old, new, 1))
             return ok(task, f"Replaced text in {path}.")
         if action == "overwrite":
             content = inputs.get("content")
@@ -321,8 +348,7 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                     source.read()
             except UnicodeDecodeError:
                 return fail(task, f"{path} isn't UTF-8 text; not editing it")
-            with path.open("w", encoding="utf-8", newline="") as output:
-                output.write(content)
+            _atomic_write_text(path, content)
             return ok(task, f"Overwrote {path}.")
         if action == "delete":
             if path.is_dir():

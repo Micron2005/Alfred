@@ -248,6 +248,22 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
             result.error, f"{path} isn't UTF-8 text; not editing it")
         self.assertEqual(path.read_bytes(), original)
 
+    async def test_replace_write_failure_keeps_original_file(self):
+        path = self.approved / "atomic.txt"
+        path.write_text("one match")
+
+        with patch(
+            "alfred.worker.handlers.files.os.fdopen",
+            side_effect=OSError("simulated write failure"),
+        ):
+            result = await files.files_change(
+                self.change_task(
+                    "replace", path=str(path), old="match", new="changed"), {})
+
+        self.assertIn("simulated write failure", result.error)
+        self.assertEqual(path.read_text(), "one match")
+        self.assertEqual(list(self.approved.iterdir()), [path])
+
     async def test_delete_refuses_directories_and_rename_refuses_outside_target(self):
         directory = self.approved / "folder"
         directory.mkdir()
