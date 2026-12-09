@@ -540,7 +540,11 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         pending = core.state.pending_actions()[0]
         self.assertEqual(
             pending["description"], f"Delete file {original_file.resolve()}")
-        parked = Task.from_json(pending["task_json"])
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending["id"],),
+        ).fetchone()
+        parked = Task.from_json(task_row["task_json"])
         self.assertEqual(parked.inputs["path"], str(original_file.resolve()))
         core.state.set_setting("approved_folders", json.dumps([str(other)]))
         parked.inputs["_approved"] = True
@@ -585,7 +589,11 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             pending["description"],
             f"Rename {source.resolve()} → {destination.resolve()}",
         )
-        parked = json.loads(pending["task_json"])
+        task_row = core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (pending["id"],),
+        ).fetchone()
+        parked = json.loads(task_row["task_json"])
         self.assertEqual(parked["inputs"]["path"], str(source.resolve()))
         self.assertEqual(parked["inputs"]["to"], str(destination.resolve()))
 
