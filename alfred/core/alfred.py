@@ -63,7 +63,7 @@ _EMAIL_DRAFT_RE = re.compile(
     re.IGNORECASE,
 )
 _REVISE_DRAFT_RE = re.compile(
-    r"\b(?:(?:that|last|previous|same)\s+(?:draft|email|one)|"
+    r"\b(?:(?:that|last|previous|same)\s+(?:draft|email|one)|this\s+draft|"
     r"the\s+(?:last|previous)\s+(?:draft|email)|"
     r"revise|rewrite|reword|redo|tweak|"
     r"make\s+(?:it|that|this)\s+"

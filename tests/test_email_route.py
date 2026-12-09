@@ -209,8 +209,10 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_revision_detection_does_not_treat_every_shorter_email_as_revision(self):
         cases = (
             ("Draft a shorter email to Sam about the meeting", False),
+            ("Make this draft shorter", True),
             ("make it shorter", True),
             ("Draft the email to Sam", False),
+            ("Draft this email to Sam", False),
         )
         for message, expected in cases:
             with self.subTest(message=message):
