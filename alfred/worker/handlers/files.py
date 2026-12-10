@@ -133,21 +133,21 @@ def _occurrences(text: str, value: str) -> int:
     return count
 
 
-def _normalize_crlf_with_map(text: str) -> tuple[str, list[int]]:
-    chars: list[str] = []
-    index_map: list[int] = []
-    index = 0
-    length = len(text)
-    while index < length:
-        index_map.append(index)
-        if text[index] == "\r" and index + 1 < length and text[index + 1] == "\n":
-            chars.append("\n")
-            index += 2
-        else:
-            chars.append(text[index])
-            index += 1
-    index_map.append(length)
-    return "".join(chars), index_map
+def _normalized_span_to_original(
+    text: str, start: int, end: int
+) -> tuple[int, int]:
+    pos = 0
+    removed = 0
+    orig_start: int | None = None
+    while True:
+        crlf = text.find("\r\n", pos)
+        if orig_start is None and (crlf == -1 or crlf - removed >= start):
+            orig_start = start + removed
+        if crlf == -1 or crlf - removed >= end:
+            assert orig_start is not None
+            return orig_start, end + removed
+        removed += 1
+        pos = crlf + 2
 
 
 def _replace_unique(text: str, old: str, new: str) -> tuple[int, str | None]:
@@ -160,15 +160,15 @@ def _replace_unique(text: str, old: str, new: str) -> tuple[int, str | None]:
         start = text.find(old)
         return 1, text[:start] + new + text[start + len(old):]
 
-    normalized, index_map = _normalize_crlf_with_map(text)
+    normalized = text.replace("\r\n", "\n")
     normalized_old = old.replace("\r\n", "\n")
     count = _occurrences(normalized, normalized_old)
     if count != 1:
         return count, None
     match_start = normalized.find(normalized_old)
     match_end = match_start + len(normalized_old)
-    orig_start = index_map[match_start]
-    orig_end = index_map[match_end]
+    orig_start, orig_end = _normalized_span_to_original(
+        text, match_start, match_end)
     matched_span = text[orig_start:orig_end]
     replacement = new
     if "\n" in new and "\r\n" not in new and (
