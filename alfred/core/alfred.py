@@ -59,6 +59,35 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+_RESEARCH_RE = re.compile(
+    r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
+    re.IGNORECASE,
+)
+_RESEARCH_OPT_OUT_RE = re.compile(
+    r"\b(?:don['’]?t|do\s+not|never|no\s+need\s+to)\b"
+    r"[^.?!]{0,20}\b(?:look(?:ing)?\s+up|search|research|find|"
+    r"google\s+(?:it|that|this|anything))\b"
+    r"|\b(?:don['’]?t|do\s+not|never)\s+google\b",
+    re.I,
+)
+_RESEARCH_REQUEST_PREFIX = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+)?"
+    r"(?:look(?:ing)?\s+up|search\s+(?:for|the\s+web\s+for|online\s+for)|"
+    r"google|find\s+(?:me\s+)?(?:links|sources|articles)\s+(?:on|about|for)|"
+    r"research\s+(?:on|about|into))\s+",
+    re.IGNORECASE,
+)
+_RESEARCH_LINKS_SUFFIX = re.compile(
+    r"(?:\s*,\s*|\s+and\s+|\s+)"
+    r"(?:give|send|show)\s+me\s+(?:some\s+)?(?:links|sources)\.?$",
+    re.IGNORECASE,
+)
+_RESEARCH_WITH_LINKS_SUFFIX = re.compile(
+    r"\s+with\s+(?:links|sources)\.?$",
+    re.IGNORECASE,
+)
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"https?://\S+")
 _FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
 _FILE_PATH_TOKEN_RE = re.compile(r"^(?:/|~/|[A-Za-z]:\\)")
 _EMAIL_DRAFT_RE = re.compile(
@@ -118,6 +147,14 @@ def describe_gated(task: Task) -> str:
     else:
         from alfred.worker.handlers.oscontrol import describe_action
     return describe_action(action, args)
+
+
+def _research_query(message: str) -> str:
+    query = _RESEARCH_REQUEST_PREFIX.sub("", message, count=1)
+    query = _RESEARCH_LINKS_SUFFIX.sub("", query)
+    query = _RESEARCH_WITH_LINKS_SUFFIX.sub("", query)
+    query = query.strip().rstrip(".,;:!?").strip()
+    return query or message
 
 
 def _procedure_problem(body: str, step: str) -> str:
@@ -710,6 +747,8 @@ class Alfred:
                 ):
                     task.target = project_target
         for task in tasks:
+            if task.capability == "media.play" and not named:
+                task.target = self.local_worker_id
             if task.capability in {"files.local", "files.change"}:
                 task.target = self.local_worker_id
 
@@ -1167,6 +1206,21 @@ class Alfred:
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
             )
+            stripped = _QUOTED_PHRASES_RE.sub("", message)
+            research = _RESEARCH_RE.search(stripped)
+            opt_out = _RESEARCH_OPT_OUT_RE.search(stripped)
+            if (
+                not tasks
+                and research
+                and opt_out is None
+                and "research.web" in available
+            ):
+                tasks = [Task(
+                    capability="research.web",
+                    prompt=message,
+                    inputs={"query": _research_query(message)},
+                    project_id=project_id,
+                )]
             if (
                 not tasks
                 and _FILE_DELETE_RE.search(message)
@@ -1278,7 +1332,15 @@ class Alfred:
 
         if not tasks:
             # Nothing worth delegating. Answer directly.
-            reply = await self._speak_via(message, briefing, recent, [], via)
+            no_tool_instruction = (
+                "No tool ran for this message: nothing was searched, opened, "
+                "played or saved. Don't say you will look something up or that "
+                "you are checking; if he wants that, say plainly you haven't."
+            )
+            reply = await self._speak_via(
+                message, f"{briefing}\n\n{no_tool_instruction}".strip(),
+                recent, [], via,
+            )
             remember_reply(reply)
             self._learn_in_background(message)
             return reply
@@ -1880,6 +1942,41 @@ class Alfred:
         find it — including which machine it is on, when that is not this
         one. Small models like to describe a draft instead of pasting it."""
         extra: list[str] = []
+        research_tasks = [
+            task for task in tasks if task.capability == "research.web"]
+        if research_tasks:
+            known = set()
+            for task in research_tasks:
+                data = results[task.id].data
+                for key in ("fetched", "urls"):
+                    values = data.get(key, []) if isinstance(data, dict) else []
+                    if isinstance(values, (list, tuple, set)):
+                        known.update(
+                            url for url in values if isinstance(url, str))
+
+            removed_links = False
+
+            def filter_markdown_link(match):
+                nonlocal removed_links
+                if match.group(2) in known:
+                    return match.group(0)
+                removed_links = True
+                return match.group(1)
+
+            reply = _MARKDOWN_LINK_RE.sub(filter_markdown_link, reply)
+
+            def filter_bare_url(match):
+                nonlocal removed_links
+                url = match.group(0).rstrip(".,;!?)")
+                if url in known:
+                    return match.group(0)
+                removed_links = True
+                return ""
+
+            reply = _BARE_URL_RE.sub(filter_bare_url, reply)
+            if removed_links:
+                extra.append("(I removed links I hadn't actually opened.)")
+
         for task in tasks:
             result = results[task.id]
             if task.capability == "marketing.draft" and result.ok and result.summary:
@@ -1900,6 +1997,22 @@ class Alfred:
                 missing = [u for u in result.data.get("fetched", []) if u not in reply]
                 if missing:
                     extra.append("Sources read:\n" + "\n".join(f"  {u}" for u in missing))
+        failures = []
+        reply_folded = reply.casefold()
+        for task in tasks:
+            result = results[task.id]
+            if (
+                result.ok
+                or result.status == "pending"
+                or task.capability == "email.draft"
+            ):
+                continue
+            error = result.error or result.summary or "failed"
+            if error[:60].casefold() not in reply_folded:
+                failures.append(f"{task.capability}: {error}")
+        if failures:
+            extra.append("What didn't work:\n" + "\n".join(
+                f"  {line}" for line in failures))
         files = []
         for task in tasks:
             result = results[task.id]

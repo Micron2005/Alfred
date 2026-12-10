@@ -133,7 +133,10 @@ INPUT_HINTS = {
         "prefer open_app/focus_window/key/type. Never a terminal."
     ),
     "media.inspect": "inputs: {\"path\": str}",
-    "media.play": "inputs: {\"query\": str} — what to search YouTube for",
+    "media.play": (
+        "inputs: {\"query\": str} — what to search YouTube for. "
+        "Opens on the computer Alfred is running on."
+    ),
     "docs.google": (
         "inputs: {\"title\": str (reuse the same title to keep adding to that doc), "
         "\"instruction\": str}"
