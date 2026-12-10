@@ -192,6 +192,16 @@ class WorkerRuntime:
             set(self.capabilities) | (hands_caps & registered_capabilities())
         )
 
+    async def _someone_else_can(self, capabilities: list[str]) -> bool:
+        try:
+            workers = await self.bus.workers()
+        except Exception:
+            return True
+        return any(
+            w.worker_id != self.worker_id and any(w.can(c) for c in capabilities)
+            for w in workers
+        )
+
     # ---- work ------------------------------------------------------------
 
     async def _execute(self, task: Task) -> TaskResult:
@@ -280,7 +290,11 @@ class WorkerRuntime:
 
         log.info("worker %s up, offering: %s", self.worker_id, ", ".join(self.capabilities))
         if self.claim_delay_s:
-            log.info("deferring %ss before each poll (fallback worker)", self.claim_delay_s)
+            log.info(
+                "deferring %ss before each poll "
+                "(fallback worker; skipped while no other worker offers the work)",
+                self.claim_delay_s,
+            )
         hb = asyncio.create_task(self._heartbeat_loop())
         inflight: set[asyncio.Task] = set()
         try:
@@ -301,9 +315,12 @@ class WorkerRuntime:
                 if not claimable:
                     await asyncio.sleep(0.2)
                     continue
-                if self.claim_delay_s:
-                    # Approximate but effective: anything still queued after
-                    # this nap is work nobody else wanted.
+                if (
+                    self.claim_delay_s
+                    and await self._someone_else_can(claimable)
+                ):
+                    # Give a live peer first claim; skip this nap when no
+                    # other live worker offers the work.
                     await asyncio.sleep(self.claim_delay_s)
                 blocked_long = (
                     not long_available
