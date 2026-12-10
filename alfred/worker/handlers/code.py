@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from pathlib import Path
 from urllib.request import url2pathname
 from urllib.parse import urlparse
@@ -132,7 +133,7 @@ async def calc_engineering(task: Task, cfg: dict) -> TaskResult:
     path.write_text(script)
 
     proc = await asyncio.create_subprocess_exec(
-        "python3", str(path),
+        sys.executable, str(path),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     raw, _ = await proc.communicate()
