@@ -1,11 +1,14 @@
 import asyncio
 import copy
+import time
 import unittest
 from unittest.mock import patch
 
 from alfred.bus.local import LocalBus
 from alfred.config import DEFAULTS
-from alfred.contracts import Assignment, NodeProfile, Task, TaskResult
+from alfred.contracts import (
+    Assignment, NodeProfile, Task, TaskResult, WorkerAdvert,
+)
 from alfred.worker import handlers
 from alfred.worker import runtime
 
@@ -97,6 +100,81 @@ class WorkerLongConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     await worker_task
                 except asyncio.CancelledError:
                     pass
+
+
+class WorkerClaimDelayTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.bus = LocalBus()
+        self.cfg = copy.deepcopy(DEFAULTS)
+        self.cfg["worker"].update({
+            "id": "claim-delay-test",
+            "capabilities": ["code.test"],
+            "heartbeat_s": 60,
+            "software": [],
+        })
+        self.profile = NodeProfile(node_id="claim-delay-test", hostname="test")
+        self.registry_patch = patch.dict(
+            handlers._REGISTRY, {"code.test": self._code_handler})
+        self.probe_patch = patch.object(
+            runtime, "probe", return_value=self.profile)
+        self.registry_patch.start()
+        self.probe_patch.start()
+        self.addCleanup(self.probe_patch.stop)
+        self.addCleanup(self.registry_patch.stop)
+
+    @staticmethod
+    async def _code_handler(task, _cfg):
+        return TaskResult(
+            task_id=task.id, worker_id="claim-delay-test", summary="done")
+
+    def _worker(self, delay):
+        self.cfg["worker"]["claim_delay_s"] = delay
+        return runtime.WorkerRuntime(self.bus, self.cfg)
+
+    async def _run_and_stop(self, worker, task, timeout):
+        await self.bus.submit(task)
+        started = time.monotonic()
+        worker_task = asyncio.create_task(worker.run())
+        try:
+            result = await self.bus.await_result(task.id, timeout=timeout)
+            return result, time.monotonic() - started
+        finally:
+            worker.stop()
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
+
+    async def test_skips_delay_when_no_other_worker_offers_the_task(self):
+        worker = self._worker(3)
+        result, elapsed = await self._run_and_stop(
+            worker, Task(capability="code.test", prompt="test"), timeout=1.5)
+
+        self.assertIsNotNone(result)
+        self.assertLess(elapsed, 1.5)
+
+    async def test_waits_when_another_live_worker_offers_the_task(self):
+        await self.bus.heartbeat(WorkerAdvert(
+            worker_id="other-worker",
+            host="other",
+            capabilities=["code.test"],
+        ))
+        worker = self._worker(0.5)
+        result, elapsed = await self._run_and_stop(
+            worker, Task(capability="code.test", prompt="test"), timeout=1.5)
+
+        self.assertIsNotNone(result)
+        self.assertGreaterEqual(elapsed, 0.5)
+
+    async def test_workers_error_keeps_the_delay(self):
+        worker = self._worker(0.5)
+
+        async def fail_workers():
+            raise RuntimeError("bus unavailable")
+
+        with patch.object(self.bus, "workers", side_effect=fail_workers):
+            self.assertTrue(await worker._someone_else_can(["code.test"]))
 
 
 class WorkerHandsOptInTests(unittest.TestCase):
