@@ -34,6 +34,9 @@ EXTRACT_SYSTEM = (
 
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0 Safari/537.36 Alfred/0.1")
+WIKIPEDIA_USER_AGENT = (
+    "Alfred/0.1 (personal assistant; https://github.com/Micron2005/Alfred)"
+)
 DDG_HTML = "https://html.duckduckgo.com/html/"
 PAGE_CHARS = 12000
 _RELEVANCE_STOPWORDS = frozenset({
@@ -192,6 +195,7 @@ def _relevant(results: list[tuple[str, str]], query: str) -> list[str]:
 async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[str]:
     resp = await client.get(
         "https://en.wikipedia.org/w/api.php",
+        headers={"User-Agent": WIKIPEDIA_USER_AGENT},
         params={
             "action": "query",
             "list": "search",
