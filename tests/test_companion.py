@@ -60,6 +60,9 @@ class FixedRng:
     def choice(self, values):
         return values[self.choice_index]
 
+    def uniform(self, start, end):
+        return start + (end - start) * self.value
+
 
 class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -165,6 +168,16 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.state.log_turn("User", "Thanks.", at=self.clock())
         self.clock.advance(91)
         self.assertIsNone(self.companion.blocked(self.clock()))
+
+    async def test_persisted_delivery_starts_with_two_unanswered_remarks(self):
+        self.companion.event("task_finished", detail="code.write ok")
+        remark = await self.companion.maybe_remark()
+        self.assertTrue(self.companion.take(remark["id"], delivered=True))
+
+        reloaded = self.make_companion()
+
+        self.assertEqual(reloaded._unanswered, 2)
+        self.assertEqual(reloaded.blocked(self.clock()), "waiting for you")
 
     async def test_test_mode_is_not_blocked_by_waiting_for_user(self):
         self.companion.set(test_mode=True)
@@ -295,6 +308,115 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             EVENT_LINE["task_finished"].format(detail="code.write ok"),
             "A piece of work just finished: code.write ok.",
         )
+
+    async def test_company_whim_can_speak_without_a_prior_user_turn(self):
+        companion = self.make_companion(rng=FixedRng(value=0.5))
+        companion.set(mode="company", quiet_hours="")
+        companion.activity(visible=True)
+
+        self.assertIsNone(await companion.maybe_remark())
+        self.assertEqual(companion._next_whim_at, self.clock() + 12 * 60)
+
+        self.clock.advance(12 * 60 + 1)
+        companion.activity(visible=True)
+        remark = await companion.maybe_remark()
+
+        self.assertIsNotNone(remark)
+        self.assertEqual(remark["event"]["kind"], "whim")
+        self.assertIsNone(remark["event"]["project_id"])
+        self.assertEqual(self.state.count_turns("User"), 0)
+        self.assertIn(EVENT_LINE["whim"], self.llm.prompts[-1][0])
+
+    async def test_normal_mode_does_not_schedule_whims(self):
+        companion = self.make_companion(rng=FixedRng(value=0.5))
+        companion.activity(visible=True)
+        self.assertIsNone(await companion.maybe_remark())
+
+        self.clock.advance(20 * 60)
+        companion.activity(visible=True)
+
+        self.assertIsNone(await companion.maybe_remark())
+        self.assertIsNone(companion._next_whim_at)
+
+    async def test_company_whims_obey_quiet_hours_and_snooze(self):
+        companion = self.make_companion(rng=FixedRng(value=0.5))
+        companion.set(mode="company", quiet_hours="11:00-13:00")
+        companion.activity(visible=True)
+        companion._next_whim_at = self.clock() - 1
+
+        self.assertIsNone(await companion.maybe_remark())
+
+        companion.set(quiet_hours="")
+        companion.set(snooze_minutes=5)
+        companion.activity(visible=True)
+        companion._next_whim_at = self.clock() - 1
+
+        self.assertIsNone(await companion.maybe_remark())
+
+    async def test_company_whims_require_a_recently_visible_panel(self):
+        companion = self.make_companion(rng=FixedRng(value=0.5))
+        companion.set(mode="company", quiet_hours="")
+        companion.activity(visible=True)
+        self.clock.advance(61)
+
+        self.assertIsNone(await companion.maybe_remark())
+        self.assertIsNone(companion._next_whim_at)
+
+    async def test_whim_kind_weights_and_test_mode_can_choose_musing(self):
+        companion = self.companion
+        for value, expected in (
+            (0.1, "musing"),
+            (0.5, "curious"),
+            (0.8, "dry"),
+            (0.95, "musing"),
+        ):
+            with self.subTest(value=value):
+                companion.rng = FixedRng(value=value)
+                self.assertEqual(
+                    companion._pick_kind({"kind": "whim", "project_id": None}),
+                    expected,
+                )
+
+        project_id = self.state.create_project("Desk", "Organize the desk.")
+        companion.rng = FixedRng(value=0.95)
+        self.assertEqual(
+            companion._pick_kind({"kind": "whim", "project_id": project_id}),
+            "project",
+        )
+        companion.set(test_mode=True)
+        companion.rng = FixedRng(choice_index=3)
+        self.assertEqual(companion._pick_kind({"kind": "test"}), "musing")
+
+    async def test_company_allows_two_unanswered_delivered_remarks(self):
+        companion = self.make_companion(rng=FixedRng(value=0.1))
+        companion.set(mode="company", quiet_hours="")
+        companion.activity(visible=True)
+        self.assertIsNone(await companion.maybe_remark())
+
+        self.clock.advance(7 * 60 + 13)
+        companion.activity(visible=True)
+        first = await companion.maybe_remark()
+        self.assertEqual(first["event"]["kind"], "whim")
+        self.assertTrue(companion.take(first["id"], delivered=True))
+        self.assertEqual(companion._unanswered, 1)
+
+        self.clock.advance(7 * 60 + 13)
+        companion.activity(visible=True)
+        second = await companion.maybe_remark()
+        self.assertEqual(second["event"]["kind"], "whim")
+        self.assertTrue(companion.take(second["id"], delivered=True))
+        self.assertEqual(companion._unanswered, 2)
+
+        self.clock.advance(7 * 60 + 13)
+        self.assertEqual(companion.blocked(self.clock()), "waiting for you")
+
+        self.state.log_turn("User", "Thanks.", at=self.clock())
+        companion.user_turn()
+        self.clock.advance(91)
+        companion.activity(visible=True)
+
+        self.assertIsNone(companion.blocked(self.clock()))
+        self.assertIsNotNone(await companion.maybe_remark())
 
     async def test_pause_requires_visible_panel_and_a_sufficient_silence(self):
         self.state.log_turn(
