@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from alfred.bus.local import LocalBus
 from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred
+from alfred.core.alfred import Alfred, _drop_camera_opener
 from alfred.core import planner
 from alfred.core.state import State
 from alfred.worker.handlers import files
@@ -81,6 +81,27 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(
             core, "_speak", new_callable=AsyncMock, return_value="No change."))
         return plan, run_and_check, dispatch_now
+
+    def test_drop_camera_opener_only_when_unprompted_and_not_empty(self):
+        reply = "I can see you, sir. Let's take a break."
+        self.assertEqual(
+            _drop_camera_opener(reply, "please stop"),
+            "Let's take a break.",
+        )
+        self.assertEqual(
+            _drop_camera_opener(reply, "can you see me?"),
+            reply,
+        )
+        empty_reply = "I see you're busy."
+        self.assertEqual(
+            _drop_camera_opener(empty_reply, "please stop"),
+            empty_reply,
+        )
+        your_reply = "I see your point. Fair enough."
+        self.assertEqual(
+            _drop_camera_opener(your_reply, "please stop"),
+            your_reply,
+        )
 
     def test_recent_turns_are_scoped_and_chronological(self):
         state = State(self.db_path)

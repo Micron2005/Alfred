@@ -540,7 +540,13 @@ class Companion:
         if text in {
             "quiet for a bit", "be quiet", "shh", "hush", "give me some quiet",
             "leave me alone for a while", "not now",
-        }:
+        } or re.fullmatch(
+            r"(?:(?:no|nope)[,.]?\s+)?"
+            r"(?:not (?:now|right now|at the moment)[,.]?\s+)?"
+            r"(?:please\s+)?(?:stop talking|be quiet|shut up|that'?s enough|enough)"
+            r"(?:\s+please)?(?:\s+for (?:now|a bit|a while))?",
+            text,
+        ):
             minutes = 60
         else:
             match = re.fullmatch(

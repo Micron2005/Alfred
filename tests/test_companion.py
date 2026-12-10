@@ -469,6 +469,30 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.companion.set(snooze_minutes=True)
 
+    async def test_stop_talking_phrases_snooze_and_negations_do_not(self):
+        for phrase in (
+            "Please stop talking",
+            "No, not at the moment. Please stop talking.",
+            "stop talking",
+            "that's enough",
+            "Alfred, shut up",
+        ):
+            with self.subTest(phrase=phrase):
+                self.companion.set(snooze_minutes=0)
+                self.assertIsNotNone(self.companion.command(phrase))
+                self.assertEqual(
+                    self.companion.snoozed_until, self.clock() + 60 * 60)
+
+        for phrase in (
+            "don't stop talking",
+            "stop talking about the case and check the fit",
+            "not at the moment",
+        ):
+            with self.subTest(phrase=phrase):
+                self.companion.set(snooze_minutes=0)
+                self.assertIsNone(self.companion.command(phrase))
+                self.assertIsNone(self.companion.snoozed_until)
+
     async def test_test_mode_settings_reload_from_config_defaults(self):
         companion = self.make_companion(cfg={
             "companion": {

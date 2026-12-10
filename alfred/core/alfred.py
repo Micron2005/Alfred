@@ -86,6 +86,10 @@ _RESEARCH_WITH_LINKS_SUFFIX = re.compile(
     r"\s+with\s+(?:links|sources)\.?$",
     re.IGNORECASE,
 )
+_SEE_ASK_RE = re.compile(
+    r"\b(see|seeing|camera|look|looking|watch|face)\b", re.IGNORECASE)
+_SEE_OPENER_RE = re.compile(
+    r"^\s*I (?:can )?see you\b[^.!?]*[.!?]\s*", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _BARE_URL_RE = re.compile(r"https?://\S+")
 _FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
@@ -163,6 +167,13 @@ def _procedure_problem(body: str, step: str) -> str:
         detail = body[len(prefix):].strip()
         return f"{step}: {detail}" if detail else step
     return body
+
+
+def _drop_camera_opener(reply: str, message: str) -> str:
+    if _SEE_ASK_RE.search(message):
+        return reply
+    trimmed = _SEE_OPENER_RE.sub("", reply, count=1)
+    return trimmed if trimmed.strip() else reply
 
 
 def _quoted_phrases(message: str) -> list[str]:
@@ -1352,6 +1363,7 @@ class Alfred:
                 message, f"{briefing}\n\n{no_tool_instruction}".strip(),
                 recent, [], via,
             )
+            reply = _drop_camera_opener(reply, message)
             remember_reply(reply)
             self._learn_in_background(message)
             return reply
