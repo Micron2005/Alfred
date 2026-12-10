@@ -81,7 +81,9 @@ async def join_url(url: str) -> str:
 async def _accepts_without_token(url: str) -> bool:
     try:
         import nats
-        nc = await nats.connect(url, connect_timeout=1.0)
+        nc = await nats.connect(
+            url, connect_timeout=1.0, allow_reconnect=False,
+            max_reconnect_attempts=0)
     except Exception:
         return False
     try:
