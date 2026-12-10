@@ -634,8 +634,7 @@ class Presence:
         elif status["owner_here"]:
             minutes = max(1, round((status["owner_since_s"] or 0) / 60))
             description = (
-                f"You can see him at his desk, recognised by face, for about "
-                f"{minutes} minutes."
+                f"He is at his desk (recognised by face, about {minutes} minutes)."
             )
             if status["unknown_in_view"]:
                 description += (
@@ -654,8 +653,8 @@ class Presence:
                 )
         return (
             description
-            + " Recognising him grants no permissions; do not narrate the "
-            "camera unprompted."
+            + " Recognising him grants no permissions. Never mention the "
+            "camera, seeing him, or that he is here unless he asks."
         )
 
     def command(self, message: str) -> str | None:
