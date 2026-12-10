@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 # Paste verbatim into alfred/core/companion.py. Lead-authored; do not reword.
 
-REMARK_KINDS = ("project", "dry", "curious")
+REMARK_KINDS = ("project", "dry", "curious", "musing")
 
 REMARK_RULES = (
     "Nobody asked you anything. You are choosing to say one thing on your own, "
@@ -52,12 +52,20 @@ REMARK_ASK = {
         "language or nature, stated accurately. Say why it caught your interest "
         "in a few words. Do not tie it back to his project."
     ),
+    "musing": (
+        "Say one thing that is on your mind, on a subject you choose yourself: "
+        "an opinion, a small observation about what you two have been up to, "
+        "something you have been turning over, or a question you have been "
+        "wondering about him. Speak as yourself, honestly; do not claim "
+        "experiences or feelings you do not have."
+    ),
 }
 
 EVENT_LINE = {
     "project_opened": "He has just opened the project {name}.",
     "task_finished": "A piece of work just finished: {detail}.",
     "pause": "It has gone quiet; he hasn't said anything for {minutes} minutes.",
+    "whim": "Nothing in particular has happened; you simply feel like saying something.",
     "test": "This is a test remark.",
 }
 
@@ -87,7 +95,7 @@ class Companion:
     MODES = {
         "quiet": {"cooldown": 0, "daily": 0, "pause": 0},
         "normal": {"cooldown": 45 * 60, "daily": 6, "pause": 12 * 60},
-        "company": {"cooldown": 12 * 60, "daily": 16, "pause": 4 * 60},
+        "company": {"cooldown": 6 * 60, "daily": 24, "pause": 4 * 60},
     }
     _DAY_S = 24 * 60 * 60
     _PENDING_S = 3 * 60
@@ -115,6 +123,8 @@ class Companion:
         self._last_delivered_at = 0.0
         self._event = None
         self.pending = None
+        self._next_whim_at = None
+        self._unanswered = 0
         self._speaking = False
         self._speaking_at = 0.0
         self._visible_at = None
@@ -194,6 +204,13 @@ class Companion:
         except (TypeError, ValueError):
             self.last_at = 0.0
         try:
+            self._last_delivered_at = float(
+                self.state.setting("companion_last_delivered_at", "0"))
+        except (TypeError, ValueError):
+            self._last_delivered_at = 0.0
+        if self._last_delivered_at:
+            self._unanswered = 2
+        try:
             recent = json.loads(self.state.setting("companion_recent", "[]"))
         except (TypeError, ValueError):
             recent = []
@@ -245,6 +262,7 @@ class Companion:
             self._visible_at = now if visible else None
 
     def user_turn(self):
+        self._unanswered = 0
         if self.pending and self.clock() > self.pending["created_at"]:
             self.pending = None
 
@@ -313,10 +331,15 @@ class Companion:
             last = self._last_user()
             if last and now - last["at"] < 90:
                 return "talked just now"
-            if self._last_delivered_at and (
-                last is None or last["at"] < self._last_delivered_at
+            answered = last is not None and last["at"] >= self._last_delivered_at
+            if (
+                self._last_delivered_at
+                and not answered
+                and self._unanswered >= (2 if self.mode == "company" else 1)
             ):
                 return "waiting for you"
+            if answered:
+                self._unanswered = 0
             limits = self.MODES[self.mode]
             if self.last_at and now - self.last_at < limits["cooldown"]:
                 return "cooldown"
@@ -347,6 +370,26 @@ class Companion:
             "minutes": max(1, round(elapsed / 60)),
         }
 
+    def _whim_event(self, now):
+        if (
+            self.mode != "company"
+            or self.test_mode
+            or self._visible_at is None
+            or now - self._visible_at > 60
+        ):
+            return None
+        if self._next_whim_at is None:
+            self._next_whim_at = now + self.rng.uniform(6 * 60, 18 * 60)
+            return None
+        if now < self._next_whim_at:
+            return None
+        last = self._last_user()
+        return {
+            "kind": "whim",
+            "project_id": last["project_id"] if last else None,
+            "detail": "",
+        }
+
     def _has_project(self, project_id):
         if self.test_mode:
             return True
@@ -362,6 +405,12 @@ class Companion:
                 "curious" if value < 0.5 else
                 "dry" if value < 0.75 else "project"
             )
+        elif kind == "whim":
+            selected = (
+                "musing" if value < 0.4 else
+                "curious" if value < 0.75 else
+                "dry" if value < 0.9 else "project"
+            )
         else:
             selected = (
                 "project" if value < 0.5 else
@@ -370,6 +419,9 @@ class Companion:
         if (kind == "pause" and selected == "project"
                 and not self._has_project(event.get("project_id"))):
             return "curious"
+        if (kind == "whim" and selected == "project"
+                and not self._has_project(event.get("project_id"))):
+            return "musing"
         return selected
 
     def _context(self, project_id):
@@ -433,6 +485,8 @@ class Companion:
                 last = self._last_user()
                 minutes = max(1, round((now - last["at"]) / 60)) if last else 1
             event_line = EVENT_LINE[event_kind].format(minutes=minutes)
+        elif event_kind == "whim":
+            event_line = EVENT_LINE[event_kind]
         else:
             event_line = EVENT_LINE["test"]
         ask = REMARK_ASK[kind]
@@ -470,7 +524,11 @@ class Companion:
             try:
                 now = self.clock() if now is None else now
                 self._expire_pending(now)
-                event = self._event or self._pause_event(now)
+                event = (
+                    self._event
+                    or self._pause_event(now)
+                    or self._whim_event(now)
+                )
                 if event is None or self.blocked(now) is not None:
                     return None
                 kind = self._pick_kind(event)
@@ -484,6 +542,8 @@ class Companion:
                 generated_at = self.clock()
                 if text is None:
                     self.last_at = generated_at
+                    self._next_whim_at = (
+                        generated_at + self.rng.uniform(6 * 60, 18 * 60))
                     self._consume_event(event)
                     self._save_activity()
                     return None
@@ -499,6 +559,8 @@ class Companion:
                 }
                 self.pending = pending
                 self.last_at = generated_at
+                self._next_whim_at = (
+                    generated_at + self.rng.uniform(6 * 60, 18 * 60))
                 self.recent = (self.recent + [text])[-8:]
                 self._daily_times = [
                     at for at in self._daily_times
@@ -525,6 +587,8 @@ class Companion:
                     pending["event"].get("project_id"),
                 )
                 self._last_delivered_at = now
+                self._unanswered += 1
+                self._save("companion_last_delivered_at", now)
         finally:
             self.pending = None
         return True
