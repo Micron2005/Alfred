@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -18,6 +19,16 @@ MAX_READ_BYTES = 200 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
 MAX_SEARCH_RESULTS = 50
 MAX_SCANNED_FILES = 5000
+UTF8_CHECK_CHUNK_CHARS = 64 * 1024
+_XATTR_UNSUPPORTED = {
+    code
+    for code in (
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOSYS", None),
+    )
+    if code is not None
+}
 
 
 def is_protected_path(path: Path) -> bool:
@@ -122,18 +133,85 @@ def _occurrences(text: str, value: str) -> int:
     return count
 
 
+def _normalize_crlf_with_map(text: str) -> tuple[str, list[int]]:
+    chars: list[str] = []
+    index_map: list[int] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        index_map.append(index)
+        if text[index] == "\r" and index + 1 < length and text[index + 1] == "\n":
+            chars.append("\n")
+            index += 2
+        else:
+            chars.append(text[index])
+            index += 1
+    index_map.append(length)
+    return "".join(chars), index_map
+
+
+def _replace_unique(text: str, old: str, new: str) -> tuple[int, str | None]:
+    if not old:
+        return 0, None
+    if "\r\n" not in text and "\r\n" not in old:
+        count = _occurrences(text, old)
+        if count != 1:
+            return count, None
+        start = text.find(old)
+        return 1, text[:start] + new + text[start + len(old):]
+
+    normalized, index_map = _normalize_crlf_with_map(text)
+    normalized_old = old.replace("\r\n", "\n")
+    count = _occurrences(normalized, normalized_old)
+    if count != 1:
+        return count, None
+    match_start = normalized.find(normalized_old)
+    match_end = match_start + len(normalized_old)
+    orig_start = index_map[match_start]
+    orig_end = index_map[match_end]
+    matched_span = text[orig_start:orig_end]
+    replacement = new
+    if "\n" in new and "\r\n" not in new and (
+        "\r\n" in matched_span
+        or ("\r\n" in text and "\n" not in text.replace("\r\n", ""))
+    ):
+        replacement = new.replace("\n", "\r\n")
+    return 1, text[:orig_start] + replacement + text[orig_end:]
+
+
+def _copy_user_xattrs(source: Path, target: Path) -> None:
+    if not (
+        hasattr(os, "listxattr")
+        and hasattr(os, "getxattr")
+        and hasattr(os, "setxattr")
+    ):
+        return
+    try:
+        names = os.listxattr(source)
+    except OSError as exc:
+        if exc.errno in _XATTR_UNSUPPORTED:
+            return
+        raise
+    for name in names:
+        if not name.startswith("user."):
+            continue
+        value = os.getxattr(source, name)
+        os.setxattr(target, name, value)
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     mode = stat.S_IMODE(path.stat().st_mode)
     fd, temporary_name = tempfile.mkstemp(dir=path.parent)
     temporary = Path(temporary_name)
     try:
-        os.chmod(temporary, mode)
         output = os.fdopen(fd, "w", encoding="utf-8", newline="")
         fd = -1
         with output:
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
+        _copy_user_xattrs(path, temporary)
+        os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
         if fd >= 0:
@@ -334,11 +412,11 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                     text = source.read()
             except UnicodeDecodeError:
                 return fail(task, f"{path} isn't UTF-8 text; not editing it")
-            count = _occurrences(text, old)
-            if count != 1:
+            count, updated = _replace_unique(text, old, new)
+            if count != 1 or updated is None:
                 return fail(
                     task, f"old text must occur exactly once (found {count})")
-            _atomic_write_text(path, text.replace(old, new, 1))
+            _atomic_write_text(path, updated)
             return ok(task, f"Replaced text in {path}.")
         if action == "overwrite":
             content = inputs.get("content")
@@ -348,7 +426,8 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                 return fail(task, f"{path} is not an existing file")
             try:
                 with path.open("r", encoding="utf-8", newline="") as source:
-                    source.read()
+                    while source.read(UTF8_CHECK_CHUNK_CHARS):
+                        pass
             except UnicodeDecodeError:
                 return fail(task, f"{path} isn't UTF-8 text; not editing it")
             _atomic_write_text(path, content)

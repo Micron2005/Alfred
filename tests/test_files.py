@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -262,6 +264,120 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("simulated write failure", result.error)
         self.assertEqual(path.read_text(), "one match")
+        self.assertEqual(list(self.approved.iterdir()), [path])
+
+    async def test_replace_matches_multiline_lf_input_in_crlf_file(self):
+        path = self.approved / "multiline-crlf.txt"
+        path.write_bytes(b"first\r\nalpha\r\nbeta\r\nlast\r\n")
+
+        result = await files.files_change(
+            self.change_task(
+                "replace",
+                path=str(path),
+                old="alpha\nbeta",
+                new="gamma\ndelta",
+            ),
+            {},
+        )
+
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(
+            path.read_bytes(), b"first\r\ngamma\r\ndelta\r\nlast\r\n")
+
+        duplicate = b"alpha\r\nbeta\r\nalpha\r\nbeta\r\n"
+        path.write_bytes(duplicate)
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="alpha\nbeta", new="gamma"), {})
+        self.assertIn("exactly once (found 2)", result.error)
+        self.assertEqual(path.read_bytes(), duplicate)
+
+    async def test_overwrite_checks_utf8_in_chunks(self):
+        path = self.approved / "large.log"
+        chunk = files.UTF8_CHECK_CHUNK_CHARS
+        # Place a multi-byte UTF-8 character across the chunk boundary.
+        text = ("a" * (chunk - 1)) + "é" + ("b" * 128)
+        path.write_text(text, encoding="utf-8")
+
+        read_sizes = []
+        original_open = Path.open
+
+        def tracking_open(self_path, *args, **kwargs):
+            handle = original_open(self_path, *args, **kwargs)
+            if self_path == path and args and args[0] == "r":
+                original_read = handle.read
+
+                def tracked_read(size=-1):
+                    read_sizes.append(size)
+                    return original_read(size)
+
+                handle.read = tracked_read
+            return handle
+
+        with patch.object(Path, "open", tracking_open):
+            result = await files.files_change(
+                self.change_task("overwrite", path=str(path), content="cleared"),
+                {},
+            )
+
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(path.read_text(encoding="utf-8"), "cleared")
+        self.assertTrue(read_sizes)
+        self.assertTrue(all(size == chunk for size in read_sizes))
+
+        bad_tail = (b"x" * (chunk + 10)) + b"\xff"
+        path.write_bytes(bad_tail)
+        result = await files.files_change(
+            self.change_task("overwrite", path=str(path), content="cleared"), {})
+        self.assertEqual(
+            result.error, f"{path} isn't UTF-8 text; not editing it")
+        self.assertEqual(path.read_bytes(), bad_tail)
+
+    async def test_text_edits_preserve_user_xattrs_and_fail_before_publish(self):
+        if not (
+            hasattr(os, "listxattr")
+            and hasattr(os, "getxattr")
+            and hasattr(os, "setxattr")
+        ):
+            self.skipTest("xattr APIs unavailable on this platform")
+
+        path = self.approved / "tagged.txt"
+        path.write_text("hello world", encoding="utf-8")
+        try:
+            os.setxattr(path, "user.project", b"Invoices")
+        except OSError as exc:
+            if exc.errno in (
+                getattr(errno, "ENOTSUP", None),
+                getattr(errno, "EOPNOTSUPP", None),
+                getattr(errno, "ENOSYS", None),
+            ):
+                self.skipTest("filesystem does not support user xattrs")
+            raise
+
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="world", new="alfred"), {})
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(path.read_text(encoding="utf-8"), "hello alfred")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
+
+        result = await files.files_change(
+            self.change_task(
+                "overwrite", path=str(path), content="replaced all"), {})
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(path.read_text(encoding="utf-8"), "replaced all")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
+
+        with patch(
+            "alfred.worker.handlers.files.os.setxattr",
+            side_effect=OSError(errno.ENOSPC, "no space for xattr"),
+        ):
+            result = await files.files_change(
+                self.change_task(
+                    "replace", path=str(path), old="all", new="nothing"), {})
+        self.assertIn("no space for xattr", result.error)
+        self.assertEqual(path.read_text(encoding="utf-8"), "replaced all")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
         self.assertEqual(list(self.approved.iterdir()), [path])
 
     async def test_delete_refuses_directories_and_rename_refuses_outside_target(self):
