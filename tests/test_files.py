@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -247,6 +249,122 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result.error, f"{path} isn't UTF-8 text; not editing it")
         self.assertEqual(path.read_bytes(), original)
+
+    async def test_replace_multiline_lf_matches_crlf_and_preserves_untouched_bytes(self):
+        path = self.approved / "multiline-crlf.txt"
+        path.write_bytes(b"first\r\nalpha\r\nbeta\r\nlast\r\n")
+
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path),
+                old="alpha\nbeta", new="gamma\ndelta"), {})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            path.read_bytes(), b"first\r\ngamma\r\ndelta\r\nlast\r\n")
+
+        mixed = b"alpha\r\nbeta\r\nalpha\nbeta\n"
+        path.write_bytes(mixed)
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="alpha\nbeta", new="once"), {})
+        self.assertIn("exactly once (found 2)", result.error)
+        self.assertEqual(path.read_bytes(), mixed)
+
+    async def test_overwrite_streams_utf8_check_in_chunks(self):
+        path = self.approved / "large-log.txt"
+        # Multi-byte UTF-8 characters spanning 16-char chunk boundaries
+        path.write_bytes(("caf\u00e9-line\n" * 10).encode("utf-8"))
+
+        read_sizes = []
+        real_open = Path.open
+
+        class RecordingReader:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def read(self, size=-1):
+                read_sizes.append(size)
+                return self._inner.read(size)
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+
+        def recording_open(self_path, *args, **kwargs):
+            handle = real_open(self_path, *args, **kwargs)
+            if self_path == path and args and args[0] == "r":
+                return RecordingReader(handle)
+            return handle
+
+        with (
+            patch.object(files, "UTF8_CHECK_CHUNK_SIZE", 16),
+            patch.object(Path, "open", recording_open),
+        ):
+            result = await files.files_change(
+                self.change_task(
+                    "overwrite", path=str(path), content="cleared\n"), {})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(path.read_text(), "cleared\n")
+        self.assertGreater(len(read_sizes), 2)
+        self.assertTrue(all(size == 16 for size in read_sizes))
+
+        bad_tail = b"a" * 40 + b"\xff"
+        path.write_bytes(bad_tail)
+        with patch.object(files, "UTF8_CHECK_CHUNK_SIZE", 16):
+            result = await files.files_change(
+                self.change_task(
+                    "overwrite", path=str(path), content="cleared\n"), {})
+        self.assertEqual(
+            result.error, f"{path} isn't UTF-8 text; not editing it")
+        self.assertEqual(path.read_bytes(), bad_tail)
+
+    async def test_atomic_edits_preserve_user_xattrs_and_fail_before_publish(self):
+        if not (
+            hasattr(os, "listxattr")
+            and hasattr(os, "getxattr")
+            and hasattr(os, "setxattr")
+        ):
+            self.skipTest("extended attributes not supported on this platform")
+
+        path = self.approved / "tagged.txt"
+        path.write_text("one match")
+        try:
+            os.setxattr(path, "user.project", b"Invoices")
+        except OSError as exc:
+            if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                self.skipTest("filesystem does not support user xattrs")
+            raise
+
+        result = await files.files_change(
+            self.change_task(
+                "replace", path=str(path), old="match", new="edited"), {})
+        self.assertTrue(result.ok)
+        self.assertEqual(path.read_text(), "one edited")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
+
+        result = await files.files_change(
+            self.change_task(
+                "overwrite", path=str(path), content="overwritten"), {})
+        self.assertTrue(result.ok)
+        self.assertEqual(path.read_text(), "overwritten")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
+
+        with patch(
+            "alfred.worker.handlers.files.os.setxattr",
+            side_effect=OSError("xattr copy failed"),
+        ):
+            result = await files.files_change(
+                self.change_task(
+                    "overwrite", path=str(path), content="lost"), {})
+        self.assertIn("xattr copy failed", result.error)
+        self.assertEqual(path.read_text(), "overwritten")
+        self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
+        self.assertEqual(list(self.approved.iterdir()), [path])
 
     async def test_replace_write_failure_keeps_original_file(self):
         path = self.approved / "atomic.txt"
