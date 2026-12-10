@@ -171,11 +171,18 @@ def _replace_unique(text: str, old: str, new: str) -> tuple[int, str | None]:
         text, match_start, match_end)
     matched_span = text[orig_start:orig_end]
     replacement = new
-    if "\n" in new and "\r\n" not in new and (
-        "\r\n" in matched_span
-        or ("\r\n" in text and "\n" not in text.replace("\r\n", ""))
-    ):
-        replacement = new.replace("\n", "\r\n")
+    if "\n" in new and "\r\n" not in new:
+        span_crlfs = matched_span.count("\r\n")
+        span_lfs = matched_span.count("\n")
+        crlf_count = len(text) - len(normalized)
+        span_is_pure_crlf = span_crlfs > 0 and span_lfs == span_crlfs
+        file_is_pure_crlf = (
+            span_lfs == 0
+            and crlf_count > 0
+            and normalized.count("\n") == crlf_count
+        )
+        if span_is_pure_crlf or file_is_pure_crlf:
+            replacement = new.replace("\n", "\r\n")
     return 1, text[:orig_start] + replacement + text[orig_end:]
 
 

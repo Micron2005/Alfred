@@ -292,6 +292,21 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("exactly once (found 2)", result.error)
         self.assertEqual(path.read_bytes(), duplicate)
 
+        mixed = b'header\r\n"line1\nline2",old\r\nfooter\r\n'
+        path.write_bytes(mixed)
+        result = await files.files_change(
+            self.change_task(
+                "replace",
+                path=str(path),
+                old='"line1\nline2",old\nfooter',
+                new='"line1\nline2",new\nfooter',
+            ),
+            {},
+        )
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(
+            path.read_bytes(), b'header\r\n"line1\nline2",new\nfooter\r\n')
+
     async def test_overwrite_checks_utf8_in_chunks(self):
         path = self.approved / "large.log"
         chunk = files.UTF8_CHECK_CHUNK_CHARS
