@@ -180,6 +180,18 @@ def _quoted_phrases(message: str) -> list[str]:
     return phrases
 
 
+def _draft_recipient(message: str) -> str:
+    to_match = re.search(
+        r"\b(?i:e-?mail|reply|message|note)\s+"
+        r"(?:(?i:back)\s+)?(?i:to)\s+"
+        r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+        r"the\s+[a-z]\w*|"
+        r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
+        _QUOTED_PHRASES_RE.sub("", message),
+    )
+    return to_match.group(1) if to_match else ""
+
+
 class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
@@ -1262,14 +1274,6 @@ class Alfred:
                 )
                 and "email.draft" in available
             ):
-                to_match = re.search(
-                    r"\b(?i:e-?mail|reply|message|note)\s+"
-                    r"(?:(?i:back)\s+)?(?i:to)\s+"
-                    r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
-                    r"the\s+[a-z]\w*|"
-                    r"[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)",
-                    _QUOTED_PHRASES_RE.sub("", message),
-                )
                 subject_match = re.search(
                     r"\babout\s+(?:the\s+|my\s+|our\s+)?(.+?)"
                     r"(?=\s+(?:that|which|and|saying|telling|asking)\b"
@@ -1277,7 +1281,7 @@ class Alfred:
                     message,
                     re.IGNORECASE,
                 )
-                to = to_match.group(1) if to_match else ""
+                to = _draft_recipient(message)
                 subject = subject_match.group(1).strip() if subject_match else ""
                 subject = subject[:80]
                 if subject:
@@ -1300,6 +1304,13 @@ class Alfred:
         for task in tasks:
             if task.capability != "email.draft":
                 continue
+            recipient = task.inputs.get("to")
+            if (
+                isinstance(recipient, str)
+                and "@" in recipient
+                and recipient.casefold() not in message.casefold()
+            ):
+                task.inputs["to"] = _draft_recipient(message)
             task.inputs["instruction"] = message
             if re.search(
                 r"\b(blunt|swear\w*|profan\w*|harsh|don'?t soften)\b",

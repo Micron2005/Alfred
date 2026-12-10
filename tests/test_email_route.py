@@ -286,9 +286,42 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inputs["instruction"], message)
         self.assertEqual(inputs["tone"], "professional")
         self.assertNotIn("body", inputs)
-        self.assertEqual(inputs["to"], "sam@example.com")
+        self.assertEqual(inputs["to"], "Sam")
         self.assertEqual(inputs["subject"], "Enclosure")
         run.assert_awaited_once()
+
+    async def test_planned_email_draft_only_keeps_user_provided_addresses(self):
+        cases = (
+            (
+                "Draft an email to Sam saying this is a damn mess",
+                "sam@example.com",
+                "Sam",
+            ),
+            (
+                "Draft an email to sam@acme.com about the invoice",
+                "sam@acme.com",
+                "sam@acme.com",
+            ),
+            ("Draft an email to Sam", "Sam", "Sam"),
+        )
+        for message, planned_to, expected_to in cases:
+            with self.subTest(message=message):
+                task = Task(
+                    capability="email.draft",
+                    prompt=message,
+                    inputs={"instruction": message, "to": planned_to},
+                )
+                with (
+                    self._mock_conversation([task]),
+                    patch(
+                        "alfred.worker.handlers.email.llm.complete",
+                        new_callable=AsyncMock,
+                        return_value="Draft body",
+                    ),
+                ):
+                    await self.core.converse(message)
+
+                self.assertEqual(self.last_tasks[0].inputs["to"], expected_to)
 
     async def test_planned_email_draft_derives_blunt_tone_and_filters_phrases(self):
         message = 'Write an email reply saying "call tomorrow". Be blunt.'
