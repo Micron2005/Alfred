@@ -47,8 +47,10 @@ num_predict = 1024     # cap reply length; raise for long technical answers
 # Frames never leave this machine, whatever [core] uses for words. The panel
 # shows the indicator and switch; saying "look away" / "eyes on" does the same.
 # Seeing grants no permission to act.
+# Off by default here: llava beside qwen2.5:7b overfills the 8GB card and
+# 15GB of RAM. Set true (or say "eyes on") once that has been measured.
 [sight]
-enabled  = true
+enabled  = false
 frame_s = 1
 change_threshold = 0.02
 refresh_s = 120

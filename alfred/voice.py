@@ -20,6 +20,7 @@ import asyncio
 import logging
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -143,7 +144,7 @@ class Mouth:
         if not any(self.data_dir.glob(f"{self.voice}*.onnx")):
             log.info("downloading piper voice %s (one time)", self.voice)
             subprocess.run(
-                ["python3", "-m", "piper.download_voices",
+                [sys.executable, "-m", "piper.download_voices",
                  "--data-dir", str(self.data_dir), self.voice],
                 check=True, capture_output=True,
             )
@@ -210,7 +211,7 @@ def synth_wav(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     data_dir.mkdir(parents=True, exist_ok=True)
     if not any(data_dir.glob(f"{voice}*.onnx")):
         subprocess.run(
-            ["python3", "-m", "piper.download_voices", "--data-dir", str(data_dir), voice],
+            [sys.executable, "-m", "piper.download_voices", "--data-dir", str(data_dir), voice],
             check=True, capture_output=True,
         )
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
