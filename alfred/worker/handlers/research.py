@@ -54,7 +54,7 @@ _RELEVANCE_STOPWORDS = frozenset({
 def _topic_pattern(topics: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(
         r"(?<!\w)(?:" + "|".join(re.escape(topic) for topic in topics)
-        + r")(?!\w)",
+        + r")(?:\d[\d.]*)?(?!\w)",
         re.IGNORECASE,
     )
 

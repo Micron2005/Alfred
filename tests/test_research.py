@@ -63,6 +63,20 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("hackernews", first_round)
         self.assertNotIn("hackernews", fallback)
 
+    def test_pick_sources_matches_versioned_code_topics(self):
+        for query in (
+            "c++20 concepts example",
+            "C#12 primary constructors",
+            "python3.12 venv not activating",
+        ):
+            with self.subTest(query=query):
+                first_round, _ = research._pick_sources(query, False)
+                self.assertEqual(
+                    first_round, ["bing", "stackexchange", "github"])
+
+        first_round, _ = research._pick_sources("capital of france", False)
+        self.assertEqual(first_round, ["bing"])
+
     async def test_bing_sufficient_results_skip_fallback_sources(self):
         targets = [
             "https://example.com/penalty-one",
