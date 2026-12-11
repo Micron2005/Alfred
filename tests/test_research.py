@@ -1481,3 +1481,40 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(urls[2], result.error)
         self.assertNotIn(urls[3], result.error)
         complete.assert_not_awaited()
+
+    async def test_malformed_url_is_a_fetch_error_and_later_urls_continue(self):
+        bad_url = "http://[bad/page"
+        good_url = "https://example.com/ok"
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(
+                200,
+                text="<html><body>Readable page.</body></html>",
+                headers={"content-type": "text/html"},
+                request=request,
+            )
+
+        task = Task(
+            capability="research.web",
+            prompt="Summarize these pages.",
+            inputs={"urls": [bad_url, good_url]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Summary.",
+                ) as complete,
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [good_url])
+        self.assertEqual(
+            [request.url.host for request in requests], ["example.com"])
+        prompt = complete.await_args.args[0]
+        self.assertIn(f"[{bad_url}] fetch failed:", prompt)

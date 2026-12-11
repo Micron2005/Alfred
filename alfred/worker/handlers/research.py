@@ -648,7 +648,10 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
                                  headers={"User-Agent": USER_AGENT}) as fetch_client:
         async def fetch_new() -> None:
             for url in urls[:8]:
-                url_key = _url_key(url)
+                try:
+                    url_key = _url_key(url)
+                except ValueError:
+                    url_key = (url, "", "", "")
                 if url_key in attempted:
                     continue
                 if len(attempted) >= 8:
