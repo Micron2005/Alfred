@@ -101,9 +101,14 @@ class Hands:
         return machine.casefold() in self.grants
 
     def stopped_since(self, t: float) -> bool:
-        """Was STOP pressed after `t`? The conversation loop asks with the
-        time the current request arrived."""
-        return self.stopped_at > t
+        """Was STOP pressed at or after `t`? The conversation loop asks with
+        the time the current request arrived.
+
+        A tie counts as stopped: time.time() can return the same value for
+        two calls close together (on Windows its tick is ~15 ms), and the
+        kill switch must fail safe rather than let a queued action through.
+        A STOP that was never pressed (stopped_at == 0) is never "since"."""
+        return self.stopped_at > 0 and self.stopped_at >= t
 
     # ---- what happened ---------------------------------------------------
 
