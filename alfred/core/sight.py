@@ -62,6 +62,18 @@ LOOK_PROMPT = (
     "concrete; quote on-screen text where it helps. Under 150 words.\n\nQuestion: "
 )
 
+CAMERA_SYSTEM = (
+    "You are the eyes of an assistant, looking through a webcam at the person "
+    "in front of it. Report only what is clearly visible in this one image. "
+    "If something is unclear, blurry, dark or out of frame, say so plainly. "
+    "Never guess, and never describe anything the image does not show."
+)
+CAMERA_PROMPT = (
+    "Answer the question using only what this webcam image shows. Be concrete: "
+    "people, hands and how many fingers are raised, what is being held, "
+    "expression, and anything unclear. Under 80 words.\n\nQuestion: "
+)
+
 _AWAY = re.compile(
     r"(alfred[,:]?\s*)?(please\s+)?(look away|eyes off|close your eyes|"
     r"stop (looking|watching)( (at )?my screen)?)(,? please)?[.!]*"
@@ -342,6 +354,18 @@ class Sight:
             self.glances.append(entry)
             self.last = entry
         return text
+
+    async def describe_camera(self, jpeg: bytes, question: str) -> str:
+        """Describe one webcam frame with the local vision model. Works even
+        when screen sight is switched off: the camera is its own switch, and
+        the frame goes to Ollama on this machine and nowhere else."""
+        if not await self.check():
+            raise RuntimeError(self.reason or "the local vision model is not ready")
+        return await llm.complete(
+            CAMERA_PROMPT + question, self._cfg, system=CAMERA_SYSTEM,
+            images=[base64.b64encode(jpeg).decode()],
+            model=self.model, timeout=180,
+        )
 
     async def run(self) -> None:
         """Capture continuously when available, but describe only in quiet."""

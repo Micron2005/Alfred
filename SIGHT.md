@@ -85,3 +85,16 @@ if I wrote something wrong he can see it and tell me I missed something."
 - **Colleague, not backseat driver (binding):** he mentions a spotted
   problem once, briefly, then lets the owner work. No nagging, no running
   commentary unless invited.
+
+## The camera: proof of sight (Dec 2026)
+
+The camera is a separate eye from the screen. Face recognition only says
+WHO is there; it cannot describe anything. So when the owner asks about
+himself ("can you see me?", "how many fingers?", "what am I holding?"):
+
+- Alfred sends the newest camera frame (kept in memory, never on disk) to
+  the same local vision model, and answers from that look only.
+- If the camera is off, or the newest frame is older than
+  `[presence] fresh_frame_s` (3 s), he says he can't see right now. No guessing.
+- The panel shows the exact frame he used, its age and the face-match
+  score under his reply, so the owner can check him. It is never saved.

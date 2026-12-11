@@ -227,6 +227,9 @@ class VoiceAPITests(unittest.TestCase):
                 self.calls.append((message, project_id, attachments, via))
                 return "# Hello **there**.\n---\nFull detail follows."
 
+            def take_camera_evidence(self):
+                return None
+
         bridge = FakeBridge()
         url = self.start_server(bridge)
         reply = "# Hello **there**.\n\nFull detail follows."
