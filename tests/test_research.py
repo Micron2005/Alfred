@@ -1031,6 +1031,67 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt.count("Linked top answer body"), 1)
         self.assertEqual(prompt.count("Answer (score 20)"), 1)
 
+    async def test_long_stackoverflow_question_keeps_linked_answer_in_excerpt(self):
+        source_url = (
+            "https://stackoverflow.com/questions/12345/example/456#456")
+        question_body = "q" * (research.PAGE_CHARS + 1000)
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host != "api.stackexchange.com":
+                raise AssertionError(f"unexpected request to {request.url}")
+            if request.url.path == "/2.3/questions/12345":
+                return httpx.Response(
+                    200,
+                    json={"items": [{
+                        "title": "Long question",
+                        "body": f"<p>{question_body}</p>",
+                    }]},
+                    request=request,
+                )
+            if request.url.path == "/2.3/questions/12345/answers":
+                return httpx.Response(
+                    200,
+                    json={"items": []},
+                    request=request,
+                )
+            if request.url.path == "/2.3/answers/456":
+                return httpx.Response(
+                    200,
+                    json={"items": [{
+                        "answer_id": 456,
+                        "score": 5,
+                        "body": "<p>Linked answer body marker.</p>",
+                    }]},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Summarize this Stack Overflow answer.",
+            inputs={"urls": [source_url]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ) as complete,
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [source_url])
+        prompt = complete.await_args.args[0]
+        source_header = f"[{source_url}]\n"
+        page_start = prompt.index(source_header) + len(source_header)
+        page_excerpt = prompt[page_start:page_start + research.PAGE_CHARS]
+        self.assertIn("Linked answer body marker.", page_excerpt)
+
     async def test_all_search_engines_fail_with_explicit_no_lookup_message(self):
         task = Task(
             capability="research.web",

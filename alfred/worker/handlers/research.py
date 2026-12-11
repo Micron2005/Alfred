@@ -496,10 +496,11 @@ async def _fetch_page(client: httpx.AsyncClient, url: str) -> str:
 
             question = questions[0]
             title = html.unescape(question.get("title") or "")
-            text = (
-                f"Question: {title}\n"
-                + _visible_text(question.get("body") or "")
-            )
+            question_body = _visible_text(question.get("body") or "")
+            question_limit = PAGE_CHARS // 4
+            if len(question_body) > question_limit:
+                question_body = question_body[:question_limit] + "…"
+            text = f"Question: {title}\n{question_body}"
             if linked_answer:
                 text += (
                     "\n\nLinked answer "
