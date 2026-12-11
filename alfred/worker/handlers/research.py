@@ -640,74 +640,88 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
     urls: list[str] = task.inputs.get("urls", [])
     engine = "given urls"
     errors: list[str] = []
-    if not urls:
-        # Self-hosted SearXNG on the Pi: no API key, no rate limit, no quota
-        # to run out of in the middle of a long research task.
-        #   docker run -d -p 8888:8080 searxng/searxng
-        # Search topic-matched sources first, then fill gaps one source at a time.
-        query = str(task.inputs.get("query") or task.prompt)
-        search_url = cfg.get("research", {}).get("searxng_url")
-        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": USER_AGENT},
-                                     follow_redirects=True) as client:
-            first_round, fallback = _pick_sources(query, bool(search_url))
-            searchers = {
-                "bing": _bing,
-                "duckduckgo": _duckduckgo,
-                "wikipedia": _wikipedia,
-                "stackexchange": _stackexchange,
-                "hackernews": _hackernews,
-                "github": _github,
-                "arxiv": _arxiv,
-            }
-            source_results: list[tuple[str, list[tuple[str, str]]]] = []
-
-            async def search_source(name: str) -> list[tuple[str, str]]:
-                if name == "searxng":
-                    return await _searxng(client, search_url or "", query)
-                return await searchers[name](client, query)
-
-            async def gather_sources(names: list[str]) -> None:
-                outcomes = await asyncio.gather(
-                    *(search_source(name) for name in names),
-                    return_exceptions=True,
-                )
-                for name, outcome in zip(names, outcomes):
-                    if isinstance(outcome, BaseException):
-                        errors.append(f"{name}: {outcome}")
-                    else:
-                        source_results.append((name, outcome))
-
-            await gather_sources(first_round)
-            urls, owners = _merge_search_results(source_results, query)
-            for name in fallback:
-                if len(urls) >= 3:
-                    break
-                await gather_sources([name])
-                urls, owners = _merge_search_results(source_results, query)
-            contributing = set(owners[:8])
-            engine = "+".join(
-                name for name, _ in source_results if name in contributing)
-        if not urls:
-            return fail(
-                task,
-                "I couldn't search the web: " + "; ".join(errors)
-                + ". Nothing was looked up.",
-            )
-
     pages: list[str] = []
     fetched: list[str] = []
     fetch_errors: list[str] = []
+    attempted: set[str] = set()
     async with httpx.AsyncClient(timeout=30, follow_redirects=True,
-                                 headers={"User-Agent": USER_AGENT}) as client:
-        for url in urls[:8]:
-            try:
-                text = await _fetch_page(client, url)
-                pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")
-                fetched.append(url)
-            except Exception as exc:
-                error = f"[{url}] fetch failed: {exc}"
-                pages.append(error)
-                fetch_errors.append(error)
+                                 headers={"User-Agent": USER_AGENT}) as fetch_client:
+        async def fetch_new() -> None:
+            for url in urls[:8]:
+                if url in attempted:
+                    continue
+                if len(attempted) >= 8:
+                    break
+                attempted.add(url)
+                try:
+                    text = await _fetch_page(fetch_client, url)
+                    pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")
+                    fetched.append(url)
+                except Exception as exc:
+                    error = f"[{url}] fetch failed: {exc}"
+                    pages.append(error)
+                    fetch_errors.append(error)
+
+        if not urls:
+            # Self-hosted SearXNG on the Pi: no API key, no rate limit, no quota
+            # to run out of in the middle of a long research task.
+            #   docker run -d -p 8888:8080 searxng/searxng
+            # Search topic-matched sources first, then fill gaps one source at a time.
+            query = str(task.inputs.get("query") or task.prompt)
+            search_url = cfg.get("research", {}).get("searxng_url")
+            async with httpx.AsyncClient(
+                timeout=20, headers={"User-Agent": USER_AGENT},
+                follow_redirects=True,
+            ) as client:
+                first_round, fallback = _pick_sources(query, bool(search_url))
+                searchers = {
+                    "bing": _bing,
+                    "duckduckgo": _duckduckgo,
+                    "wikipedia": _wikipedia,
+                    "stackexchange": _stackexchange,
+                    "hackernews": _hackernews,
+                    "github": _github,
+                    "arxiv": _arxiv,
+                }
+                source_results: list[tuple[str, list[tuple[str, str]]]] = []
+
+                async def search_source(name: str) -> list[tuple[str, str]]:
+                    if name == "searxng":
+                        return await _searxng(client, search_url or "", query)
+                    return await searchers[name](client, query)
+
+                async def gather_sources(names: list[str]) -> None:
+                    outcomes = await asyncio.gather(
+                        *(search_source(name) for name in names),
+                        return_exceptions=True,
+                    )
+                    for name, outcome in zip(names, outcomes):
+                        if isinstance(outcome, BaseException):
+                            errors.append(f"{name}: {outcome}")
+                        else:
+                            source_results.append((name, outcome))
+
+                await gather_sources(first_round)
+                urls, owners = _merge_search_results(source_results, query)
+                await fetch_new()
+                for name in fallback:
+                    if len(fetched) >= 3 or len(attempted) >= 8:
+                        break
+                    await gather_sources([name])
+                    urls, owners = _merge_search_results(source_results, query)
+                    await fetch_new()
+                if not urls:
+                    return fail(
+                        task,
+                        "I couldn't search the web: " + "; ".join(errors)
+                        + ". Nothing was looked up.",
+                    )
+                contributing = set(owners[:8])
+                engine = "+".join(
+                    name for name, _ in source_results
+                    if name in contributing)
+        else:
+            await fetch_new()
 
     if not fetched:
         return fail(
