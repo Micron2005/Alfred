@@ -272,11 +272,79 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             ["https://example.com"],
         )
 
-    async def test_irrelevant_bing_results_are_dropped_and_wikipedia_is_kept(self):
+    async def test_digit_query_terms_make_bing_results_strong(self):
+        query = "radeon rx 5700 xt power draw"
+        numeric_target = "https://example.com/result-numeric"
+        other_targets = [
+            "https://example.com/result-power",
+            "https://example.com/result-draw",
+            "https://example.com/result-power-draw",
+        ]
+        results = [
+            (numeric_target, "5700 Radeon"),
+            (other_targets[0], "Radeon Power"),
+            (other_targets[1], "Radeon Draw"),
+            (other_targets[2], "Power Draw"),
+        ]
+        bing_html = "".join(
+            f'<h2><a href="{url}">{title}</a></h2>'
+            for url, title in results
+        )
+
+        def respond(request):
+            host = request.url.host
+            if host == "www.bing.com":
+                return httpx.Response(200, text=bing_html, request=request)
+            if host == "html.duckduckgo.com":
+                return httpx.Response(202, text="Anomaly", request=request)
+            if host == "en.wikipedia.org":
+                return httpx.Response(
+                    200, json={"query": {"search": []}}, request=request)
+            if host == "api.stackexchange.com":
+                return httpx.Response(200, json={"items": []}, request=request)
+            if host == "hn.algolia.com":
+                return httpx.Response(200, json={"hits": []}, request=request)
+            if host == "api.github.com":
+                return httpx.Response(200, json={"items": []}, request=request)
+            if host == "export.arxiv.org":
+                return httpx.Response(
+                    200,
+                    text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+                    request=request,
+                )
+            return httpx.Response(
+                200,
+                text="<html><body>Source text.</body></html>",
+                headers={"content-type": "text/html"},
+                request=request,
+            )
+
+        task = Task(
+            capability="research.web",
+            prompt="Find Radeon RX 5700 XT power draw.",
+            inputs={"query": query},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertIn("5700", research._query_terms(query))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [
+            numeric_target, *other_targets,
+        ])
+
+    async def test_irrelevant_bing_results_are_dropped_and_wikipedia_is_scored(self):
         query = "main arguments for and against the death penalty"
         wikipedia_urls = [
-            "https://en.wikipedia.org/wiki/Capital_punishment",
-            "https://en.wikipedia.org/wiki/Capital_punishment_in_the_United_States",
+            "https://en.wikipedia.org/wiki/Death_penalty",
         ]
         bing_html = (
             '<h2><a href="https://example.com/main-library">'
@@ -298,14 +366,14 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(
                         200,
                         json={"query": {"search": [
-                            {"title": "Capital punishment"},
-                            {"title": "Capital punishment in the United States"},
+                            {"title": "Death penalty"},
+                            {"title": "Radeon 400 series"},
                         ]}},
                         request=request,
                     )
                 return httpx.Response(
                     200,
-                    text="<html><body>Capital punishment source.</body></html>",
+                    text="<html><body>Death penalty source.</body></html>",
                     headers={"content-type": "text/html"},
                     request=request,
                 )
@@ -330,6 +398,10 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.ok)
         self.assertEqual(result.data["engine"], "wikipedia")
         self.assertEqual(result.data["fetched"], wikipedia_urls)
+        self.assertNotIn(
+            "https://en.wikipedia.org/wiki/Radeon_400_series",
+            result.data["fetched"],
+        )
         self.assertFalse(any("no relevant results" in error
                              for error in result.data["errors"]))
 
@@ -689,6 +761,114 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.ok)
         self.assertEqual(result.data["fetched"], [target])
         self.assertTrue(any(error.startswith("github:") for error in result.data["errors"]))
+
+    async def test_page_fetch_uses_alfred_agent_for_wikipedia_only(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if (
+                request.url.host == "en.wikipedia.org"
+                and "Mozilla" in request.headers.get("User-Agent", "")
+            ):
+                return httpx.Response(403, request=request)
+            return httpx.Response(
+                200,
+                text="<html><body>Page <b>text</b>.</body></html>",
+                headers={"content-type": "text/html"},
+                request=request,
+            )
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(respond),
+            headers={"User-Agent": research.USER_AGENT},
+        ) as client:
+            wikipedia_text = await research._fetch_page(
+                client, "https://en.wikipedia.org/wiki/Example")
+            other_text = await research._fetch_page(
+                client, "https://example.com/page")
+
+        self.assertIn("Page", wikipedia_text)
+        self.assertIn("text", wikipedia_text)
+        self.assertIn("Page", other_text)
+        self.assertEqual(
+            requests[0].headers["User-Agent"], research.ALFRED_USER_AGENT)
+        self.assertEqual(
+            requests[1].headers["User-Agent"], research.USER_AGENT)
+
+    async def test_stackoverflow_fetch_uses_question_and_answer_apis(self):
+        source_url = "https://stackoverflow.com/questions/12345/example"
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host == "stackoverflow.com":
+                raise AssertionError("Stack Overflow page should not be fetched")
+            if request.url.host != "api.stackexchange.com":
+                raise AssertionError(f"unexpected request to {request.url}")
+            if request.url.path.endswith("/answers"):
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "score": 42,
+                            "body": "<p>Accepted <b>answer</b> body.</p>",
+                        },
+                        {
+                            "score": 12,
+                            "body": "<p>Another answer body.</p>",
+                        },
+                    ]},
+                    request=request,
+                )
+            return httpx.Response(
+                200,
+                json={"items": [{
+                    "title": "How &amp; why?",
+                    "body": "<p>Question <b>body</b> text.</p>",
+                }]},
+                request=request,
+            )
+
+        task = Task(
+            capability="research.web",
+            prompt="Summarize this question.",
+            inputs={"urls": [source_url]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ) as complete,
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [source_url])
+        self.assertEqual(
+            [request.url.path for request in requests],
+            [
+                "/2.3/questions/12345",
+                "/2.3/questions/12345/answers",
+            ],
+        )
+        self.assertTrue(all(
+            request.headers["User-Agent"] == research.ALFRED_USER_AGENT
+            for request in requests
+        ))
+        self.assertEqual(requests[0].url.params["filter"], "withbody")
+        self.assertEqual(requests[1].url.params["sort"], "votes")
+        self.assertEqual(requests[1].url.params["pagesize"], "3")
+        prompt = complete.await_args.args[0]
+        self.assertIn("Question: How & why?", prompt)
+        self.assertIn("Question", prompt)
+        self.assertIn("body", prompt)
+        self.assertIn("Answer (score 42)", prompt)
+        self.assertIn("Accepted", prompt)
+        self.assertIn("Another answer body", prompt)
 
     async def test_all_search_engines_fail_with_explicit_no_lookup_message(self):
         task = Task(

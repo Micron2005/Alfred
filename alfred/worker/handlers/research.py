@@ -331,10 +331,16 @@ async def _wikipedia(
 
 
 def _query_terms(query: str) -> set[str]:
-    return {
+    lowered = query.lower()
+    terms = {
         word for word in re.findall(r"[a-z]{4,}", query.lower())
         if word not in _RELEVANCE_STOPWORDS
     }
+    terms.update(
+        token for token in re.findall(r"[a-z0-9]*\d[a-z0-9]*", lowered)
+        if len(token) >= 3 and token not in _RELEVANCE_STOPWORDS
+    )
+    return terms
 
 
 def _score(title: str, url: str, terms: set[str]) -> int:
@@ -377,7 +383,7 @@ def _merge_search_results(
         ]
         for url, _ in strong:
             strong_keys.add(_url_key(url))
-        selected[name] = results if name == "wikipedia" else strong
+        selected[name] = strong
 
     selected_keys = {
         _url_key(url)
@@ -388,11 +394,11 @@ def _merge_search_results(
     if len(strong_keys) < 3:
         source_order = [name for name, _ in sources]
         top_up_order = [
-            name for name in ("searxng", "bing", "duckduckgo")
+            name for name in ("searxng", "bing", "duckduckgo", "wikipedia")
             if name in selected
         ] + [
             name for name in source_order
-            if name not in {"searxng", "bing", "duckduckgo"}
+            if name not in {"searxng", "bing", "duckduckgo", "wikipedia"}
         ]
         results_by_name = dict(sources)
         for name in top_up_order:
@@ -434,6 +440,63 @@ def _merge_search_results(
             break
         index += 1
     return merged, owners
+
+
+async def _fetch_page(client: httpx.AsyncClient, url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").casefold()
+
+    if host == "stackoverflow.com":
+        match = re.match(r"/questions/(\d+)(?:/|$)", parsed.path)
+        if match:
+            question_id = match.group(1)
+            headers = {"User-Agent": ALFRED_USER_AGENT}
+            question_response = await client.get(
+                f"https://api.stackexchange.com/2.3/questions/{question_id}",
+                params={"site": "stackoverflow", "filter": "withbody"},
+                headers=headers,
+            )
+            question_response.raise_for_status()
+            questions = question_response.json().get("items", [])
+            if not questions:
+                raise RuntimeError("Stack Exchange had no such question")
+
+            answers_response = await client.get(
+                f"https://api.stackexchange.com/2.3/questions/{question_id}/answers",
+                params={
+                    "site": "stackoverflow",
+                    "order": "desc",
+                    "sort": "votes",
+                    "pagesize": 3,
+                    "filter": "withbody",
+                },
+                headers=headers,
+            )
+            answers_response.raise_for_status()
+            question = questions[0]
+            title = html.unescape(question.get("title") or "")
+            text = (
+                f"Question: {title}\n"
+                + _visible_text(question.get("body") or "")
+            )
+            for answer in answers_response.json().get("items", [])[:3]:
+                text += (
+                    f"\n\nAnswer (score {answer.get('score', 0)}):\n"
+                    + _visible_text(answer.get("body") or "")
+                )
+            return text
+
+    headers = (
+        {"User-Agent": ALFRED_USER_AGENT}
+        if host == "wikipedia.org" or host.endswith(".wikipedia.org")
+        else None
+    )
+    response = await client.get(url, headers=headers)
+    if response.status_code >= 400:
+        raise RuntimeError(f"HTTP {response.status_code}")
+    if "html" in response.headers.get("content-type", "html"):
+        return _visible_text(response.text)
+    return response.text
 
 
 @handler("research.document")
@@ -549,14 +612,7 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
                                  headers={"User-Agent": USER_AGENT}) as client:
         for url in urls[:8]:
             try:
-                resp = await client.get(url)
-                if resp.status_code >= 400:
-                    error = f"[{url}] fetch failed: HTTP {resp.status_code}"
-                    pages.append(error)
-                    fetch_errors.append(error)
-                    continue
-                text = _visible_text(resp.text) if "html" in resp.headers.get(
-                    "content-type", "html") else resp.text
+                text = await _fetch_page(client, url)
                 pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")
                 fetched.append(url)
             except Exception as exc:
