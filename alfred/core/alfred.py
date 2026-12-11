@@ -14,6 +14,7 @@ Alfred would only ever discover a finished job because you happened to ask.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -90,6 +91,17 @@ _SEE_ASK_RE = re.compile(
     r"\b(see|seeing|camera|look|looking|watch|face)\b", re.IGNORECASE)
 _SEE_OPENER_RE = re.compile(
     r"^\s*I (?:can )?see you\b[^.!?]*[.!?]\s*", re.IGNORECASE)
+# Questions about the owner as the camera shows him. "Look at me" alone is
+# the camera-on switch and never reaches this.
+_CAMERA_ASK_RE = re.compile(
+    r"\b(?:can|do|could) you see me\b|\bsee me\b|\blook at me and\b"
+    r"|\bwhat am i (?:holding|wearing|doing with my hands?)\b"
+    r"|\bwhat(?:'s| is) in my hands?\b|\bhow many fingers\b"
+    r"|\bam i (?:waving|smiling|frowning|pointing)\b"
+    r"|\bwhat do i look like\b|\bhow do i look\b"
+    r"|\b(?:through|on|in) (?:the|your|my) (?:camera|webcam)\b",
+    re.IGNORECASE,
+)
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _BARE_URL_RE = re.compile(r"https?://\S+")
 _FILE_DELETE_RE = re.compile(r"\b(delete|remove|trash)\b", re.I)
@@ -239,6 +251,7 @@ class Alfred:
         }
         self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
+        self._camera_evidence: dict | None = None
         self.hands = Hands(self.local_worker_id)
 
     def _approved_folders(self) -> list[str]:
@@ -1020,6 +1033,7 @@ class Alfred:
         self._asked_at = time.time()
         active_before = self.active_project
         self._talking = True
+        self._camera_evidence = None
         try:
             self.companion.user_turn()
             pending = self.state.undelivered()
@@ -1095,6 +1109,8 @@ class Alfred:
         project_id = project_id or self.active_project
         result = self.presence.observe_faces(
             faces, last_message_at=last_message_at, client=client)
+        if "faces" in result:
+            self.presence.remember_frame(jpeg, result)
         if result.get("greet") and not self._talking:
             greeting = await self.greet(
                 result["greet"].get("absent_s"), project_id)
@@ -1209,6 +1225,13 @@ class Alfred:
         if attachments:
             available = await self._network_capabilities(only=forced_target)
             tasks = self._attachment_tasks(attachments, message, available=set(available))
+        elif self._asks_about_camera(message):
+            # "Can you see me?" is answered from a real, fresh camera frame,
+            # or honestly not at all; the panel shows the frame as proof.
+            reply = await self._speak_via(
+                message, briefing, recent, [await self._fresh_camera_look(message)], via)
+            remember_reply(reply)
+            return reply
         elif self._asks_about_own_screen(message):
             # A fresh look beats a twenty-second-old glance, and the owner's
             # own screen never goes through the planner or a worker.
@@ -1947,6 +1970,70 @@ class Alfred:
             if re.search(machine_reference, message, re.IGNORECASE):
                 return False
         return True
+
+    def _asks_about_camera(self, message: str) -> bool:
+        if not self.presence.enabled:
+            return False
+        if self.sight.asks_about_screen(message) and not re.search(
+                r"\b(camera|webcam|me)\b", message, re.IGNORECASE):
+            return False
+        return bool(_CAMERA_ASK_RE.search(message))
+
+    def take_camera_evidence(self) -> dict | None:
+        """What the last camera look was based on, handed once to the panel."""
+        evidence, self._camera_evidence = self._camera_evidence, None
+        return evidence
+
+    async def _fresh_camera_look(self, question: str) -> str:
+        """Look through the camera now. Every outcome is labelled so the reply
+        can only claim what a real frame showed."""
+        presence = self.presence
+        if not presence.camera:
+            self._camera_evidence = {"ok": False, "reason": "camera off"}
+            return ("[camera] OFF (the camera is switched off, so you cannot see "
+                    "him; say so plainly, and that he can say \"camera on\")")
+        latest = presence.latest_frame()
+        if latest is None:
+            age = presence.frame_age_s()
+            why = ("no camera frame has arrived yet" if age is None
+                   else f"the newest camera frame is {age:.0f}s old")
+            self._camera_evidence = {"ok": False, "reason": why}
+            return (f"[camera] NO FRESH FRAME ({why}; you cannot see him right "
+                    "now. Say so plainly and do not describe him; the Alfred "
+                    "page must be open with the camera on)")
+        jpeg, age, info = latest
+        if not info.get("faces"):
+            faces = "no face found"
+        elif info.get("owner"):
+            faces = f"{info['faces']} face(s), one matches him"
+        elif info.get("enrolled"):
+            faces = f"{info['faces']} face(s), none match his learned face"
+        else:
+            faces = f"{info['faces']} face(s); his face is not learned yet"
+        score = info.get("owner_score")
+        evidence = {
+            "ok": False, "frame_age_s": round(age, 1),
+            "faces": info.get("faces", 0), "owner": bool(info.get("owner")),
+            "owner_score": None if score is None else round(float(score), 2),
+            "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+        }
+        facts = f"frame {age:.1f}s old; face check: {faces}"
+        if score is not None:
+            facts += f" (match score {float(score):.2f})"
+        try:
+            seen = await self.sight.describe_camera(jpeg, question)
+        except Exception as exc:
+            evidence["reason"] = f"vision model unavailable: {exc}"
+            self._camera_evidence = evidence
+            return ("[camera] FACE CHECK ONLY (" + facts + "). The local vision "
+                    f"model could not describe the frame: {exc}. You may say "
+                    "whether you recognise him, but describe nothing else.")
+        evidence["ok"] = True
+        evidence["description"] = seen
+        self._camera_evidence = evidence
+        return ("[camera] OK (a fresh look through the camera, " + facts + "; "
+                "answer from this only, and mention nothing it does not show)\n"
+                + seen)
 
     async def _fresh_look(self, question: str) -> str:
         try:

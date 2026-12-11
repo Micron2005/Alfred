@@ -285,6 +285,9 @@ class Presence:
         self.away_s = max(0.0, float(opts.get("away_s", 300)))
         self.gone_s = max(0.0, float(opts.get("gone_s", 45)))
         self.enroll_samples = max(1, int(opts.get("enroll_samples", 8)))
+        # How old the latest camera frame may be before Alfred must say he
+        # can't see right now instead of describing the owner.
+        self.fresh_frame_s = max(0.5, float(opts.get("fresh_frame_s", 3)))
         self.model_dir = Path(
             opts.get("model_dir", "~/.alfred/models")
         ).expanduser()
@@ -305,6 +308,12 @@ class Presence:
         self._enroll_timed_out = False
         self._last_hint = ""
         self._np = None
+        # The newest camera frame, kept in memory only (never written to
+        # disk) so a question about the owner is answered from what the
+        # camera really shows, with evidence.
+        self._frame: bytes | None = None
+        self._frame_at: float | None = None
+        self._frame_info: dict | None = None
 
     @property
     def available(self) -> bool:
@@ -365,6 +374,43 @@ class Presence:
         if not self.camera:
             self._reset_presence(keep_last_seen=True)
             self.cancel_enroll()
+            self.drop_frame()
+
+    # ---- the latest frame, for proof of sight ---------------------------
+
+    def remember_frame(self, jpeg: bytes, result: dict) -> None:
+        """Keep the newest analysed frame (in memory only) with what the
+        face models found in it."""
+        if not self.can_observe:
+            return
+        self._frame = jpeg
+        self._frame_at = time.monotonic()
+        self._frame_info = {
+            "faces": int(result.get("faces") or 0),
+            "owner": bool(result.get("owner")),
+            "owner_score": result.get("owner_score"),
+            "enrolled": bool(self.state.face_embeddings("owner")),
+        }
+
+    def drop_frame(self) -> None:
+        self._frame = None
+        self._frame_at = None
+        self._frame_info = None
+
+    def latest_frame(self) -> tuple[bytes, float, dict] | None:
+        """The newest frame, its age in seconds and what the face models
+        found, or None when there is no frame fresher than fresh_frame_s."""
+        if not self.can_observe or self._frame is None or self._frame_at is None:
+            return None
+        age = time.monotonic() - self._frame_at
+        if age > self.fresh_frame_s:
+            return None
+        return self._frame, age, dict(self._frame_info or {})
+
+    def frame_age_s(self) -> float | None:
+        if self._frame_at is None:
+            return None
+        return time.monotonic() - self._frame_at
 
     def start_enroll(self, client: str | None = None) -> None:
         self._pending_enroll_result = None
@@ -654,7 +700,10 @@ class Presence:
         return (
             description
             + " Recognising him grants no permissions. Never mention the "
-            "camera, seeing him, or that he is here unless he asks."
+            "camera, seeing him, or that he is here unless he asks. Face "
+            "recognition tells you only WHO is there: never describe how he "
+            "looks, what he is doing, holding or wearing, or any gesture, "
+            "unless a [camera] OK look among your findings shows it."
         )
 
     def command(self, message: str) -> str | None:

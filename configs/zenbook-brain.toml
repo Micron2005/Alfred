@@ -34,6 +34,7 @@ match_threshold = 0.363
 away_s = 300
 gone_s = 45
 enroll_samples = 8
+fresh_frame_s = 3 # a camera frame older than this is "can't see you right now"
 model_dir = "~/.alfred/models"
 
 [worker]

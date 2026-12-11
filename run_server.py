@@ -334,6 +334,9 @@ class Bridge:
         finally:
             self._presence_frame_lock.release()
 
+    def take_camera_evidence(self) -> dict | None:
+        return self._presence_call(self.alfred.take_camera_evidence)
+
     def presence_status(self) -> dict:
         return self._presence_call(self.alfred.presence.status)
 
@@ -1454,11 +1457,15 @@ def make_handler(bridge: Bridge):
                 via = "voice" if payload.get("via") == "voice" else "text"
                 reply = bridge.chat(message, payload.get("project_id"),
                                     attachments or None, via=via)
+                evidence = bridge.take_camera_evidence()
                 if via == "voice":
                     reply, spoken = split_spoken(reply)
                 else:
                     spoken = speakable(reply)
-                self._json(200, {"reply": reply, "spoken": spoken})
+                body = {"reply": reply, "spoken": spoken}
+                if evidence:
+                    body["evidence"] = evidence
+                self._json(200, body)
             except Exception as exc:
                 log.exception("chat failed")
                 self._json(500, {"error": str(exc)})
