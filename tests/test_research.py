@@ -870,6 +870,167 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Accepted", prompt)
         self.assertIn("Another answer body", prompt)
 
+    async def test_stackoverflow_permalink_fetches_missing_linked_answer_first(self):
+        source_url = (
+            "https://stackoverflow.com/questions/12345/example/456#456")
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host != "api.stackexchange.com":
+                raise AssertionError(f"unexpected request to {request.url}")
+            if request.url.path == "/2.3/questions/12345":
+                return httpx.Response(
+                    200,
+                    json={"items": [{
+                        "title": "Question title",
+                        "body": "<p>Question body.</p>",
+                    }]},
+                    request=request,
+                )
+            if request.url.path == "/2.3/questions/12345/answers":
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "answer_id": 1,
+                            "score": 30,
+                            "body": "<p>Top answer one.</p>",
+                        },
+                        {
+                            "answer_id": 2,
+                            "score": 20,
+                            "body": "<p>Top answer two.</p>",
+                        },
+                        {
+                            "answer_id": 3,
+                            "score": 10,
+                            "body": "<p>Top answer three.</p>",
+                        },
+                    ]},
+                    request=request,
+                )
+            if request.url.path == "/2.3/answers/456":
+                return httpx.Response(
+                    200,
+                    json={"items": [{
+                        "answer_id": 456,
+                        "score": 4,
+                        "body": "<p>Linked answer body.</p>",
+                    }]},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Summarize this Stack Overflow answer.",
+            inputs={"urls": [source_url]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ) as complete,
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [source_url])
+        self.assertEqual(
+            [request.url.path for request in requests],
+            [
+                "/2.3/questions/12345",
+                "/2.3/questions/12345/answers",
+                "/2.3/answers/456",
+            ],
+        )
+        self.assertEqual(
+            requests[-1].url.params["filter"], "withbody")
+        prompt = complete.await_args.args[0]
+        self.assertLess(
+            prompt.index("Linked answer (score 4)"),
+            prompt.index("Answer (score 30)"),
+        )
+        self.assertLess(
+            prompt.index("Linked answer body"),
+            prompt.index("Top answer one"),
+        )
+
+    async def test_stackoverflow_permalink_does_not_duplicate_a_top_answer(self):
+        source_url = (
+            "https://stackoverflow.com/questions/12345/example/2#2")
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host != "api.stackexchange.com":
+                raise AssertionError(f"unexpected request to {request.url}")
+            if request.url.path == "/2.3/questions/12345":
+                return httpx.Response(
+                    200,
+                    json={"items": [{
+                        "title": "Question title",
+                        "body": "<p>Question body.</p>",
+                    }]},
+                    request=request,
+                )
+            if request.url.path == "/2.3/questions/12345/answers":
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "answer_id": 1,
+                            "score": 30,
+                            "body": "<p>Top answer one.</p>",
+                        },
+                        {
+                            "answer_id": 2,
+                            "score": 20,
+                            "body": "<p>Linked top answer body.</p>",
+                        },
+                        {
+                            "answer_id": 3,
+                            "score": 10,
+                            "body": "<p>Top answer three.</p>",
+                        },
+                    ]},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Summarize this Stack Overflow answer.",
+            inputs={"urls": [source_url]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ) as complete,
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], [source_url])
+        self.assertEqual(
+            [request.url.path for request in requests],
+            [
+                "/2.3/questions/12345",
+                "/2.3/questions/12345/answers",
+            ],
+        )
+        prompt = complete.await_args.args[0]
+        self.assertEqual(prompt.count("Linked top answer body"), 1)
+        self.assertEqual(prompt.count("Answer (score 20)"), 1)
+
     async def test_all_search_engines_fail_with_explicit_no_lookup_message(self):
         task = Task(
             capability="research.web",

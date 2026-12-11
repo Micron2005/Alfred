@@ -447,9 +447,13 @@ async def _fetch_page(client: httpx.AsyncClient, url: str) -> str:
     host = (parsed.hostname or "").casefold()
 
     if host == "stackoverflow.com":
-        match = re.match(r"/questions/(\d+)(?:/|$)", parsed.path)
+        match = re.match(
+            r"/questions/(\d+)(?:/[^/]*)?(?:/(\d+))?(?:/|$)",
+            parsed.path,
+        )
         if match:
             question_id = match.group(1)
+            linked_answer_id = match.group(2)
             headers = {"User-Agent": ALFRED_USER_AGENT}
             question_response = await client.get(
                 f"https://api.stackexchange.com/2.3/questions/{question_id}",
@@ -473,13 +477,42 @@ async def _fetch_page(client: httpx.AsyncClient, url: str) -> str:
                 headers=headers,
             )
             answers_response.raise_for_status()
+            answers = answers_response.json().get("items", [])[:3]
+            linked_answer = None
+            if linked_answer_id and not any(
+                str(answer.get("answer_id")) == linked_answer_id
+                for answer in answers
+            ):
+                linked_response = await client.get(
+                    "https://api.stackexchange.com/2.3/answers/"
+                    + linked_answer_id,
+                    params={"site": "stackoverflow", "filter": "withbody"},
+                    headers=headers,
+                )
+                linked_response.raise_for_status()
+                linked_items = linked_response.json().get("items", [])
+                if linked_items:
+                    linked_answer = linked_items[0]
+
             question = questions[0]
             title = html.unescape(question.get("title") or "")
             text = (
                 f"Question: {title}\n"
                 + _visible_text(question.get("body") or "")
             )
-            for answer in answers_response.json().get("items", [])[:3]:
+            if linked_answer:
+                text += (
+                    "\n\nLinked answer "
+                    f"(score {linked_answer.get('score', 0)}):\n"
+                    + _visible_text(linked_answer.get("body") or "")
+                )
+            for answer in answers:
+                if (
+                    linked_answer
+                    and str(answer.get("answer_id"))
+                    == str(linked_answer.get("answer_id"))
+                ):
+                    continue
                 text += (
                     f"\n\nAnswer (score {answer.get('score', 0)}):\n"
                     + _visible_text(answer.get("body") or "")
