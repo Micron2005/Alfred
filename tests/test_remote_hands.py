@@ -76,6 +76,30 @@ class HandsGrantTests(unittest.TestCase):
         self.assertTrue(hands.stopped_since(asked_at))
         self.assertFalse(hands.stopped_since(hands.stopped_at + 1))
 
+    def test_stop_in_the_same_clock_tick_as_the_request_still_counts(self):
+        hands = Hands("zenbook")
+        hands.grant(5)
+        with patch("alfred.core.hands.time.time", return_value=1000.0):
+            asked_at = time.time()
+            hands.stop()
+
+        self.assertEqual(hands.stopped_at, asked_at)
+        self.assertTrue(hands.stopped_since(asked_at))
+        self.assertFalse(hands.driving)
+
+    def test_stop_before_the_request_does_not_refuse_it(self):
+        hands = Hands("zenbook")
+        with patch("alfred.core.hands.time.time", return_value=1000.0):
+            hands.stop()
+
+        self.assertFalse(hands.stopped_since(1000.5))
+
+    def test_never_stopped_refuses_nothing(self):
+        hands = Hands("zenbook")
+
+        self.assertFalse(hands.stopped_since(0.0))
+        self.assertFalse(hands.stopped_since(time.time()))
+
     def test_status_preserves_local_keys_and_lists_per_machine_grants(self):
         hands = Hands("zenbook")
         hands.grant(None, "work")
