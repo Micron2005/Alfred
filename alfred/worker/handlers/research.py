@@ -7,11 +7,13 @@ Alfred never sees the 200 pages. That, not spare CPU, is why the node exists.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import json
 import re
 import urllib.parse
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -37,8 +39,10 @@ USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 WIKIPEDIA_USER_AGENT = (
     "Alfred/0.1 (personal assistant; https://github.com/Micron2005/Alfred)"
 )
+ALFRED_USER_AGENT = WIKIPEDIA_USER_AGENT
 DDG_HTML = "https://html.duckduckgo.com/html/"
 PAGE_CHARS = 12000
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
 _RELEVANCE_STOPWORDS = frozenset({
     "about", "against", "between", "from", "give", "have", "into", "links",
     "look", "main", "more", "most", "over", "show", "some", "that", "their",
@@ -86,10 +90,15 @@ async def _searxng(
 ) -> list[tuple[str, str]]:
     resp = await client.get(base + "/search",
                             params={"q": query, "format": "json", "language": "en"})
-    return [
-        (result["url"], result.get("title") or "")
+    resp.raise_for_status()
+    results = [
+        (result["url"], html.unescape(result.get("title") or ""))
         for result in resp.json().get("results", [])[:6]
+        if isinstance(result, dict) and isinstance(result.get("url"), str)
     ]
+    if not results:
+        raise RuntimeError("SearXNG returned no results")
+    return results
 
 
 def _title(markup: str) -> str:
@@ -100,9 +109,7 @@ def _title(markup: str) -> str:
 async def _duckduckgo(
     client: httpx.AsyncClient, query: str,
 ) -> list[tuple[str, str]]:
-    """No-key fallback when the household has no SearXNG. Scrapes the HTML
-    results page; brittle by nature, so it fails loudly rather than quietly
-    returning nothing."""
+    """Scrape a no-key HTML results page; brittle by nature."""
     resp = await client.get(DDG_HTML, params={"q": query})
     resp.raise_for_status()
     results: list[tuple[str, str]] = []
@@ -178,21 +185,123 @@ async def _bing(client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
     return results
 
 
-def _relevant(results: list[tuple[str, str]], query: str) -> list[str]:
-    terms = {
-        word for word in re.findall(r"[a-z]{4,}", query.lower())
-        if word not in _RELEVANCE_STOPWORDS
-    }
-    if not terms:
-        return [url for url, _ in results]
-    minimum = min(2, len(terms))
-    return [
-        url for url, title in results
-        if sum(term in f"{title} {url}".lower() for term in terms) >= minimum
+async def _hackernews(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
+    resp = await client.get(
+        "https://hn.algolia.com/api/v1/search",
+        params={"query": query},
+        headers={"User-Agent": ALFRED_USER_AGENT},
+    )
+    resp.raise_for_status()
+    results: list[tuple[str, str]] = []
+    for hit in resp.json().get("hits", []):
+        if not isinstance(hit, dict):
+            continue
+        title = hit.get("title") or hit.get("story_title")
+        if not isinstance(title, str) or not title:
+            continue
+        url = hit.get("url")
+        if not isinstance(url, str) or not url:
+            object_id = hit.get("objectID")
+            if not object_id:
+                continue
+            url = "https://news.ycombinator.com/item?id=" + str(object_id)
+        results.append((url, html.unescape(title)))
+        if len(results) == 5:
+            break
+    if not results:
+        raise RuntimeError("Hacker News returned no results")
+    return results
+
+
+async def _stackexchange(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
+    resp = await client.get(
+        "https://api.stackexchange.com/2.3/search/advanced",
+        params={
+            "q": query,
+            "site": "stackoverflow",
+            "pagesize": 5,
+            "order": "desc",
+            "sort": "relevance",
+        },
+        headers={"User-Agent": ALFRED_USER_AGENT},
+    )
+    resp.raise_for_status()
+    results = [
+        (item["link"], html.unescape(item["title"]))
+        for item in resp.json().get("items", [])[:5]
+        if isinstance(item, dict)
+        and isinstance(item.get("link"), str)
+        and isinstance(item.get("title"), str)
     ]
+    if not results:
+        raise RuntimeError("Stack Exchange returned no results")
+    return results
 
 
-async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[str]:
+async def _github(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
+    resp = await client.get(
+        "https://api.github.com/search/repositories",
+        params={"q": query, "per_page": 5},
+        headers={"User-Agent": ALFRED_USER_AGENT},
+    )
+    resp.raise_for_status()
+    results = [
+        (
+            item["html_url"],
+            html.unescape(" ".join(
+                part for part in (
+                    item.get("full_name") or "",
+                    item.get("description") or "",
+                )
+                if part
+            )),
+        )
+        for item in resp.json().get("items", [])[:5]
+        if isinstance(item, dict)
+        and isinstance(item.get("html_url"), str)
+        and isinstance(item.get("full_name"), str)
+    ]
+    if not results:
+        raise RuntimeError("GitHub returned no results")
+    return results
+
+
+async def _arxiv(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
+    resp = await client.get(
+        "https://export.arxiv.org/api/query",
+        params={"search_query": f"all:{query}", "max_results": 5},
+        headers={"User-Agent": ALFRED_USER_AGENT},
+    )
+    resp.raise_for_status()
+    root = ET.fromstring(resp.text)
+    results: list[tuple[str, str]] = []
+    for entry in root.findall(f"{_ATOM_NS}entry"):
+        url = (entry.findtext(f"{_ATOM_NS}id") or "").strip()
+        title = " ".join(
+            (entry.findtext(f"{_ATOM_NS}title") or "").split())
+        if not url or not title:
+            continue
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        results.append((url, html.unescape(title)))
+        if len(results) == 5:
+            break
+    if not results:
+        raise RuntimeError("arXiv returned no results")
+    return results
+
+
+async def _wikipedia(
+    client: httpx.AsyncClient, query: str,
+) -> list[tuple[str, str]]:
     resp = await client.get(
         "https://en.wikipedia.org/w/api.php",
         headers={"User-Agent": WIKIPEDIA_USER_AGENT},
@@ -205,18 +314,223 @@ async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[str]:
         },
     )
     resp.raise_for_status()
-    results = resp.json().get("query", {}).get("search", [])
-    urls = [
-        "https://en.wikipedia.org/wiki/"
-        + urllib.parse.quote(result["title"].replace(" ", "_"))
-        for result in results[:5]
+    results = [
+        (
+            "https://en.wikipedia.org/wiki/"
+            + urllib.parse.quote(result["title"].replace(" ", "_")),
+            html.unescape(result["title"]),
+        )
+        for result in resp.json().get("query", {}).get("search", [])[:5]
         if isinstance(result, dict)
         and isinstance(result.get("title"), str)
         and result["title"]
     ]
-    if not urls:
+    if not results:
         raise RuntimeError("Wikipedia returned no results")
-    return urls
+    return results
+
+
+def _query_terms(query: str) -> set[str]:
+    lowered = query.lower()
+    terms = {
+        word for word in re.findall(r"[a-z]{4,}", query.lower())
+        if word not in _RELEVANCE_STOPWORDS
+    }
+    terms.update(
+        token for token in re.findall(r"[a-z0-9]*\d[a-z0-9]*", lowered)
+        if len(token) >= 3 and token not in _RELEVANCE_STOPWORDS
+    )
+    return terms
+
+
+def _score(title: str, url: str, terms: set[str]) -> int:
+    text = f"{title} {url}".lower()
+    return sum(term in text for term in terms)
+
+
+def _relevant(results: list[tuple[str, str]], query: str) -> list[str]:
+    terms = _query_terms(query)
+    minimum = min(2, len(terms))
+    return [
+        url for url, title in results
+        if _score(title, url, terms) >= minimum
+    ]
+
+
+def _url_key(url: str) -> tuple[str, str, str, str]:
+    parsed = urllib.parse.urlsplit(url)
+    return (
+        parsed.netloc.casefold(),
+        parsed.path.rstrip("/"),
+        parsed.query,
+        parsed.fragment,
+    )
+
+
+def _merge_search_results(
+    sources: list[tuple[str, list[tuple[str, str]]]],
+    query: str,
+) -> tuple[list[str], list[str]]:
+    terms = _query_terms(query)
+    minimum = min(2, len(terms))
+    selected: dict[str, list[tuple[str, str]]] = {}
+    strong_keys: set[tuple[str, str, str, str]] = set()
+
+    for name, results in sources:
+        strong = [
+            result for result in results
+            if _score(result[1], result[0], terms) >= minimum
+        ]
+        for url, _ in strong:
+            strong_keys.add(_url_key(url))
+        selected[name] = strong
+
+    selected_keys = {
+        _url_key(url)
+        for results in selected.values()
+        for url, _ in results
+    }
+    topped_up_keys: set[tuple[str, str, str, str]] = set()
+    if len(strong_keys) < 3:
+        source_order = [name for name, _ in sources]
+        top_up_order = [
+            name for name in ("searxng", "bing", "duckduckgo", "wikipedia")
+            if name in selected
+        ] + [
+            name for name in source_order
+            if name not in {"searxng", "bing", "duckduckgo", "wikipedia"}
+        ]
+        results_by_name = dict(sources)
+        for name in top_up_order:
+            for result in results_by_name[name]:
+                url, title = result
+                key = _url_key(url)
+                if key in selected_keys or _score(title, url, terms) < 1:
+                    continue
+                selected[name].append(result)
+                selected_keys.add(key)
+                topped_up_keys.add(key)
+                if len(strong_keys | topped_up_keys) >= 3:
+                    break
+            if len(strong_keys | topped_up_keys) >= 3:
+                break
+
+    owner_by_key: dict[tuple[str, str, str, str], str] = {}
+    for name, _ in sources:
+        for url, _ in selected[name]:
+            owner_by_key.setdefault(_url_key(url), name)
+
+    merged: list[str] = []
+    owners: list[str] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    index = 0
+    while True:
+        added = False
+        for name, _ in sources:
+            if index >= len(selected[name]):
+                continue
+            url, _ = selected[name][index]
+            key = _url_key(url)
+            if key not in seen:
+                seen.add(key)
+                merged.append(url)
+                owners.append(owner_by_key[key])
+            added = True
+        if not added:
+            break
+        index += 1
+    return merged, owners
+
+
+async def _fetch_page(client: httpx.AsyncClient, url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").casefold()
+
+    if host == "stackoverflow.com":
+        match = re.match(
+            r"/questions/(\d+)(?:/[^/]*)?(?:/(\d+))?(?:/|$)",
+            parsed.path,
+        )
+        if match:
+            question_id = match.group(1)
+            linked_answer_id = match.group(2)
+            headers = {"User-Agent": ALFRED_USER_AGENT}
+            question_response = await client.get(
+                f"https://api.stackexchange.com/2.3/questions/{question_id}",
+                params={"site": "stackoverflow", "filter": "withbody"},
+                headers=headers,
+            )
+            question_response.raise_for_status()
+            questions = question_response.json().get("items", [])
+            if not questions:
+                raise RuntimeError("Stack Exchange had no such question")
+
+            answers_response = await client.get(
+                f"https://api.stackexchange.com/2.3/questions/{question_id}/answers",
+                params={
+                    "site": "stackoverflow",
+                    "order": "desc",
+                    "sort": "votes",
+                    "pagesize": 3,
+                    "filter": "withbody",
+                },
+                headers=headers,
+            )
+            answers_response.raise_for_status()
+            answers = answers_response.json().get("items", [])[:3]
+            linked_answer = None
+            if linked_answer_id and not any(
+                str(answer.get("answer_id")) == linked_answer_id
+                for answer in answers
+            ):
+                linked_response = await client.get(
+                    "https://api.stackexchange.com/2.3/answers/"
+                    + linked_answer_id,
+                    params={"site": "stackoverflow", "filter": "withbody"},
+                    headers=headers,
+                )
+                linked_response.raise_for_status()
+                linked_items = linked_response.json().get("items", [])
+                if linked_items:
+                    linked_answer = linked_items[0]
+
+            question = questions[0]
+            title = html.unescape(question.get("title") or "")
+            question_body = _visible_text(question.get("body") or "")
+            question_limit = PAGE_CHARS // 4
+            if len(question_body) > question_limit:
+                question_body = question_body[:question_limit] + "…"
+            text = f"Question: {title}\n{question_body}"
+            if linked_answer:
+                text += (
+                    "\n\nLinked answer "
+                    f"(score {linked_answer.get('score', 0)}):\n"
+                    + _visible_text(linked_answer.get("body") or "")
+                )
+            for answer in answers:
+                if (
+                    linked_answer
+                    and str(answer.get("answer_id"))
+                    == str(linked_answer.get("answer_id"))
+                ):
+                    continue
+                text += (
+                    f"\n\nAnswer (score {answer.get('score', 0)}):\n"
+                    + _visible_text(answer.get("body") or "")
+                )
+            return text
+
+    headers = (
+        {"User-Agent": ALFRED_USER_AGENT}
+        if host == "wikipedia.org" or host.endswith(".wikipedia.org")
+        else None
+    )
+    response = await client.get(url, headers=headers)
+    if response.status_code >= 400:
+        raise RuntimeError(f"HTTP {response.status_code}")
+    if "html" in response.headers.get("content-type", "html"):
+        return _visible_text(response.text)
+    return response.text
 
 
 @handler("research.document")
@@ -286,45 +600,38 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
         # Self-hosted SearXNG on the Pi: no API key, no rate limit, no quota
         # to run out of in the middle of a long research task.
         #   docker run -d -p 8888:8080 searxng/searxng
-        # Without one, DuckDuckGo's HTML page is the no-key fallback.
+        # Search all available sources and merge their results.
         query = str(task.inputs.get("query") or task.prompt)
         search_url = cfg.get("research", {}).get("searxng_url")
         async with httpx.AsyncClient(timeout=20, headers={"User-Agent": USER_AGENT},
                                      follow_redirects=True) as client:
+            searches = []
             if search_url:
-                try:
-                    results = await _searxng(client, search_url, query)
-                    urls = _relevant(results, query)
-                    if not urls:
-                        raise RuntimeError("SearXNG returned no relevant results")
-                    engine = "searxng"
-                except Exception as exc:
-                    errors.append(f"searxng: {exc}")
-            if not urls:
-                try:
-                    results = await _duckduckgo(client, query)
-                    urls = _relevant(results, query)
-                    if not urls:
-                        raise RuntimeError(
-                            "DuckDuckGo returned no relevant results")
-                    engine = "duckduckgo"
-                except Exception as exc:
-                    errors.append(f"duckduckgo: {exc}")
-            if not urls:
-                try:
-                    results = await _bing(client, query)
-                    urls = _relevant(results, query)
-                    if not urls:
-                        raise RuntimeError("Bing returned no relevant results")
-                    engine = "bing"
-                except Exception as exc:
-                    errors.append(f"bing: {exc}")
-            if not urls:
-                try:
-                    urls = await _wikipedia(client, query)
-                    engine = "wikipedia"
-                except Exception as exc:
-                    errors.append(f"wikipedia: {exc}")
+                searches.append(
+                    ("searxng", _searxng(client, search_url, query)))
+            searches.extend([
+                ("bing", _bing(client, query)),
+                ("duckduckgo", _duckduckgo(client, query)),
+                ("wikipedia", _wikipedia(client, query)),
+                ("stackexchange", _stackexchange(client, query)),
+                ("hackernews", _hackernews(client, query)),
+                ("github", _github(client, query)),
+                ("arxiv", _arxiv(client, query)),
+            ])
+            outcomes = await asyncio.gather(
+                *(search for _, search in searches),
+                return_exceptions=True,
+            )
+            source_results = []
+            for (name, _), outcome in zip(searches, outcomes):
+                if isinstance(outcome, BaseException):
+                    errors.append(f"{name}: {outcome}")
+                else:
+                    source_results.append((name, outcome))
+            urls, owners = _merge_search_results(source_results, query)
+            contributing = set(owners[:8])
+            engine = "+".join(
+                name for name, _ in source_results if name in contributing)
         if not urls:
             return fail(
                 task,
@@ -339,14 +646,7 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
                                  headers={"User-Agent": USER_AGENT}) as client:
         for url in urls[:8]:
             try:
-                resp = await client.get(url)
-                if resp.status_code >= 400:
-                    error = f"[{url}] fetch failed: HTTP {resp.status_code}"
-                    pages.append(error)
-                    fetch_errors.append(error)
-                    continue
-                text = _visible_text(resp.text) if "html" in resp.headers.get(
-                    "content-type", "html") else resp.text
+                text = await _fetch_page(client, url)
                 pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")
                 fetched.append(url)
             except Exception as exc:

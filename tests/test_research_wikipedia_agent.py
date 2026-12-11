@@ -23,11 +23,14 @@ class WikipediaUserAgentTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.MockTransport(respond),
             headers={"User-Agent": research.USER_AGENT},
         ) as client:
-            urls = await research._wikipedia(client, "RX 5700 XT")
+            results = await research._wikipedia(client, "RX 5700 XT")
 
         self.assertEqual(
-            urls,
-            ["https://en.wikipedia.org/wiki/Radeon_RX_5000_series"],
+            results,
+            [(
+                "https://en.wikipedia.org/wiki/Radeon_RX_5000_series",
+                "Radeon RX 5000 series",
+            )],
         )
 
 
