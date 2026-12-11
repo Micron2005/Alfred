@@ -464,6 +464,148 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             {"searx.example", "example.com"},
         )
 
+    async def test_failed_searxng_queries_bing_before_fetching(self):
+        stack_urls = [
+            f"https://example.com/stack-{index}" for index in range(3)
+        ]
+        github_urls = [
+            f"https://example.com/github-{index}" for index in range(3)
+        ]
+        bing_url = "https://example.com/bing-result"
+        bing_html = (
+            f'<h2><a href="{bing_url}">'
+            "Python asyncio gather exceptions</a></h2>"
+        )
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            host = request.url.host
+            if host == "searx.example":
+                raise httpx.ConnectError("getaddrinfo failed", request=request)
+            if host == "www.bing.com":
+                return httpx.Response(200, text=bing_html, request=request)
+            if host == "api.stackexchange.com":
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "link": url,
+                            "title": f"Python asyncio gather exceptions {index}",
+                        }
+                        for index, url in enumerate(stack_urls)
+                    ]},
+                    request=request,
+                )
+            if host == "api.github.com":
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "html_url": url,
+                            "full_name": f"example/python-asyncio-{index}",
+                            "description": "Python asyncio gather exceptions",
+                        }
+                        for index, url in enumerate(github_urls)
+                    ]},
+                    request=request,
+                )
+            if host == "example.com":
+                return httpx.Response(
+                    200,
+                    text="<html><body>Python asyncio source.</body></html>",
+                    headers={"content-type": "text/html"},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Find Python asyncio gather exceptions.",
+            inputs={"query": "python asyncio gather exceptions"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task,
+                    {
+                        "core": {"artifact_dir": directory},
+                        "research": {"searxng_url": "https://searx.example"},
+                    },
+                )
+
+        hosts = [request.url.host for request in requests]
+        self.assertTrue(result.ok)
+        self.assertIn(bing_url, result.data["fetched"])
+        self.assertIn("bing", result.data["engine"].split("+"))
+        self.assertTrue(any(
+            error.startswith("searxng:") for error in result.data["errors"]))
+        bing_search_index = hosts.index("www.bing.com")
+        first_page_index = hosts.index("example.com")
+        self.assertLess(bing_search_index, first_page_index)
+
+    async def test_successful_searxng_results_skip_bing(self):
+        targets = [
+            f"https://example.com/sky-{index}" for index in range(3)
+        ]
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.host == "searx.example":
+                return httpx.Response(
+                    200,
+                    json={"results": [
+                        {
+                            "url": url,
+                            "title": f"Why the sky is blue {index}",
+                        }
+                        for index, url in enumerate(targets)
+                    ]},
+                    request=request,
+                )
+            if request.url.host == "example.com":
+                return httpx.Response(
+                    200,
+                    text="<html><body>Sky appears blue.</body></html>",
+                    headers={"content-type": "text/html"},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Why is the sky blue?",
+            inputs={"query": "why is the sky blue"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task,
+                    {
+                        "core": {"artifact_dir": directory},
+                        "research": {"searxng_url": "https://searx.example"},
+                    },
+                )
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["fetched"], targets)
+        self.assertEqual(result.data["engine"], "searxng")
+        self.assertNotIn(
+            "www.bing.com", {request.url.host for request in requests})
+
     async def test_bing_decodes_wrapped_result_urls(self):
         target = "https://en.wikipedia.org/wiki/Capital_punishment"
         href = self.wrapped_bing_href(target)

@@ -706,6 +706,12 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
                             source_results.append((name, outcome))
 
                 await gather_sources(first_round)
+                if "searxng" in first_round and not any(
+                    name == "searxng" and results
+                    for name, results in source_results
+                ):
+                    await gather_sources(["bing"])
+                    fallback = [name for name in fallback if name != "bing"]
                 urls, owners = _merge_search_results(source_results, query)
                 await fetch_new()
                 for name in fallback:
