@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import tempfile
 import unittest
@@ -32,63 +31,55 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         return patch.object(
             research.httpx, "AsyncClient", side_effect=make_client)
 
-    async def test_search_sources_run_concurrently_and_bot_check_keeps_bing(self):
-        target = "https://example.com/penalty"
-        search_hosts = {
-            "www.bing.com",
-            "html.duckduckgo.com",
-            "en.wikipedia.org",
-            "api.stackexchange.com",
-            "hn.algolia.com",
-            "api.github.com",
-            "export.arxiv.org",
-        }
-        all_searches = asyncio.Event()
-        timed_out = False
-        arrived = set()
+    def test_pick_sources_selects_general_and_topic_sources(self):
+        self.assertEqual(
+            research._pick_sources("why is the sky blue", False),
+            (
+                ["bing"],
+                ["wikipedia", "duckduckgo", "stackexchange", "github",
+                 "arxiv", "hackernews"],
+            ),
+        )
+        self.assertEqual(
+            research._pick_sources("python asyncio gather exceptions", False),
+            (
+                ["bing", "stackexchange", "github"],
+                ["wikipedia", "duckduckgo", "arxiv", "hackernews"],
+            ),
+        )
+        first_round, _ = research._pick_sources(
+            "quantum error correction paper", False)
+        self.assertIn("arxiv", first_round)
+        self.assertEqual(
+            research._pick_sources("why is the sky blue", True),
+            (
+                ["searxng"],
+                ["bing", "wikipedia", "duckduckgo", "stackexchange", "github",
+                 "arxiv", "hackernews"],
+            ),
+        )
+        first_round, fallback = research._pick_sources(
+            "Hacker News startup launch hn", False)
+        self.assertIn("hackernews", first_round)
+        self.assertNotIn("hackernews", fallback)
+
+    async def test_bing_sufficient_results_skip_fallback_sources(self):
+        targets = [
+            "https://example.com/penalty-one",
+            "https://example.com/penalty-two",
+            "https://example.com/penalty-three",
+        ]
+        bing_html = "".join(
+            f'<h2><a href="{url}">Death penalty arguments {index}</a></h2>'
+            for index, url in enumerate(targets)
+        )
         requests = []
 
-        async def respond(request):
-            nonlocal timed_out
+        def respond(request):
             requests.append(request)
-            host = request.url.host
-            if host in search_hosts:
-                arrived.add(host)
-                if arrived == search_hosts:
-                    all_searches.set()
-                try:
-                    await asyncio.wait_for(all_searches.wait(), timeout=0.5)
-                except asyncio.TimeoutError:
-                    timed_out = True
-            if host == "html.duckduckgo.com":
-                return httpx.Response(
-                    202, text='<div class="anomaly-modal">Anomaly</div>',
-                    request=request,
-                )
-            if host == "www.bing.com":
-                return httpx.Response(
-                    200,
-                    text=f'<h2><a href="{target}">Death penalty arguments</a></h2>',
-                    request=request,
-                )
-            if host == "en.wikipedia.org":
-                return httpx.Response(
-                    200, json={"query": {"search": []}}, request=request)
-            if host == "api.stackexchange.com":
-                return httpx.Response(200, json={"items": []}, request=request)
-            if host == "hn.algolia.com":
-                return httpx.Response(200, json={"hits": []}, request=request)
-            if host == "api.github.com":
-                return httpx.Response(200, json={"items": []}, request=request)
-            if host == "export.arxiv.org":
-                return httpx.Response(
-                    200,
-                    text=(
-                        '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
-                    ),
-                    request=request,
-                )
-            if host == "example.com":
+            if request.url.host == "www.bing.com":
+                return httpx.Response(200, text=bing_html, request=request)
+            if request.url.host == "example.com":
                 return httpx.Response(
                     200,
                     text="<html><body>Source text.</body></html>",
@@ -97,12 +88,12 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
                 )
             raise AssertionError(f"unexpected request to {request.url}")
 
+        task = Task(
+            capability="research.web",
+            prompt="Find arguments for and against the death penalty.",
+            inputs={"query": "death penalty arguments"},
+        )
         with tempfile.TemporaryDirectory() as directory:
-            task = Task(
-                capability="research.web",
-                prompt="Find arguments for and against the death penalty.",
-                inputs={"query": "death penalty arguments"},
-            )
             with (
                 self.mock_client_factory(respond),
                 patch.object(
@@ -115,25 +106,85 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.ok)
         self.assertEqual(result.data["engine"], "bing")
-        self.assertEqual(result.data["fetched"], [target])
-        self.assertTrue(any("bot check" in error for error in result.data["errors"]))
-        self.assertEqual(arrived, search_hosts)
-        self.assertFalse(timed_out)
+        self.assertEqual(result.data["fetched"], targets)
         self.assertEqual(
             {request.url.host for request in requests},
-            search_hosts | {"example.com"},
+            {"www.bing.com", "example.com"},
         )
-        for request in requests:
-            if request.url.host in {
-                "api.stackexchange.com", "hn.algolia.com", "api.github.com",
-                "export.arxiv.org",
-            }:
-                self.assertEqual(
-                    request.headers["User-Agent"], research.ALFRED_USER_AGENT)
-            elif request.url.host == "en.wikipedia.org" and request.url.path == "/w/api.php":
-                self.assertEqual(
-                    request.headers["User-Agent"], research.WIKIPEDIA_USER_AGENT)
         complete.assert_awaited_once()
+
+    async def test_wikipedia_is_next_fallback_and_stops_when_sufficient(self):
+        bing_url = "https://example.com/penalty"
+        wiki_urls = [
+            "https://en.wikipedia.org/wiki/Death_penalty_history",
+            "https://en.wikipedia.org/wiki/Death_penalty_debate",
+        ]
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            host = request.url.host
+            if host == "www.bing.com":
+                return httpx.Response(
+                    200,
+                    text=(
+                        f'<h2><a href="{bing_url}">'
+                        "Death penalty arguments</a></h2>"
+                    ),
+                    request=request,
+                )
+            if host == "en.wikipedia.org" and request.url.path == "/w/api.php":
+                return httpx.Response(
+                    200,
+                    json={"query": {"search": [
+                        {"title": "Death penalty history"},
+                        {"title": "Death penalty debate"},
+                    ]}},
+                    request=request,
+                )
+            if host in {"example.com", "en.wikipedia.org"}:
+                return httpx.Response(
+                    200,
+                    text="<html><body>Source text.</body></html>",
+                    headers={"content-type": "text/html"},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Find death penalty arguments.",
+            inputs={"query": "death penalty arguments"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            result.data["fetched"], [bing_url, *wiki_urls])
+        self.assertEqual(result.data["engine"], "bing+wikipedia")
+        self.assertEqual(requests[0].url.host, "www.bing.com")
+        self.assertEqual(requests[1].url.host, "en.wikipedia.org")
+        self.assertNotIn(
+            "html.duckduckgo.com", {request.url.host for request in requests})
+        self.assertNotIn(
+            "api.stackexchange.com",
+            {request.url.host for request in requests},
+        )
+        self.assertNotIn(
+            "api.github.com", {request.url.host for request in requests})
+        self.assertNotIn(
+            "export.arxiv.org", {request.url.host for request in requests})
+        self.assertNotIn(
+            "hn.algolia.com", {request.url.host for request in requests})
 
     async def test_duckduckgo_returns_titles_with_urls(self):
         async with httpx.AsyncClient(transport=httpx.MockTransport(
@@ -179,7 +230,11 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_searxng_titles_are_used_for_relevance(self):
-        target = "https://example.com/article"
+        targets = [
+            "https://example.com/article-one",
+            "https://example.com/article-two",
+            "https://example.com/article-three",
+        ]
         requests = []
 
         def respond(request):
@@ -187,10 +242,13 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             if request.url.host == "searx.example":
                 return httpx.Response(
                     200,
-                    json={"results": [{
-                        "url": target,
-                        "title": "Death penalty arguments",
-                    }]},
+                    json={"results": [
+                        {
+                            "url": url,
+                            "title": f"Death penalty arguments {index}",
+                        }
+                        for index, url in enumerate(targets)
+                    ]},
                     request=request,
                 )
             if request.url.host == "example.com":
@@ -225,15 +283,10 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.ok)
         self.assertEqual(result.data["engine"], "searxng")
-        self.assertEqual(result.data["fetched"], [target])
+        self.assertEqual(result.data["fetched"], targets)
         self.assertEqual(
             {request.url.host for request in requests},
-            {
-                "searx.example", "www.bing.com", "html.duckduckgo.com",
-                "en.wikipedia.org", "api.stackexchange.com",
-                "hn.algolia.com", "api.github.com", "export.arxiv.org",
-                "example.com",
-            },
+            {"searx.example", "example.com"},
         )
 
     async def test_bing_decodes_wrapped_result_urls(self):
@@ -345,6 +398,8 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         query = "main arguments for and against the death penalty"
         wikipedia_urls = [
             "https://en.wikipedia.org/wiki/Death_penalty",
+            "https://en.wikipedia.org/wiki/Death_penalty_history",
+            "https://en.wikipedia.org/wiki/Death_penalty_debate",
         ]
         bing_html = (
             '<h2><a href="https://example.com/main-library">'
@@ -367,6 +422,8 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
                         200,
                         json={"query": {"search": [
                             {"title": "Death penalty"},
+                            {"title": "Death penalty history"},
+                            {"title": "Death penalty debate"},
                             {"title": "Radeon 400 series"},
                         ]}},
                         request=request,
@@ -555,54 +612,75 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             "https://example.com/stack-4",
             "https://example.com/stack-5",
         ]
-        wiki_titles = [
-            "Death penalty",
-            "Death penalty history",
-            "Death penalty law",
-            "Death penalty debate",
-            "Death penalty ethics",
+        github_urls = [
+            f"https://github.com/example/repo-{index}" for index in range(5)
         ]
+        arxiv_urls = [
+            f"https://arxiv.org/abs/1234.{index:04d}" for index in range(5)
+        ]
+        hn_urls = [
+            f"https://news.ycombinator.com/item?id={index}" for index in range(5)
+        ]
+        title = "Python research paper startup result"
         bing_html = "".join(
-            f'<h2><a href="{url}">Death penalty result {index}</a></h2>'
+            f'<h2><a href="{url}">{title} {index}</a></h2>'
             for index, url in enumerate(bing_urls)
         )
         requests = []
+        atom_feed = (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            + "".join(
+                f"<entry><id>http://arxiv.org/abs/1234.{index:04d}</id>"
+                f"<title>{title} arxiv {index}</title></entry>"
+                for index in range(5)
+            )
+            + "</feed>"
+        )
 
         def respond(request):
             requests.append(request)
             host = request.url.host
             if host == "www.bing.com":
                 return httpx.Response(200, text=bing_html, request=request)
-            if host == "html.duckduckgo.com":
-                return httpx.Response(202, text="Anomaly", request=request)
-            if host == "en.wikipedia.org" and request.url.path == "/w/api.php":
-                return httpx.Response(
-                    200,
-                    json={"query": {"search": [
-                        {"title": title} for title in wiki_titles
-                    ]}},
-                    request=request,
-                )
             if host == "api.stackexchange.com":
                 return httpx.Response(
                     200,
                     json={"items": [
-                        {
-                            "link": url,
-                            "title": f"Death penalty Stack Exchange {index}",
-                        }
+                        {"link": url, "title": f"{title} stack {index}"}
                         for index, url in enumerate(stack_urls)
                     ]},
                     request=request,
                 )
-            if host == "hn.algolia.com":
-                return httpx.Response(200, json={"hits": []}, request=request)
             if host == "api.github.com":
-                return httpx.Response(200, json={"items": []}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"items": [
+                        {
+                            "html_url": url,
+                            "full_name": f"example/repo-{index}",
+                            "description": f"{title} github",
+                        }
+                        for index, url in enumerate(github_urls)
+                    ]},
+                    request=request,
+                )
             if host == "export.arxiv.org":
                 return httpx.Response(
                     200,
-                    text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+                    text=atom_feed,
+                    request=request,
+                )
+            if host == "hn.algolia.com":
+                return httpx.Response(
+                    200,
+                    json={"hits": [
+                        {
+                            "url": url,
+                            "title": f"{title} hacker news {index}",
+                            "objectID": str(index),
+                        }
+                        for index, url in enumerate(hn_urls)
+                    ]},
                     request=request,
                 )
             return httpx.Response(
@@ -614,8 +692,8 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
 
         task = Task(
             capability="research.web",
-            prompt="Find death penalty policy.",
-            inputs={"query": "death penalty policy"},
+            prompt="Find a Python research paper startup.",
+            inputs={"query": "python research paper startup"},
         )
         with tempfile.TemporaryDirectory() as directory:
             with (
@@ -629,18 +707,21 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
                     task, {"core": {"artifact_dir": directory}})
 
         self.assertTrue(result.ok)
-        self.assertEqual(
-            result.data["fetched"][:5],
-            [
-                bing_urls[0],
-                "https://en.wikipedia.org/wiki/Death_penalty",
-                bing_urls[1],
-                "https://en.wikipedia.org/wiki/Death_penalty_history",
-                stack_urls[1],
-            ],
-        )
+        self.assertEqual(result.data["fetched"], [
+            bing_urls[0],
+            github_urls[0],
+            arxiv_urls[0],
+            hn_urls[0],
+            bing_urls[1],
+            stack_urls[1],
+            github_urls[1],
+            arxiv_urls[1],
+        ])
         self.assertEqual(len(result.data["fetched"]), 8)
-        self.assertEqual(result.data["engine"], "bing+wikipedia+stackexchange")
+        self.assertEqual(
+            result.data["engine"],
+            "bing+stackexchange+github+arxiv+hackernews",
+        )
         self.assertEqual(
             sum(request.url.path.rstrip("/") == "/shared"
                 for request in requests),
@@ -707,32 +788,49 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.data["fetched"], targets)
         self.assertEqual(result.data["engine"], "bing")
 
-    async def test_one_search_source_failure_keeps_other_results(self):
-        target = "https://example.com/death-penalty"
+    async def test_first_round_failure_is_recorded_when_fallback_succeeds(self):
+        bing_url = "https://example.com/python-bing"
+        github_url = "https://example.com/python-github"
+        wiki_url = "https://en.wikipedia.org/wiki/Python_asyncio_gather"
+        requests = []
 
         def respond(request):
+            requests.append(request)
             host = request.url.host
             if host == "www.bing.com":
                 return httpx.Response(
                     200,
-                    text=f'<h2><a href="{target}">Death penalty facts</a></h2>',
+                    text=(
+                        f'<h2><a href="{bing_url}">'
+                        "Python asyncio gather example</a></h2>"
+                    ),
                     request=request,
                 )
-            if host == "api.github.com":
-                return httpx.Response(503, request=request)
-            if host == "html.duckduckgo.com":
-                return httpx.Response(202, text="Anomaly", request=request)
-            if host == "en.wikipedia.org":
-                return httpx.Response(
-                    200, json={"query": {"search": []}}, request=request)
             if host == "api.stackexchange.com":
-                return httpx.Response(200, json={"items": []}, request=request)
-            if host == "hn.algolia.com":
-                return httpx.Response(200, json={"hits": []}, request=request)
-            if host == "export.arxiv.org":
+                return httpx.Response(503, request=request)
+            if host == "api.github.com":
                 return httpx.Response(
                     200,
-                    text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+                    json={"items": [{
+                        "html_url": github_url,
+                        "full_name": "example/python",
+                        "description": "Python asyncio gather example",
+                    }]},
+                    request=request,
+                )
+            if host == "en.wikipedia.org" and request.url.path == "/w/api.php":
+                return httpx.Response(
+                    200,
+                    json={"query": {"search": [
+                        {"title": "Python asyncio gather"},
+                    ]}},
+                    request=request,
+                )
+            if host in {"example.com", "en.wikipedia.org"}:
+                return httpx.Response(
+                    200,
+                    text="<html><body>Python asyncio source.</body></html>",
+                    headers={"content-type": "text/html"},
                     request=request,
                 )
             return httpx.Response(
@@ -744,8 +842,8 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
 
         task = Task(
             capability="research.web",
-            prompt="Find death penalty facts.",
-            inputs={"query": "death penalty facts"},
+            prompt="Find a Python asyncio gather example.",
+            inputs={"query": "python asyncio gather exceptions"},
         )
         with tempfile.TemporaryDirectory() as directory:
             with (
@@ -759,8 +857,26 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
                     task, {"core": {"artifact_dir": directory}})
 
         self.assertTrue(result.ok)
-        self.assertEqual(result.data["fetched"], [target])
-        self.assertTrue(any(error.startswith("github:") for error in result.data["errors"]))
+        self.assertEqual(
+            result.data["fetched"], [bing_url, github_url, wiki_url])
+        self.assertEqual(result.data["engine"], "bing+github+wikipedia")
+        self.assertEqual(len(result.data["errors"]), 1)
+        self.assertTrue(result.data["errors"][0].startswith("stackexchange:"))
+        wiki_search_index = next(
+            index for index, request in enumerate(requests)
+            if request.url.host == "en.wikipedia.org"
+            and request.url.path == "/w/api.php"
+        )
+        self.assertEqual(
+            {request.url.host for request in requests[:wiki_search_index]},
+            {"www.bing.com", "api.stackexchange.com", "api.github.com"},
+        )
+        self.assertNotIn(
+            "html.duckduckgo.com", {request.url.host for request in requests})
+        self.assertNotIn(
+            "export.arxiv.org", {request.url.host for request in requests})
+        self.assertNotIn(
+            "hn.algolia.com", {request.url.host for request in requests})
 
     async def test_page_fetch_uses_alfred_agent_for_wikipedia_only(self):
         requests = []

@@ -51,6 +51,31 @@ _RELEVANCE_STOPWORDS = frozenset({
 })
 
 
+def _topic_pattern(topics: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(topic) for topic in topics)
+        + r")(?!\w)",
+        re.IGNORECASE,
+    )
+
+
+_CODE_TOPIC_RE = _topic_pattern((
+    "python", "javascript", "typescript", "java", "rust", "golang",
+    "c++", "c#", "sql", "html", "css", "bash", "powershell", "error",
+    "exception", "traceback", "stack trace", "api", "library", "function",
+    "compile", "compiler", "bug", "npm", "pip", "git", "github", "regex",
+    "asyncio", "docker", "linux",
+))
+_SCIENCE_TOPIC_RE = _topic_pattern((
+    "paper", "papers", "study", "studies", "arxiv", "physics", "quantum",
+    "neural", "machine learning", "deep learning", "theorem", "algorithm",
+    "research paper",
+))
+_TECH_NEWS_TOPIC_RE = _topic_pattern((
+    "hacker news", "startup", "startups", "tech news", "launch hn", "show hn",
+))
+
+
 class _Text(HTMLParser):
     """Visible text only. Raw HTML is mostly markup and script; feeding it
     to the model spends the context budget on angle brackets."""
@@ -343,6 +368,25 @@ def _query_terms(query: str) -> set[str]:
     return terms
 
 
+def _pick_sources(query: str, has_searxng: bool) -> tuple[list[str], list[str]]:
+    general = "searxng" if has_searxng else "bing"
+    first_round = [general]
+    if _CODE_TOPIC_RE.search(query):
+        first_round.extend(["stackexchange", "github"])
+    if _SCIENCE_TOPIC_RE.search(query):
+        first_round.append("arxiv")
+    if _TECH_NEWS_TOPIC_RE.search(query):
+        first_round.append("hackernews")
+
+    fallback_order = (
+        (["bing"] if has_searxng else [])
+        + ["wikipedia", "duckduckgo", "stackexchange", "github", "arxiv",
+           "hackernews"]
+    )
+    fallback = [name for name in fallback_order if name not in first_round]
+    return first_round, fallback
+
+
 def _score(title: str, url: str, terms: set[str]) -> int:
     text = f"{title} {url}".lower()
     return sum(term in text for term in terms)
@@ -600,35 +644,46 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
         # Self-hosted SearXNG on the Pi: no API key, no rate limit, no quota
         # to run out of in the middle of a long research task.
         #   docker run -d -p 8888:8080 searxng/searxng
-        # Search all available sources and merge their results.
+        # Search topic-matched sources first, then fill gaps one source at a time.
         query = str(task.inputs.get("query") or task.prompt)
         search_url = cfg.get("research", {}).get("searxng_url")
         async with httpx.AsyncClient(timeout=20, headers={"User-Agent": USER_AGENT},
                                      follow_redirects=True) as client:
-            searches = []
-            if search_url:
-                searches.append(
-                    ("searxng", _searxng(client, search_url, query)))
-            searches.extend([
-                ("bing", _bing(client, query)),
-                ("duckduckgo", _duckduckgo(client, query)),
-                ("wikipedia", _wikipedia(client, query)),
-                ("stackexchange", _stackexchange(client, query)),
-                ("hackernews", _hackernews(client, query)),
-                ("github", _github(client, query)),
-                ("arxiv", _arxiv(client, query)),
-            ])
-            outcomes = await asyncio.gather(
-                *(search for _, search in searches),
-                return_exceptions=True,
-            )
-            source_results = []
-            for (name, _), outcome in zip(searches, outcomes):
-                if isinstance(outcome, BaseException):
-                    errors.append(f"{name}: {outcome}")
-                else:
-                    source_results.append((name, outcome))
+            first_round, fallback = _pick_sources(query, bool(search_url))
+            searchers = {
+                "bing": _bing,
+                "duckduckgo": _duckduckgo,
+                "wikipedia": _wikipedia,
+                "stackexchange": _stackexchange,
+                "hackernews": _hackernews,
+                "github": _github,
+                "arxiv": _arxiv,
+            }
+            source_results: list[tuple[str, list[tuple[str, str]]]] = []
+
+            async def search_source(name: str) -> list[tuple[str, str]]:
+                if name == "searxng":
+                    return await _searxng(client, search_url or "", query)
+                return await searchers[name](client, query)
+
+            async def gather_sources(names: list[str]) -> None:
+                outcomes = await asyncio.gather(
+                    *(search_source(name) for name in names),
+                    return_exceptions=True,
+                )
+                for name, outcome in zip(names, outcomes):
+                    if isinstance(outcome, BaseException):
+                        errors.append(f"{name}: {outcome}")
+                    else:
+                        source_results.append((name, outcome))
+
+            await gather_sources(first_round)
             urls, owners = _merge_search_results(source_results, query)
+            for name in fallback:
+                if len(urls) >= 3:
+                    break
+                await gather_sources([name])
+                urls, owners = _merge_search_results(source_results, query)
             contributing = set(owners[:8])
             engine = "+".join(
                 name for name, _ in source_results if name in contributing)
