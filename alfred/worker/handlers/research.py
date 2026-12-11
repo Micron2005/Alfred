@@ -643,16 +643,17 @@ async def research_web(task: Task, cfg: dict) -> TaskResult:
     pages: list[str] = []
     fetched: list[str] = []
     fetch_errors: list[str] = []
-    attempted: set[str] = set()
+    attempted: set[tuple[str, str, str, str]] = set()
     async with httpx.AsyncClient(timeout=30, follow_redirects=True,
                                  headers={"User-Agent": USER_AGENT}) as fetch_client:
         async def fetch_new() -> None:
             for url in urls[:8]:
-                if url in attempted:
+                url_key = _url_key(url)
+                if url_key in attempted:
                     continue
                 if len(attempted) >= 8:
                     break
-                attempted.add(url)
+                attempted.add(url_key)
                 try:
                     text = await _fetch_page(fetch_client, url)
                     pages.append(f"[{url}]\n{text[:PAGE_CHARS]}")

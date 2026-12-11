@@ -200,6 +200,86 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             for request in requests
         ))
 
+    async def test_fallback_deduplicates_equivalent_urls_and_continues(self):
+        bing_shared = "https://example.com/shared/"
+        bing_second = "https://example.com/bing-second"
+        wiki_variant = "http://example.com/shared"
+        wiki_new = "https://example.com/wiki-new"
+        ddg_new = "https://example.com/ddg-new"
+        bing_html = (
+            f'<h2><a href="{bing_shared}">Death</a></h2>'
+            f'<h2><a href="{bing_second}">'
+            "Death penalty arguments</a></h2>"
+        )
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            host = request.url.host
+            if host == "www.bing.com":
+                return httpx.Response(200, text=bing_html, request=request)
+            if host == "html.duckduckgo.com":
+                return httpx.Response(
+                    200,
+                    text=(
+                        f'<a class="result__a" href="{ddg_new}">'
+                        "Death penalty debate</a>"
+                    ),
+                    request=request,
+                )
+            if host == "example.com" and request.url.path == "/wiki-new":
+                return httpx.Response(503, request=request)
+            if host == "example.com":
+                return httpx.Response(
+                    200,
+                    text="<html><body>Readable source.</body></html>",
+                    headers={"content-type": "text/html"},
+                    request=request,
+                )
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        task = Task(
+            capability="research.web",
+            prompt="Find death penalty arguments.",
+            inputs={"query": "death penalty arguments"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                self.mock_client_factory(respond),
+                patch.object(
+                    research, "_wikipedia", new_callable=AsyncMock,
+                    return_value=[
+                        (wiki_variant, "Death penalty history"),
+                        (wiki_new, "Death penalty guide"),
+                    ],
+                ) as wikipedia_search,
+                patch.object(
+                    research.llm, "complete", new_callable=AsyncMock,
+                    return_value="Findings.",
+                ),
+            ):
+                result = await research.research_web(
+                    task, {"core": {"artifact_dir": directory}})
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            result.data["fetched"], [bing_second, bing_shared, ddg_new])
+        fetched_keys = [
+            research._url_key(url) for url in result.data["fetched"]
+        ]
+        self.assertEqual(len(set(fetched_keys)), len(fetched_keys))
+        self.assertEqual(
+            sum(
+                request.url.host == "example.com"
+                and request.url.path.rstrip("/") == "/shared"
+                for request in requests
+            ),
+            1,
+        )
+        self.assertTrue(any(
+            request.url.host == "html.duckduckgo.com" for request in requests))
+        wikipedia_search.assert_awaited_once()
+
     async def test_wikipedia_is_next_fallback_and_stops_when_sufficient(self):
         bing_url = "https://example.com/penalty"
         wiki_urls = [
