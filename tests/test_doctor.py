@@ -227,3 +227,27 @@ class DoctorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplOllamaDownTests(unittest.TestCase):
+    """The terminal REPL says why the model can't answer instead of crashing."""
+
+    def test_model_unavailable_becomes_a_plain_reply(self):
+        import run_core
+
+        class DownAlfred:
+            async def converse(self, message, project_id=None):
+                raise llm.ModelUnavailable("Ollama isn't answering at http://[::1]:11999")
+
+        reply = asyncio.run(run_core.reply_to(DownAlfred(), "are you up?", None))
+        self.assertIn("I can't answer right now", reply)
+        self.assertIn("Ollama isn't answering", reply)
+
+    def test_normal_reply_passes_through(self):
+        import run_core
+
+        class UpAlfred:
+            async def converse(self, message, project_id=None):
+                return "I'm up."
+
+        self.assertEqual(asyncio.run(run_core.reply_to(UpAlfred(), "hi", None)), "I'm up.")

@@ -21,6 +21,7 @@ from alfred.capabilities import eligible_for
 from alfred.contracts import Assignment
 from alfred.config import load
 from alfred.core.alfred import Alfred
+from alfred.llm import ModelUnavailable
 from alfred.worker.runtime import WorkerRuntime
 
 
@@ -33,6 +34,18 @@ HELP = """/nodes                       machines seen, assigned and not
 /pending                     OS changes awaiting your approval
 /approve <id> | /decline <id>
 /help, /quit"""
+
+
+async def reply_to(alfred, message: str, project_id) -> str:
+    """Alfred's answer, or a plain line saying why the model can't answer.
+
+    Ollama being stopped, unreachable or missing the model is a state the
+    owner can fix, not a crash: say so and keep the prompt alive.
+    """
+    try:
+        return await alfred.converse(message, project_id)
+    except ModelUnavailable as exc:
+        return f"I can't answer right now: {exc}"
 
 
 async def handle_command(alfred, line: str) -> str:
@@ -184,7 +197,7 @@ async def main() -> None:
                 print("\n" + await handle_command(alfred, message) + "\n")
                 continue
             print()
-            print(await alfred.converse(message, project_id))
+            print(await reply_to(alfred, message, project_id))
             project_id = alfred.active_project or project_id
             print()
     except (KeyboardInterrupt, EOFError):
