@@ -90,6 +90,41 @@ class ShortcutPlanTests(unittest.TestCase):
         self.assertTrue(plan[-1]["args"].endswith("--background"))
 
 
+class NoPasswordTests(unittest.TestCase):
+    """No password: Alfred answers only this PC, and only his own page or a local program."""
+
+    def refused(self, ip="127.0.0.1", host="127.0.0.1:8720", origin=None):
+        return run_server.request_refusal(ip, host, origin, 8720)
+
+    def test_his_own_page_and_local_programs_are_let_in(self):
+        self.assertIsNone(self.refused())                                    # launcher, check script
+        self.assertIsNone(self.refused(origin="http://127.0.0.1:8720"))      # his window
+        self.assertIsNone(self.refused(host="localhost:8720", origin="http://localhost:8720"))
+        self.assertIsNone(self.refused(ip="::1", host="[::1]:8720"))
+        self.assertIsNone(self.refused(host=None))                           # old HTTP/1.0 client
+
+    def test_other_websites_are_refused(self):
+        self.assertIn("other websites", self.refused(origin="https://evil.example"))
+        self.assertIn("other websites", self.refused(origin="null"))         # sandboxed page or file
+        self.assertIn("other websites", self.refused(origin="http://127.0.0.1:8710"))  # another local app
+
+    def test_dns_rebinding_is_refused(self):
+        # A website that points its own name at 127.0.0.1 still sends its own Host.
+        self.assertIn("wrong address", self.refused(host="evil.example:8720"))
+
+    def test_other_machines_are_refused(self):
+        self.assertIn("only answers this PC", self.refused(ip="192.168.1.20"))
+
+    def test_no_password_code_is_left(self):
+        source = Path(run_server.__file__).read_text(encoding="utf-8")
+        page = Path(run_server.PANEL).read_text(encoding="utf-8")
+        for gone in ("shell_lock", "/api/login", "/api/logout", "/api/setlock"):
+            self.assertNotIn(gone, source, gone)
+            self.assertNotIn(gone, page, gone)
+        self.assertNotIn('id="login"', page)
+        self.assertFalse((Path(run_server.__file__).parent / "alfred" / "shell_lock.py").exists())
+
+
 class ShutdownDoorTests(unittest.TestCase):
     def test_only_this_pc_with_the_right_code(self):
         allowed = run_server.shutdown_allowed

@@ -224,10 +224,6 @@
   .did.bad { color: var(--red); }
   .glance { color: var(--dim); font-size: 12.5px; margin-top: 6px; }
 
-  /* ---- login ---- */
-  #login { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: var(--bg); z-index: 50; }
-  #loginform { width: 300px; display: grid; gap: 10px; text-align: center; }
-  #loginform h2 { font-weight: 700; margin: 0 0 4px; }
 
   /* ---- restraint: no glow ---- */
   .eye.on, #camchip .eye.you, #camchip .eye.learn, #stopall, #mirror { box-shadow: none; }
@@ -321,13 +317,6 @@
 </style>
 </head>
 <body data-page="talk">
-<div id="login"><form id="loginform">
-  <h2 style="font-family:var(--serif);font-weight:500;letter-spacing:1px">Alfred</h2>
-  <div class="hint">Locked. Your password, please.</div>
-  <input type="password" id="pw" placeholder="password" autofocus>
-  <button class="btn primary" type="submit">Unlock</button>
-  <div class="hint" id="loginerr"></div>
-</form></div>
 
 <div id="app">
 <nav id="side">
@@ -471,10 +460,6 @@
       </div>
       <div class="hint" id="companion-hint"></div>
     </div>
-    <div class="sec"><h3>Lock</h3>
-      <div class="row"><input type="password" id="newpw" placeholder="new password (blank = no lock)" style="flex:1">
-        <button class="btn" id="setlock">Set</button><button class="btn" id="logout">Lock now</button></div>
-      <div class="hint" id="lockmsg"></div></div>
   </div></section>
 </main>
 </div>
@@ -491,7 +476,6 @@
       signal: opts.signal,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
-    if (res.status === 401) { showLogin(true); throw new Error("locked"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { const e = new Error(data.error || res.statusText); e.hint = data.hint; throw e; }
     return data;
@@ -614,7 +598,7 @@
       }
       if (!h.turns.length) note("Say hello, by typing or with Hold to talk.").id = "welcome";
       if (status) renderInline(status.pending_actions || []);
-    } catch (err) { if (err.message !== "locked") note(err.message, "err"); }
+    } catch (err) { note(err.message, "err"); }
   }
 
   async function send(text, via = "text", att = []) {
@@ -652,7 +636,7 @@
         stopped = true;
         setBubble(pending, "alfred", "Stopped. He may still finish that in the background.");
       } else {
-        setBubble(pending, "err", err.message === "locked" ? "Locked. Unlock and send it again." : "I couldn't answer just now: " + err.message);
+        setBubble(pending, "err", "I couldn't answer just now: " + err.message);
       }
     } finally {
       if (chatAbort === controller) chatAbort = null;
@@ -689,13 +673,12 @@
       attached.push(item); renderAttach();
       try {
         const res = await fetch("/api/upload", {method: "POST", headers: {"X-Filename": `${Date.now().toString(36)}${attached.length}_${item.name.replace(/[^A-Za-z0-9._-]/g, "_")}`, "Content-Type": f.type}, body: f});
-        if (res.status === 401) { showLogin(true); throw new Error("locked"); }
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || res.statusText);
         item.path = d.path; renderAttach();
       } catch (err) {
         attached = attached.filter((x) => x !== item); renderAttach();
-        if (err.message !== "locked") note("I couldn't take that picture: " + err.message, "err");
+        note("I couldn't take that picture: " + err.message, "err");
       }
     }
   }
@@ -933,7 +916,6 @@
     setMode("thinking");
     try {
       const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
-      if (res.status === 401) { showLogin(true); setMode("idle"); return; }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setMode("idle"); note("I can't hear yet. " + (d.hint || d.error || "")); setHandsFree(false); return; }
       const text = (d.text || "").trim();
@@ -986,7 +968,6 @@
   const isField = (el) => el && /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(el.tagName);
   document.addEventListener("keydown", (e) => {
     if (e.code !== "Space" || e.repeat || page !== "talk" || isField(document.activeElement)) return;
-    if (getComputedStyle($("login")).display !== "none") return;
     e.preventDefault(); pressTalk();
   });
   document.addEventListener("keyup", (e) => { if (e.code === "Space" && holding && !isField(document.activeElement)) { e.preventDefault(); releaseTalk(); } });
@@ -1102,7 +1083,7 @@
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   async function loadWorkshop() {
     try { workshop = await api("/api/workshop"); renderWorkshop(); }
-    catch (err) { if (err.message !== "locked") $("projlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    catch (err) { $("projlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
   }
   function taskLine(t, withProject) {
     const proj = withProject && workshop ? (workshop.projects.find((p) => p.id === t.project_id) || {}).name : "";
@@ -1172,37 +1153,6 @@
     localStorage.setItem("alfred.theme", theme); applyTheme(theme);
   };
 
-  // ---- login and lock ----
-  function showLogin(on) {
-    if (on) {
-      stopSpeaking();
-      if (recording) cancelListening();
-      setHandsFree(false);
-    }
-    $("login").style.display = on ? "flex" : "none";
-    if (on) stopCamera();
-    if (on) $("pw").focus();
-  }
-  $("loginform").onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await api("/api/login", {method: "POST", body: {password: $("pw").value}});
-      $("pw").value = ""; $("loginerr").textContent = ""; showLogin(false);
-      await loadHistory(); await refresh();
-    } catch (err) { $("loginerr").textContent = err.message; }
-  };
-  $("setlock").onclick = async () => {
-    try {
-      const r = await api("/api/setlock", {method: "POST", body: {password: $("newpw").value}});
-      $("newpw").value = "";
-      $("lockmsg").textContent = r.locked ? "Lock set. The page will ask for the password from now on." : "Lock removed.";
-    } catch (err) { $("lockmsg").textContent = err.message; }
-  };
-  $("logout").onclick = async () => {
-    await fetch("/api/logout", {method: "POST"});
-    const h = await fetch("/api/health").then((r) => r.json()).catch(() => ({}));
-    if (h.locked) showLogin(true); else $("lockmsg").textContent = "There's no password set, so there's nothing to lock. Set one first.";
-  };
 
   // ---- machines ----
   function renderNodes(nodes) {
@@ -1622,7 +1572,7 @@
   let memory = null, memTab = "facts";
   const KIND = {watched: "watched", mistake: "mistake", moment: "moment"};
   async function loadMemory() {
-    try { memory = await api("/api/memory"); renderMemory(); } catch (err) { if (err.message !== "locked") $("memlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    try { memory = await api("/api/memory"); renderMemory(); } catch (err) { $("memlist").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
   }
   async function memPost(path, body) {
     try { memory = await api(path, {method: "POST", body}); renderMemory(); } catch (err) { note(err.message, "err"); }
@@ -1758,7 +1708,7 @@
     syncCamera();
   }
   const cameraWanted = () => !!(cam && cam.enabled && cam.available && cam.camera
-    && getComputedStyle($("login")).display === "none" && !document.hidden);
+    && !document.hidden);
   async function syncCamera() {
     if (!cameraWanted()) { stopCamera(); return; }
     if (camStream || camStarting) return;
@@ -2038,7 +1988,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       lastDefaultProject = status.default_project;
       if (projectChanged) await loadHistory();
     } catch (err) {
-      if (err.message !== "locked") $("eyestext").textContent = "offline";
+      $("eyestext").textContent = "offline";
     }
   }
   $("refresh").onclick = refresh;
@@ -2050,7 +2000,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
     if (!h) { note("The server isn't answering. Is run_server.py running?", "err"); return; }
     await loadHistory(); await refresh();
     setInterval(refresh, 5000);
-    if (getComputedStyle($("login")).display === "none") $("text").focus();
+    $("text").focus();
   })();
 })();
 </script>

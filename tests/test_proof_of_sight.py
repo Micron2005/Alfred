@@ -282,10 +282,8 @@ class ChatEvidenceHTTPTests(unittest.TestCase):
         request = Request(self.url + path, data=json.dumps(payload).encode(),
                           headers={"Content-Type": "application/json"},
                           method="POST")
-        no_lock = Path(self.tmp.name) / "no-lock.json"
-        with patch.object(run_server.shell_lock, "LOCK_FILE", no_lock):
-            with urlopen(request, timeout=10) as response:
-                return json.loads(response.read())
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read())
 
     def test_chat_reply_carries_the_frame_he_looked_at(self):
         image = base64.b64encode(b"jpeg-bytes").decode()

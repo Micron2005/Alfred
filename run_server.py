@@ -80,7 +80,7 @@ from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
 from alfred.worker.handlers.files import is_protected_path
-from alfred import doctor, shell_lock, wsl
+from alfred import doctor, wsl
 from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
@@ -92,6 +92,28 @@ PANEL = Path(__file__).parent / "panel" / "index.html"
 # programs, not a web page -- can stop him, and only from this PC.
 CONTROL_TOKEN_FILE = Path("~/.alfred/control.token").expanduser()
 _CONTROL: dict = {}
+
+
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+def request_refusal(client_ip: str, host: str | None, origin: str | None, port: int) -> str | None:
+    """Why a request is refused, or None if it may go through.
+
+    Alfred has no password: the owner's Windows sign-in is the lock. So his
+    page and API answer only this PC, and only his own page or a program on
+    this PC (which sends no Origin). Another website open in the browser is
+    turned away, including one that renames itself to this PC (DNS rebinding,
+    caught by the Host check).
+    """
+    if client_ip not in LOOPBACK:
+        return "Alfred only answers this PC"
+    own = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    if host is not None and host.lower() not in own:
+        return "wrong address for Alfred"
+    if origin is not None and origin.lower() not in {f"http://{h}" for h in own}:
+        return "requests from other websites are refused"
+    return None
 
 
 def shutdown_allowed(client_ip: str, given: str | None, token: str | None) -> bool:
@@ -554,8 +576,15 @@ def make_handler(bridge: Bridge):
         def _json(self, code: int, payload: dict) -> None:
             self._send(code, json.dumps(payload).encode(), "application/json")
 
-        def _authed(self) -> bool:
-            return shell_lock.token_valid(shell_lock.cookie_from(self.headers))
+        def _refused(self) -> bool:
+            reason = request_refusal(self.client_address[0], self.headers.get("Host"),
+                                     self.headers.get("Origin"), self.server.server_port)
+            if reason is None:
+                return False
+            log.warning("refused %s %s from %s (Origin %s): %s", self.command, self.path,
+                        self.client_address[0], self.headers.get("Origin"), reason)
+            self._json(403, {"error": reason})
+            return True
 
         def _memory_payload(self) -> dict:
             state = bridge.alfred.state
@@ -568,14 +597,10 @@ def make_handler(bridge: Bridge):
             }
 
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
-            if self.path == "/api/health":
-                self._json(200, {"ok": True, "locked": shell_lock.is_set()})
+            if self._refused():
                 return
-            if shell_lock.is_set() and not self._authed():
-                if self.path in {"/", "/index.html", "/panel"}:
-                    self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")  # asks for the password itself
-                else:
-                    self._json(401, {"error": "locked"})
+            if self.path == "/api/health":
+                self._json(200, {"ok": True})
                 return
             if self.path in {"/", "/index.html", "/panel"}:
                 self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")
@@ -645,6 +670,8 @@ def make_handler(bridge: Bridge):
 
         def do_POST(self) -> None:  # noqa: N802
             import re as _re
+            if self._refused():
+                return
             if self.path == "/api/shutdown":
                 if not shutdown_allowed(self.client_address[0],
                                         self.headers.get("X-Alfred-Control"),
@@ -655,51 +682,6 @@ def make_handler(bridge: Bridge):
                 log.info("stop requested from this PC; shutting down")
                 _CONTROL["loop"].call_soon_threadsafe(_CONTROL["stop"].set)
                 return
-            if self.path == "/api/login":
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    body = json.loads(self.rfile.read(length) or b"{}")
-                    if shell_lock.verify(body.get("password", "")):
-                        token = shell_lock.issue_token()
-                        self.send_response(200)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Set-Cookie",
-                            f"mos_session={token}; HttpOnly; SameSite=Strict; Path=/")
-                        out = json.dumps({"ok": True}).encode()
-                        self.send_header("Content-Length", str(len(out)))
-                        self.end_headers(); self.wfile.write(out)
-                    else:
-                        self._json(401, {"error": "wrong password"})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
-            if self.path == "/api/logout":
-                shell_lock.revoke(shell_lock.cookie_from(self.headers))
-                self.send_response(200)
-                self.send_header("Set-Cookie",
-                    "mos_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
-                self.send_header("Content-Length", "0"); self.end_headers()
-                return
-            if self.path == "/api/setlock":
-                if shell_lock.is_set() and not self._authed():
-                    self._json(401, {"error": "locked"}); return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    body = json.loads(self.rfile.read(length) or b"{}")
-                    pw = body.get("password", "")
-                    if pw == "":
-                        shell_lock.clear_password()
-                        self._json(200, {"ok": True, "locked": False})
-                    else:
-                        shell_lock.set_password(pw)
-                        self._json(200, {"ok": True, "locked": True})
-                except ValueError as exc:
-                    self._json(400, {"error": str(exc)})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
-            if shell_lock.is_set() and not self._authed():
-                self._json(401, {"error": "locked"}); return
             if self.path == "/api/folders":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

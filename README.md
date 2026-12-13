@@ -63,7 +63,7 @@ Use the camera button on his page, then say “learn my face” to enroll or
 “forget my face” to remove it; “camera on” and “camera off” also work. Saying
 “look away” closes the camera too. Frames are analyzed locally in memory and
 are never stored or uploaded; only face embeddings are saved. Recognition is
-only for knowing and greeting you: it never unlocks the password lock or grants
+only for knowing and greeting you: it never unlocks anything or grants
 permissions. Install local recognition with
 `pip install opencv-python-headless`. Browsers require `localhost` or HTTPS for
 webcam access, so open Alfred through localhost.
@@ -103,7 +103,7 @@ Before merging a change, run the "works on my PC" check (or double-click
 It runs the tests here and on `main` (in a separate worktree) and fails only
 on failures that are new on this branch. It also runs the doctor, then starts
 a throwaway Alfred with an empty temporary home folder on a spare port. Your
-memory, approvals and password lock aren't touched. Through that Alfred's own
+memory and approvals aren't touched. Through that Alfred's own
 endpoints it checks the page, a typed reply, a restart followed by "where
 were we?", transcription of a sentence spoken by the Windows voice, and a
 plain message when Ollama is down. On Windows it also checks that a typed
@@ -212,7 +212,10 @@ or STOP ends access; closing the join window disconnects that machine.
 
 The page at http://127.0.0.1:8720 (`panel/index.html`, also at `/panel`) is the whole control surface:
 chat, which machines are online, "Give it a job" for a new one, approve or
-decline parked changes, the join command to copy, the lock. The REPL
+decline parked changes, the join command to copy. There is no password:
+your Windows sign-in is the lock. The page and API answer only this PC, and
+only Alfred's own page or a program on this PC; a request from any other
+website open in your browser is refused (403). The REPL
 (`run_core.py`, `/nodes`, `/assign`) and the API (`GET /api/status`,
 `POST /api/nodes/<id>/assign`) do the same things for scripts. `[bus] kind =
 "local"` is single-machine only: nothing can join it.

@@ -513,12 +513,11 @@ class ApprovedFoldersAPITests(unittest.TestCase):
             headers={"Content-Type": "application/json"},
             method=method,
         )
-        with patch.object(run_server.shell_lock, "is_set", return_value=False):
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.loads(response.read())
-            except HTTPError as exc:
-                return exc.code, json.loads(exc.read())
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read())
 
     def test_add_remove_and_get_approved_folders(self):
         folder = self.base / "approved"

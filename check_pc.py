@@ -14,8 +14,8 @@ What it checks, in order:
   2. Packages. av >= 17 breaks faster-whisper 1.2 (it can't decode audio).
   3. Doctor. The startup doctor against your real config.
   4. A throwaway Alfred. A second Alfred starts on a spare port with an empty
-     temporary home folder: his own empty memory, no password lock, no worker,
-     no camera, no screen. Your real memory, approvals and lock are never read
+     temporary home folder: his own empty memory, no worker, no camera, no
+     screen. Your real memory and approvals are never read
      or changed. Through his page's own endpoints it checks that the page and
      /api/health are served, the MicronOS shell routes are gone, a typed
      message gets a real reply, a restart keeps the conversation and

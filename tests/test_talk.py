@@ -380,22 +380,17 @@ class TalkMemoryAPITests(unittest.TestCase):
         self.core.state.db.close()
         self.temp_dir.cleanup()
 
-    def request_json(self, method, path, payload=None, *, locked=False):
+    def request_json(self, method, path, payload=None, *, foreign=False):
         data = json.dumps(payload).encode() if payload is not None else None
-        request = Request(
-            self.url + path, data=data,
-            headers={"Content-Type": "application/json"},
-            method=method,
-        )
-        with (
-            patch("run_server.shell_lock.is_set", return_value=locked),
-            patch("run_server.shell_lock.token_valid", return_value=False),
-        ):
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.loads(response.read())
-            except HTTPError as exc:
-                return exc.code, json.loads(exc.read())
+        headers = {"Content-Type": "application/json"}
+        if foreign:  # sent by another website open in the browser
+            headers["Origin"] = "http://evil.example"
+        request = Request(self.url + path, data=data, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read())
 
     def test_payload_style_fact_subjects_and_followup_delete(self):
         self.core.state.learn(
@@ -444,13 +439,13 @@ class TalkMemoryAPITests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(payload["followups"], [])
 
-    def test_followup_delete_respects_the_password_lock(self):
+    def test_followup_delete_refuses_other_websites(self):
         followup_id = self.core.state.add_followup(
             "appointment", "Tomorrow", due_at=time.time() + 3600)
         code, payload = self.request_json(
             "POST", "/api/memory/followup",
-            {"id": followup_id, "delete": True}, locked=True,
+            {"id": followup_id, "delete": True}, foreign=True,
         )
-        self.assertEqual(code, 401)
-        self.assertEqual(payload["error"], "locked")
+        self.assertEqual(code, 403)
+        self.assertIn("other websites", payload["error"])
         self.assertEqual(len(self.core.state.followups()), 1)

@@ -877,8 +877,6 @@ class CompanionHTTPTests(unittest.TestCase):
             target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        self.no_lock = self.base / "no-lock.json"
-
     def _run_loop(self):
         asyncio.set_event_loop(self.loop)
         self.loop.run_forever()
@@ -900,15 +898,14 @@ class CompanionHTTPTests(unittest.TestCase):
             headers={"Content-Type": "application/json"},
             method=method,
         )
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            with ExitStack() as stack:
-                for patcher in extra_patches:
-                    stack.enter_context(patcher)
-                try:
-                    with urlopen(request, timeout=5) as response:
-                        return response.status, json.loads(response.read())
-                except HTTPError as exc:
-                    return exc.code, json.loads(exc.read())
+        with ExitStack() as stack:
+            for patcher in extra_patches:
+                stack.enter_context(patcher)
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, json.loads(response.read())
+            except HTTPError as exc:
+                return exc.code, json.loads(exc.read())
 
     def test_status_and_settings_endpoints_validate_payloads(self):
         code, status = self.request("/api/status", method="GET")

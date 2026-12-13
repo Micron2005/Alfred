@@ -106,7 +106,7 @@ Before merging: `python check_pc.py` (or `check.bat`) must end with PASSED.
 |---|-------|--------|
 | 0 | Reliable startup: installed models, Ollama timeout, port 8720, doctor, no MicronOS shell | Verified on PC 13 Dec 2026: doctor, typed reply, port-taken and missing-model messages, shell routes 404, restart + "where were we?", speech-to-text, real mic hearing the speakers + spoken-request reply, a typed reply opens no connection off the PC, Ollama-down message, Esc stops his voice in 67 ms (Claude's browser). Not yet: the Talk button with the owner's voice, Wi-Fi actually off. Broken: saying "stop talking" mid-reply can't work, the mic is closed while he speaks |
 | 1 | "Works on my PC" check script every PR must pass | Verified on PC 13 Dec 2026: `check_pc.py` PASSED (21 passed, 0 failed, 3 warnings), runs remotely; adds mic/speakers and offline checks. Does not yet check that nothing repeats after a restart, or that a reply answers rather than promises |
-| 2 | The REMOVEs | Roadmap |
+| 2 | The REMOVEs | Shell lock removed 13 Dec 2026 (Windows sign-in is the lock; the page refuses other websites and other machines), verified on PC. Still to do: house_edit, self_update, cad_freecad, marketing, always-on sight |
 | 3 | Tool layer + proof-of-result standard (contracts.py) | Partly present (sight, drafts), untested on PC |
 | 4 | Windows adapter, handlers moved behind it one at a time | Roadmap |
 | 5 | Linux adapter | Roadmap |
