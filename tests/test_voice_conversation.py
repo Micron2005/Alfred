@@ -158,7 +158,6 @@ class VoiceStateTests(unittest.TestCase):
 class VoiceAPITests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.no_lock = Path(self.temp_dir.name) / "no-lock.json"
         self.servers = []
         self.threads = []
         self.loops = []
@@ -194,14 +193,12 @@ class VoiceAPITests(unittest.TestCase):
             headers={"Content-Type": content_type},
             method="POST",
         )
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            with urlopen(request, timeout=5) as response:
-                return response.headers, response.read()
+        with urlopen(request, timeout=5) as response:
+            return response.headers, response.read()
 
     def get_json(self, url, path):
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            with urlopen(url + path, timeout=5) as response:
-                return json.loads(response.read())
+        with urlopen(url + path, timeout=5) as response:
+            return json.loads(response.read())
 
     def test_history_includes_voice_channel(self):
         state = State(str(Path(self.temp_dir.name) / "history.db"))
@@ -295,9 +292,8 @@ class VoiceAPITests(unittest.TestCase):
                 headers={"Content-Type": content_type},
                 method="POST",
             )
-            with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-                with urlopen(request, timeout=5) as response:
-                    self.assertEqual(json.loads(response.read())["text"], expected)
+            with urlopen(request, timeout=5) as response:
+                self.assertEqual(json.loads(response.read())["text"], expected)
         self.assertEqual(
             bridge.formats,
             ["webm", "ogg", "wav", "mp4", "mp4", "mp4", "webm"],

@@ -580,9 +580,8 @@ class HandsApiTests(unittest.TestCase):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with patch("run_server.shell_lock.is_set", return_value=False):
-            with urlopen(request, timeout=5) as response:
-                return json.loads(response.read())
+        with urlopen(request, timeout=5) as response:
+            return json.loads(response.read())
 
     def test_explicit_null_minutes_creates_unlimited_machine_grant(self):
         status = self.post(

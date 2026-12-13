@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Micron OS shell server. This is the front door on Alfred's brain machine.
+"""Alfred's server. This is the front door on Alfred's brain machine.
 
-    python3 run_server.py --config configs/desktop.toml --port 8710
+    python3 run_server.py --config configs/desktop.toml --port 8720
+    python3 run_server.py --doctor       # check Ollama, models, port, audio; exit
 
 Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
-and serves the Micron OS shell at http://localhost:8710. The REPL keeps
+and serves Alfred's own panel at http://localhost:8720 (8710 belongs to the
+MicronOS shell preview, so Alfred stays off it). Alfred does not serve the
+MicronOS shell, its apps or its wallpaper: that is MicronOS's own server. The REPL keeps
 working; this is an additional interface, not a replacement.
 
 The HTTP server and Alfred core use the standard library. The optional
@@ -15,8 +18,7 @@ there is one Alfred — two simultaneous conversations would interleave his
 memory writes.
 
 Endpoints:
-    GET  /                    the Micron OS shell if installed, else Alfred's own panel
-    GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
+    GET  / and /panel         Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/workshop        active projects with decisions, questions and recent work
@@ -49,11 +51,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hmac
 import importlib
 import importlib.util
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -76,28 +80,49 @@ from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
 from alfred.worker.handlers.files import is_protected_path
-from alfred import shell_lock, wsl
+from alfred import doctor, wsl
 from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
 _SPELL_WORDS_LOCK = threading.Lock()
 _FOLDERS_LOCK = threading.Lock()
-SHELL = Path(__file__).parent / "shell" / "index.html"
 PANEL = Path(__file__).parent / "panel" / "index.html"
-LOGIN_HTML = (Path(__file__).parent / "shell" / "login.html").read_text() \
-    if (Path(__file__).parent / "shell" / "login.html").exists() else "<h1>Micron OS locked</h1>"
-APPS_DIR = Path(__file__).parent / "apps"
-APPDATA_DIR = Path("~/.alfred/appdata").expanduser()
+# A one-time code for stopping a background Alfred cleanly (Windows has no
+# SIGTERM for him). Only something that can read this file -- the owner's own
+# programs, not a web page -- can stop him, and only from this PC.
+CONTROL_TOKEN_FILE = Path("~/.alfred/control.token").expanduser()
+_CONTROL: dict = {}
+
+
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+def request_refusal(client_ip: str, host: str | None, origin: str | None, port: int) -> str | None:
+    """Why a request is refused, or None if it may go through.
+
+    Alfred has no password: the owner's Windows sign-in is the lock. So his
+    page and API answer only this PC, and only his own page or a program on
+    this PC (which sends no Origin). Another website open in the browser is
+    turned away, including one that renames itself to this PC (DNS rebinding,
+    caught by the Host check).
+    """
+    if client_ip not in LOOPBACK:
+        return "Alfred only answers this PC"
+    own = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    if host is not None and host.lower() not in own:
+        return "wrong address for Alfred"
+    if origin is not None and origin.lower() not in {f"http://{h}" for h in own}:
+        return "requests from other websites are refused"
+    return None
+
+
+def shutdown_allowed(client_ip: str, given: str | None, token: str | None) -> bool:
+    """A stop request counts only from this PC and with the current code."""
+    local = client_ip in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+    return bool(local and token and given and hmac.compare_digest(given, token))
 INBOX_DIR = Path("~/.alfred/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_PRESENCE_FRAME_BYTES = 2 * 1024 * 1024
-MAX_APPDATA_BYTES = 5 * 1024 * 1024
-MIME_BY_EXT = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
-               ".css": "text/css", ".json": "application/json",
-               ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg"}
-WALLPAPER = Path("~/.alfred/wallpaper.img").expanduser()
-WALLPAPER_MIME = Path("~/.alfred/wallpaper.mime").expanduser()
-MAX_WALLPAPER_BYTES = 15 * 1024 * 1024
 STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
 TTS_HINT = "install piper on the core, or bring the Pi online with speech.synthesize"
 
@@ -128,10 +153,13 @@ def _folder_path(raw: str) -> Path:
     return path
 
 
+DEFAULT_PORT = 8720  # 8710 is the MicronOS shell preview's
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/desktop.toml")
-    ap.add_argument("--port", type=int, default=8710)
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--host", default="127.0.0.1",
                     help="0.0.0.0 to reach the shell from other machines")
     ap.add_argument("--project", default=None, help="default project id for the shell")
@@ -139,6 +167,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="open the page in the default browser once the server is up")
     ap.add_argument("--window", action="store_true",
                     help="open Alfred in an app window instead of a browser tab")
+    ap.add_argument("--doctor", action="store_true",
+                    help="check Ollama, models, port, audio and optional parts, then exit")
     return ap.parse_args(argv)
 
 
@@ -533,7 +563,7 @@ class Bridge:
 
 def make_handler(bridge: Bridge):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "MicronOS/0.1"
+        server_version = "Alfred/0.1"
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -546,8 +576,15 @@ def make_handler(bridge: Bridge):
         def _json(self, code: int, payload: dict) -> None:
             self._send(code, json.dumps(payload).encode(), "application/json")
 
-        def _authed(self) -> bool:
-            return shell_lock.token_valid(shell_lock.cookie_from(self.headers))
+        def _refused(self) -> bool:
+            reason = request_refusal(self.client_address[0], self.headers.get("Host"),
+                                     self.headers.get("Origin"), self.server.server_port)
+            if reason is None:
+                return False
+            log.warning("refused %s %s from %s (Origin %s): %s", self.command, self.path,
+                        self.client_address[0], self.headers.get("Origin"), reason)
+            self._json(403, {"error": reason})
+            return True
 
         def _memory_payload(self) -> dict:
             state = bridge.alfred.state
@@ -560,21 +597,13 @@ def make_handler(bridge: Bridge):
             }
 
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
+            if self._refused():
+                return
             if self.path == "/api/health":
-                self._json(200, {"ok": True, "locked": shell_lock.is_set()})
+                self._json(200, {"ok": True})
                 return
-            if shell_lock.is_set() and not self._authed():
-                if self.path == "/panel" or (self.path in {"/", "/index.html"} and not SHELL.exists()):
-                    self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")  # asks for the password itself
-                elif self.path in {"/", "/index.html"}:
-                    self._send(200, LOGIN_HTML.encode(), "text/html; charset=utf-8")
-                else:
-                    self._json(401, {"error": "locked"})
-                return
-            if self.path == "/panel" or (self.path in {"/", "/index.html"} and not SHELL.exists()):
+            if self.path in {"/", "/index.html", "/panel"}:
                 self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")
-            elif self.path in {"/", "/index.html"}:
-                self._send(200, SHELL.read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/history":
                 self._json(200, {
                     "turns": bridge.alfred.state.recent_turns_at(
@@ -634,56 +663,6 @@ def make_handler(bridge: Bridge):
                     self._json(200, bridge.status())
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
-            elif self.path == "/api/apps":
-                # An app is a folder in apps/ with an app.json. That is the
-                # entire registry — no database, no build step. Delete the
-                # folder and the app has never existed.
-                apps = []
-                if APPS_DIR.is_dir():
-                    for d in sorted(APPS_DIR.iterdir()):
-                        manifest = d / "app.json"
-                        if d.is_dir() and manifest.exists():
-                            try:
-                                meta = json.loads(manifest.read_text())
-                                meta["id"] = d.name
-                                apps.append(meta)
-                            except Exception:
-                                continue
-                self._json(200, {"apps": apps})
-            elif self.path.startswith("/apps/"):
-                # Static serving, jailed to the apps directory.
-                raw = self.path.split("?")[0].removeprefix("/apps/")
-                rel = raw.rstrip("/") or ""
-                target = (APPS_DIR / rel).resolve()
-                if target.is_dir():
-                    target = target / "index.html"
-                try:
-                    target.relative_to(APPS_DIR.resolve())  # traversal jail
-                except ValueError:
-                    self._json(404, {"error": "no such app"})
-                    return
-                if not target.is_file():
-                    self._json(404, {"error": "no such app file"})
-                    return
-                mime = MIME_BY_EXT.get(target.suffix.lower(), "application/octet-stream")
-                self._send(200, target.read_bytes(), mime)
-            elif self.path.startswith("/api/appdata/"):
-                app_id = self.path.split("?")[0].removeprefix("/api/appdata/").strip("/")
-                store = (APPDATA_DIR / f"{app_id}.json").resolve()
-                if not app_id or "/" in app_id or not str(store).startswith(str(APPDATA_DIR.resolve())):
-                    self._json(400, {"error": "bad app id"})
-                    return
-                if store.exists():
-                    self._send(200, store.read_bytes(), "application/json")
-                else:
-                    self._json(200, {})
-            elif self.path.startswith("/wallpaper"):
-                if WALLPAPER.exists():
-                    mime = (WALLPAPER_MIME.read_text().strip()
-                            if WALLPAPER_MIME.exists() else "image/jpeg")
-                    self._send(200, WALLPAPER.read_bytes(), mime)
-                else:
-                    self._json(404, {"error": "no wallpaper set"})
             elif self.path == "/api/health":
                 self._json(200, {"ok": True})
             else:
@@ -691,51 +670,18 @@ def make_handler(bridge: Bridge):
 
         def do_POST(self) -> None:  # noqa: N802
             import re as _re
-            if self.path == "/api/login":
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    body = json.loads(self.rfile.read(length) or b"{}")
-                    if shell_lock.verify(body.get("password", "")):
-                        token = shell_lock.issue_token()
-                        self.send_response(200)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Set-Cookie",
-                            f"mos_session={token}; HttpOnly; SameSite=Strict; Path=/")
-                        out = json.dumps({"ok": True}).encode()
-                        self.send_header("Content-Length", str(len(out)))
-                        self.end_headers(); self.wfile.write(out)
-                    else:
-                        self._json(401, {"error": "wrong password"})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
+            if self._refused():
                 return
-            if self.path == "/api/logout":
-                shell_lock.revoke(shell_lock.cookie_from(self.headers))
-                self.send_response(200)
-                self.send_header("Set-Cookie",
-                    "mos_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
-                self.send_header("Content-Length", "0"); self.end_headers()
+            if self.path == "/api/shutdown":
+                if not shutdown_allowed(self.client_address[0],
+                                        self.headers.get("X-Alfred-Control"),
+                                        _CONTROL.get("token")):
+                    self._json(403, {"error": "not allowed"})
+                    return
+                self._json(200, {"ok": True, "stopping": True})
+                log.info("stop requested from this PC; shutting down")
+                _CONTROL["loop"].call_soon_threadsafe(_CONTROL["stop"].set)
                 return
-            if self.path == "/api/setlock":
-                if shell_lock.is_set() and not self._authed():
-                    self._json(401, {"error": "locked"}); return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    body = json.loads(self.rfile.read(length) or b"{}")
-                    pw = body.get("password", "")
-                    if pw == "":
-                        shell_lock.clear_password()
-                        self._json(200, {"ok": True, "locked": False})
-                    else:
-                        shell_lock.set_password(pw)
-                        self._json(200, {"ok": True, "locked": True})
-                except ValueError as exc:
-                    self._json(400, {"error": str(exc)})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
-            if shell_lock.is_set() and not self._authed():
-                self._json(401, {"error": "locked"}); return
             if self.path == "/api/folders":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
@@ -1398,43 +1344,6 @@ def make_handler(bridge: Bridge):
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
-            if self.path.startswith("/api/appdata/"):
-                app_id = self.path.removeprefix("/api/appdata/").strip("/")
-                if not app_id or "/" in app_id:
-                    self._json(400, {"error": "bad app id"})
-                    return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if length > MAX_APPDATA_BYTES:
-                        self._json(400, {"error": "app data over 5MB"})
-                        return
-                    body = self.rfile.read(length)
-                    json.loads(body)  # must be valid JSON; apps store state, not blobs
-                    APPDATA_DIR.mkdir(parents=True, exist_ok=True)
-                    (APPDATA_DIR / f"{app_id}.json").write_bytes(body)
-                    self._json(200, {"ok": True})
-                except json.JSONDecodeError:
-                    self._json(400, {"error": "app data must be JSON"})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
-            if self.path == "/api/wallpaper":
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if length <= 0 or length > MAX_WALLPAPER_BYTES:
-                        self._json(400, {"error": "wallpaper must be under 15MB"})
-                        return
-                    mime = self.headers.get("Content-Type", "image/jpeg")
-                    if not mime.startswith("image/"):
-                        self._json(400, {"error": "wallpaper must be an image"})
-                        return
-                    WALLPAPER.parent.mkdir(parents=True, exist_ok=True)
-                    WALLPAPER.write_bytes(self.rfile.read(length))
-                    WALLPAPER_MIME.write_text(mime)
-                    self._json(200, {"ok": True})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
             if self.path != "/api/chat":
                 self._json(404, {"error": "no such path"})
                 return
@@ -1487,6 +1396,11 @@ async def main(
     )
 
     cfg = load(args.config)
+    checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
+    log.info("%s", doctor.report(checks))
+    for failure in doctor.blocking(checks):
+        log.error("Alfred cannot start: %s", failure.detail)
+        raise SystemExit(1)
     try:
         bus, join_url = await connect_core(cfg)
     except (BusUnreachable, RuntimeError) as exc:
@@ -1541,13 +1455,19 @@ async def main(
         "127.0.0.1" if args.window or args.host == "0.0.0.0" else args.host
     )
     page_url = f"http://{page_host}:{httpd.server_port}"
-    log.info("%s at %s", "Micron OS shell" if SHELL.exists() else "Alfred's panel",
-             page_url)
+    log.info("Alfred's panel at %s", page_url)
     if args.open and window_state is None:
         webbrowser.open(page_url)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+    token = secrets.token_urlsafe(32)
+    try:
+        CONTROL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CONTROL_TOKEN_FILE.write_text(f"{httpd.server_port} {token}\n", encoding="utf-8")
+        _CONTROL.update(token=token, loop=loop, stop=stop)
+    except OSError as exc:
+        log.warning("can't write %s (%s); stop me with Ctrl-C", CONTROL_TOKEN_FILE, exc)
     if window_state is not None:
         window_state.update(loop=loop, stop=stop, url=page_url)
         window_state["ready"].set()
@@ -1566,14 +1486,27 @@ async def main(
         pass
     finally:
         httpd.shutdown()
+        try:
+            if CONTROL_TOKEN_FILE.read_text(encoding="utf-8").split()[-1] == token:
+                CONTROL_TOKEN_FILE.unlink()
+        except (OSError, IndexError):
+            pass
         for task in background:
             task.cancel()
         await bus.close()
         hosting.stop_server()
 
 
+def run_doctor(args: argparse.Namespace) -> int:
+    checks = doctor.run_checks(load(args.config), args.host, args.port)
+    print(doctor.report(checks))
+    return 1 if any(c.status == doctor.FAIL for c in checks) else 0
+
+
 def run_cli(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.doctor:
+        raise SystemExit(run_doctor(args))
     if args.window:
         run_window(args)
     else:

@@ -553,7 +553,6 @@ class PresenceHTTPTests(unittest.TestCase):
             target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        self.no_lock = Path(self.temp_dir.name) / "no-lock.json"
         self.bridge.default_project = self.project_id
 
     def _run_loop(self):
@@ -570,30 +569,29 @@ class PresenceHTTPTests(unittest.TestCase):
         self.core.state.db.close()
         self.temp_dir.cleanup()
 
-    def post_raw(self, path, data, extra_patches=()):
+    def post_raw(self, path, data, extra_patches=(), headers=None):
         request = Request(
             self.url + path, data=data,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(headers or {})},
             method="POST",
         )
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            with ExitStack() as stack:
-                for patcher in extra_patches:
-                    stack.enter_context(patcher)
-                try:
-                    with urlopen(request, timeout=5) as response:
-                        return response.status, json.loads(response.read())
-                except HTTPError as exc:
-                    return exc.code, json.loads(exc.read())
+        with ExitStack() as stack:
+            for patcher in extra_patches:
+                stack.enter_context(patcher)
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, json.loads(response.read())
+            except HTTPError as exc:
+                return exc.code, json.loads(exc.read())
 
-    def post_json(self, path, payload, extra_patches=()):
+    def post_json(self, path, payload, extra_patches=(), headers=None):
         return self.post_raw(
-            path, json.dumps(payload).encode(), extra_patches=extra_patches)
+            path, json.dumps(payload).encode(), extra_patches=extra_patches,
+            headers=headers)
 
     def get_json(self, path):
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            with urlopen(self.url + path, timeout=5) as response:
-                return response.status, json.loads(response.read())
+        with urlopen(self.url + path, timeout=5) as response:
+            return response.status, json.loads(response.read())
 
     def test_frame_endpoint_greets_speaks_and_logs_only_alfred_turn(self):
         image = base64.b64encode(b"jpeg").decode()
@@ -694,18 +692,17 @@ class PresenceHTTPTests(unittest.TestCase):
     def test_frame_endpoint_rejects_oversized_and_unauthorized_requests(self):
         connection = HTTPConnection(
             "127.0.0.1", self.server.server_port, timeout=5)
-        with patch.object(run_server.shell_lock, "LOCK_FILE", self.no_lock):
-            connection.request(
-                "POST", "/api/presence/frame",
-                headers={
-                    "Content-Type": "application/json",
-                    "Content-Length": str(
-                        run_server.MAX_PRESENCE_FRAME_BYTES + 1),
-                },
-            )
-            response = connection.getresponse()
-            code = response.status
-            payload = json.loads(response.read())
+        connection.request(
+            "POST", "/api/presence/frame",
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(
+                    run_server.MAX_PRESENCE_FRAME_BYTES + 1),
+            },
+        )
+        response = connection.getresponse()
+        code = response.status
+        payload = json.loads(response.read())
         connection.close()
         self.assertEqual(code, 413)
         self.assertIn("2MB", payload["error"])
@@ -713,13 +710,10 @@ class PresenceHTTPTests(unittest.TestCase):
         unauthorized, response = self.post_json(
             "/api/presence/frame",
             {"image": base64.b64encode(b"jpeg").decode()},
-            extra_patches=(
-                patch.object(run_server.shell_lock, "is_set", return_value=True),
-                patch.object(run_server.shell_lock, "token_valid", return_value=False),
-            ),
+            headers={"Origin": "http://evil.example"},
         )
-        self.assertEqual(unauthorized, 401)
-        self.assertEqual(response["error"], "locked")
+        self.assertEqual(unauthorized, 403)
+        self.assertIn("other websites", response["error"])
 
     def test_presence_routes_and_eyes_off_keep_camera_off(self):
         camera_code, camera = self.post_json(

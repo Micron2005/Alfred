@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -94,6 +95,63 @@ def _openai(prompt, system, model, cfg, timeout, json_mode, images=None):
 
 PROVIDERS = {"ollama": _ollama, "openai": _openai}
 
+# How long to wait for Ollama to answer a cheap "which models do you have?"
+# before a generate call. A generate can legitimately take minutes on CPU; a
+# server that cannot list its models in a few seconds is not going to answer,
+# and the owner deserves to hear that instead of watching Alfred look frozen.
+OLLAMA_CHECK_TIMEOUT_S = 4
+_READY_TTL_S = 30
+_ready: dict[tuple[str, str], float] = {}
+
+
+class ModelUnavailable(RuntimeError):
+    """The model server is not answering, or lacks the configured model."""
+
+
+def ollama_base(cfg: dict) -> str:
+    return (cfg.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
+
+
+def ollama_models(base: str, timeout: float = OLLAMA_CHECK_TIMEOUT_S) -> list[str]:
+    """Installed model names at `base`; raises ModelUnavailable if Ollama
+    does not answer within `timeout` seconds."""
+    try:
+        with urllib.request.urlopen(base + "/api/tags", timeout=timeout) as resp:
+            data = json.loads(resp.read())
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise ModelUnavailable(
+            f"Ollama isn't answering at {base} ({reason}). Start Ollama, or "
+            "point ollama_url in your config at the one that is running."
+        ) from exc
+    return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+
+
+def has_model(installed: list[str], model: str) -> bool:
+    """Ollama reports `llama3.2-vision:latest` for a model pulled as
+    `llama3.2-vision`; treat the two spellings as the same model."""
+    want = model if ":" in model else model + ":latest"
+    return any((name if ":" in name else name + ":latest") == want for name in installed)
+
+
+def missing_model_message(model: str, base: str, installed: list[str]) -> str:
+    have = ", ".join(installed) if installed else "none"
+    return (f"Model {model!r} isn't installed in Ollama at {base}. Installed: "
+            f"{have}. Set `model` in your config to one of those, or run "
+            f"`ollama pull {model}` yourself (Alfred never downloads models).")
+
+
+def _ensure_ollama_ready(cfg: dict, model: str) -> None:
+    base = ollama_base(cfg)
+    key = (base, model)
+    if time.monotonic() - _ready.get(key, -_READY_TTL_S) < _READY_TTL_S:
+        return
+    timeout = float(cfg.get("ollama_check_timeout_s", OLLAMA_CHECK_TIMEOUT_S))
+    installed = ollama_models(base, timeout)
+    if not has_model(installed, model):
+        raise ModelUnavailable(missing_model_message(model, base, installed))
+    _ready[key] = time.monotonic()
+
 
 def vision_model(cfg: dict) -> str:
     """Which model gets the pictures. Ollama needs a dedicated one; a hosted
@@ -125,12 +183,21 @@ async def complete(
     url, payload, headers, extract = build(
         prompt, system, chosen, settings, timeout, json_mode, images=images
     )
+    if provider == "ollama":
+        await asyncio.to_thread(_ensure_ollama_ready, settings, chosen)
     try:
         data = await asyncio.to_thread(_post, url, payload, timeout, headers)
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"{provider} returned {exc.code}: {exc.read()[:300]!r}") from exc
     except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise ModelUnavailable(
+                f"{provider} at {url} didn't answer within {timeout}s") from exc
         raise RuntimeError(f"{provider} unreachable at {url}: {exc}") from exc
+    except TimeoutError as exc:
+        _ready.clear()  # check again next time rather than trust a stale yes
+        raise ModelUnavailable(
+            f"{provider} at {url} didn't answer within {timeout}s") from exc
     return (extract(data) or "").strip()
 
 

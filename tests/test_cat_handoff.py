@@ -345,12 +345,11 @@ class CatHttpTests(unittest.TestCase):
             headers={"Content-Type": "application/json"},
             method=method,
         )
-        with patch("run_server.shell_lock.is_set", return_value=False):
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.loads(response.read())
-            except HTTPError as exc:
-                return exc.code, json.loads(exc.read())
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read())
 
     def test_status_and_cat_endpoints_validate_requests(self):
         status, payload = self.request_json("GET", "/api/status")

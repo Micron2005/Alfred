@@ -743,22 +743,17 @@ class MemoryAPITests(unittest.TestCase):
         self.core.state.db.close()
         self.temp_dir.cleanup()
 
-    def request_json(self, method, path, payload=None, *, locked=False):
+    def request_json(self, method, path, payload=None, *, foreign=False):
         data = json.dumps(payload).encode() if payload is not None else None
-        request = Request(
-            self.url + path, data=data,
-            headers={"Content-Type": "application/json"},
-            method=method,
-        )
-        with (
-            patch("run_server.shell_lock.is_set", return_value=locked),
-            patch("run_server.shell_lock.token_valid", return_value=False),
-        ):
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.loads(response.read())
-            except HTTPError as exc:
-                return exc.code, json.loads(exc.read())
+        headers = {"Content-Type": "application/json"}
+        if foreign:  # sent by another website open in the browser
+            headers["Origin"] = "http://evil.example"
+        request = Request(self.url + path, data=data, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read())
 
     def test_memory_api_shape_fact_corrections_and_experience_edits(self):
         experience_id = self.core.state.add_experience(
@@ -821,14 +816,15 @@ class MemoryAPITests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(payload["procedures"], [])
 
-    def test_memory_api_rejects_unauthorized_requests_when_locked(self):
+    def test_memory_api_refuses_other_websites(self):
         get_code, _ = self.request_json(
-            "GET", "/api/memory", locked=True)
+            "GET", "/api/memory", foreign=True)
         post_code, _ = self.request_json(
             "POST", "/api/memory/fact",
-            {"key": "name", "value": "Alex"}, locked=True)
-        self.assertEqual(get_code, 401)
-        self.assertEqual(post_code, 401)
+            {"key": "name", "value": "Alex"}, foreign=True)
+        self.assertEqual(get_code, 403)
+        self.assertEqual(post_code, 403)
+        self.assertNotIn("name", {f["key"] for f in self.core.state.facts_detail()})
 
 
 if __name__ == "__main__":

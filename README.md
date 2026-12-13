@@ -1,15 +1,31 @@
 # Alfred
 
-The butler. His mind (core, planner, memory), his hands (worker handlers),
-his senses (capabilities, probe), and his runners. This repository is HIM --
-and only him.
+A.L.F.R.E.D. (Adaptive Local Framework for Research, Execution, and
+Delegation): the owner's local-first personal assistant. His mind (core,
+planner, memory), his hands (worker handlers), his senses (capabilities,
+probe), and his runners. This repository is Alfred and only Alfred.
 
-His house is a separate repository: **MicronOS** (cloned locally to ~/micron-os) -- the shell, the apps,
-the configs, the deploy. He may renovate the house (house_edit,
-owner-approved, git-revertible). He may never edit this repository:
-ALFRED IS NOT HIS OS, and the code layout now says so.
+MicronOS (the owner's operating system) and Micron Core (the owner's local
+model) are separate projects in separate repositories. Alfred does not serve
+the MicronOS shell. Two leftovers from when they were one project still reach
+into MicronOS and are flagged in DIRECTION.md: `alfred/provider.py` (a plug
+for an old MicronOS assistant interface) and the `house_edit` / `self_update`
+OS actions in `alfred/worker/handlers/oscontrol.py`, which can edit or pull
+`~/micron-os` with approval. See DIRECTION.md for who Alfred is, the
+architecture rules and the build order.
 
-Run him: see micron-os/DEPLOY.md -- the house fetches its butler.
+Run him on Windows with `start.bat` (Linux: `start.sh`). For everyday use on
+Windows, make the icons once:
+
+    python alfred_launch.py --add-shortcuts --at-login
+
+That puts **Alfred** on the desktop and in the Start menu (it opens his window,
+starting him first only if he isn't already running; closing the window leaves
+him running), **Stop Alfred** in the Start menu (a clean stop), and, with
+`--at-login`, starts him in the background each time you sign in. His log is
+`~/.alfred/logs/server.log`. `python alfred_launch.py --status` says whether
+he is running; `--remove-shortcuts` takes the icons away again. Tests use only the
+standard library: `python -m unittest discover -s tests`.
 
 ## Projects: resume where you stopped
 
@@ -47,7 +63,7 @@ Use the camera button on his page, then say “learn my face” to enroll or
 “forget my face” to remove it; “camera on” and “camera off” also work. Saying
 “look away” closes the camera too. Frames are analyzed locally in memory and
 are never stored or uploaded; only face embeddings are saved. Recognition is
-only for knowing and greeting you: it never unlocks the password lock or grants
+only for knowing and greeting you: it never unlocks anything or grants
 permissions. Install local recognition with
 `pip install opencv-python-headless`. Browsers require `localhost` or HTTPS for
 webcam access, so open Alfred through localhost.
@@ -66,6 +82,36 @@ and send results back.
 
     # brain: start.sh / start.bat -- runs the server in Alfred's app window
     python run_server.py --config configs/desktop.toml --window
+
+Alfred's page is on port 8720 by default (8710 is the MicronOS shell
+preview's). Use `--port` to pick another, or `start.bat desktop 8730`.
+Before starting he runs a doctor check and logs it: Ollama reachable,
+configured models installed, port free, microphone and speaker present,
+optional packages present. To run only the check:
+
+    python run_server.py --config configs/desktop.toml --doctor
+
+If Ollama is down or the model is missing, chat says so plainly within a few
+seconds instead of hanging. Alfred never pulls models himself.
+
+Before merging a change, run the "works on my PC" check (or double-click
+`check.bat`):
+
+    python check_pc.py            # about 5 minutes with a cold model
+    python check_pc.py --quick    # no model reply or speech
+
+It runs the tests here and on `main` (in a separate worktree) and fails only
+on failures that are new on this branch. It also runs the doctor, then starts
+a throwaway Alfred with an empty temporary home folder on a spare port. Your
+memory and approvals aren't touched. Through that Alfred's own
+endpoints it checks the page, a typed reply, a restart followed by "where
+were we?", transcription of a sentence spoken by the Windows voice, and a
+plain message when Ollama is down. On Windows it also checks that a typed
+reply opens no connection off this PC, and says a sentence out loud while
+recording your real microphone, then sends what it heard as a spoken request
+(`--no-sound` skips that). It installs and downloads nothing. The report goes
+to `~/.alfred/checks/`, and it ends with what it can't check: the Talk button
+with your own voice, Stop while he speaks, and Wi-Fi actually off.
 
 `pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
 available, and otherwise opens the default browser.
@@ -164,10 +210,12 @@ The password is on Alfred's page. Say “you can drive the work computer” for
 an unlimited grant, or approve each action as it appears. “Take away hands”
 or STOP ends access; closing the join window disconnects that machine.
 
-The page at http://127.0.0.1:8710 (`panel/index.html`, served when the Micron
-OS shell is not installed, always at `/panel`) is the whole control surface:
+The page at http://127.0.0.1:8720 (`panel/index.html`, also at `/panel`) is the whole control surface:
 chat, which machines are online, "Give it a job" for a new one, approve or
-decline parked changes, the join command to copy, the lock. The REPL
+decline parked changes, the join command to copy. There is no password:
+your Windows sign-in is the lock. The page and API answer only this PC, and
+only Alfred's own page or a program on this PC; a request from any other
+website open in your browser is refused (403). The REPL
 (`run_core.py`, `/nodes`, `/assign`) and the API (`GET /api/status`,
 `POST /api/nodes/<id>/assign`) do the same things for scripts. `[bus] kind =
 "local"` is single-machine only: nothing can join it.

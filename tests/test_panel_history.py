@@ -68,30 +68,27 @@ class PanelHistoryTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}/api/history"
-        no_lock = Path(self.temp_dir.name) / "no-lock.json"
-
         def get_turns():
             with urlopen(url, timeout=5) as response:
                 return json.loads(response.read())["turns"]
 
         try:
-            with patch.object(run_server.shell_lock, "LOCK_FILE", no_lock):
-                self.assertEqual(
-                    get_turns(),
-                    [
-                        ["User", "A first", 1.0, None],
-                        ["Alfred", "A second", 4.0, None],
-                        ["User", "A third", 6.0, None],
-                    ],
-                )
-                bridge.default_project = "B"
-                self.assertEqual(
-                    get_turns(),
-                    [
-                        ["User", "B first", 2.0, None],
-                        ["Alfred", "B second", 5.0, None],
-                    ],
-                )
+            self.assertEqual(
+                get_turns(),
+                [
+                    ["User", "A first", 1.0, None],
+                    ["Alfred", "A second", 4.0, None],
+                    ["User", "A third", 6.0, None],
+                ],
+            )
+            bridge.default_project = "B"
+            self.assertEqual(
+                get_turns(),
+                [
+                    ["User", "B first", 2.0, None],
+                    ["Alfred", "B second", 5.0, None],
+                ],
+            )
         finally:
             server.shutdown()
             server.server_close()
@@ -135,12 +132,9 @@ class PanelHistoryTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}/api/workshop"
-        no_lock = Path(self.temp_dir.name) / "no-lock-workshop.json"
-
         try:
-            with patch.object(run_server.shell_lock, "LOCK_FILE", no_lock):
-                with urlopen(url, timeout=5) as response:
-                    payload = json.loads(response.read())
+            with urlopen(url, timeout=5) as response:
+                payload = json.loads(response.read())
             self.assertEqual(set(payload), {"current", "projects", "tasks"})
             self.assertEqual(payload["current"], current)
             self.assertEqual(

@@ -293,30 +293,26 @@ class JoinStatusAccessTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=5)
 
-    def get_status(self, *, locked, authenticated):
-        request = Request(self.url + "/api/status")
-        with (
-            patch("run_server.shell_lock.is_set", return_value=locked),
-            patch("run_server.shell_lock.token_valid",
-                  return_value=authenticated),
-        ):
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.loads(response.read())
-            except HTTPError as exc:
-                return exc.code, json.loads(exc.read())
+    def get_status(self, *, origin=None):
+        headers = {"Origin": origin} if origin else {}
+        request = Request(self.url + "/api/status", headers=headers)
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read())
 
-    def test_locked_unauthed_status_never_returns_join_token(self):
-        code, payload = self.get_status(locked=True, authenticated=False)
-        self.assertEqual(code, 401)
+    def test_another_website_never_gets_the_join_token(self):
+        code, payload = self.get_status(origin="http://evil.example")
+        self.assertEqual(code, 403)
         self.assertNotIn("join_token", payload)
         self.assertNotIn(TEST_TOKEN, json.dumps(payload))
 
-    def test_unlocked_and_authenticated_status_return_join_token(self):
-        code, payload = self.get_status(locked=False, authenticated=False)
+    def test_his_own_page_and_local_programs_get_the_join_token(self):
+        code, payload = self.get_status()
         self.assertEqual(code, 200)
         self.assertEqual(payload["bus"]["join_token"], TEST_TOKEN)
 
-        code, payload = self.get_status(locked=True, authenticated=True)
+        code, payload = self.get_status(origin=self.url)
         self.assertEqual(code, 200)
         self.assertEqual(payload["bus"]["join_token"], TEST_TOKEN)
