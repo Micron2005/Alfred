@@ -96,9 +96,12 @@ a throwaway Alfred with an empty temporary home folder on a spare port. Your
 memory, approvals and password lock aren't touched. Through that Alfred's own
 endpoints it checks the page, a typed reply, a restart followed by "where
 were we?", transcription of a sentence spoken by the Windows voice, and a
-plain message when Ollama is down. It installs and downloads nothing. The
-report goes to `~/.alfred/checks/`, and it ends with the checks that still
-need a person: hold-to-talk, "stop talking" and Wi-Fi off.
+plain message when Ollama is down. On Windows it also checks that a typed
+reply opens no connection off this PC, and says a sentence out loud while
+recording your real microphone, then sends what it heard as a spoken request
+(`--no-sound` skips that). It installs and downloads nothing. The report goes
+to `~/.alfred/checks/`, and it ends with what it can't check: the Talk button
+with your own voice, Stop while he speaks, and Wi-Fi actually off.
 
 `pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
 available, and otherwise opens the default browser.

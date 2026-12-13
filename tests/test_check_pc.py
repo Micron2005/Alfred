@@ -11,6 +11,12 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(check_pc.heard_fraction(said, "alfred where were we on the workshop shelf"), 1.0)
         self.assertLess(check_pc.heard_fraction(said, "Alfred, hello"), 0.5)
 
+    def test_only_connections_off_this_pc_count(self):
+        seen = ["::1:11434", "127.0.0.1:50183", "0.0.0.0:0", ":::0",
+                "192.168.1.50:4222", "140.82.112.3:443"]
+        self.assertEqual(check_pc.off_this_pc(seen), ["140.82.112.3:443", "192.168.1.50:4222"])
+        self.assertEqual(check_pc.off_this_pc([]), [])
+
     def test_failures_are_compared_with_main(self):
         new, old, fixed = check_pc.compare_failures({"a", "b"}, {"b", "c"})
         self.assertEqual((new, old, fixed), (["a"], ["b"], ["c"]))

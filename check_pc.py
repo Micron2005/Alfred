@@ -20,13 +20,18 @@ What it checks, in order:
      /api/health are served, the MicronOS shell routes are gone, a typed
      message gets a real reply, a restart keeps the conversation and
      "where were we?" picks it up, and a recorded sentence is transcribed.
+     On Windows it also watches every connection he opens during the typed
+     reply (anything off this PC is a FAIL: it would break with Wi-Fi off),
+     and says a sentence out loud on your speakers while recording your real
+     microphone, then sends what the mic heard as a spoken request
+     (--no-sound skips that).
   5. Ollama down. Another throwaway Alfred pointed at an Ollama that isn't
      there must say so in plain words within seconds instead of hanging.
 
 The script only reads and reports. It installs nothing, pulls no model and
-downloads no speech model (HF_HUB_OFFLINE=1). It ends with the checks that
-still need a person (hold-to-talk, "stop talking", Wi-Fi off), because a
-script can't press the mic button for you.
+downloads no speech model (HF_HUB_OFFLINE=1). It ends with what it can't
+check: the Talk button with your own voice, Stop while he speaks (Claude can
+run that from its own browser), and Wi-Fi actually off.
 
 Every result is PASS, FAIL, WARN or SKIP (not checked, and why). The report is
 also written to ~/.alfred/checks/. Exit code 0 means no FAIL.
@@ -35,6 +40,7 @@ also written to ~/.alfred/checks/. Exit code 0 means no FAIL.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -61,10 +67,13 @@ CORE_KEYS = ("provider", "model", "ollama_url", "api_base", "api_key_env",
 
 SHELL_ROUTES = ("/api/apps", "/apps/", "/api/appdata/", "/wallpaper", "/api/wallpaper")
 SPOKEN = "Alfred, where were we on the workshop shelf?"
+HEARD_ALOUD = "Alfred, what is on the workshop shelf today?"
 STILL_MANUAL = [
-    "Hold-to-talk in Alfred's page: hold the mic button, speak, release; your words appear and he answers.",
-    'Say "stop talking" while he is speaking: he stops at once.',
-    "Wi-Fi off: he still answers typed messages (the model is local).",
+    "The Talk button itself with your own voice. The script checks the real microphone,"
+    " /api/stt and a spoken-request reply, not the button.",
+    "Stop while he speaks: click stop or press Esc. Claude can run this from its own browser."
+    ' Saying "stop talking" mid-reply cannot work yet: the mic is closed while he speaks.',
+    "Wi-Fi actually off. The script only shows a typed reply opens no connection off this PC.",
 ]
 
 
@@ -100,6 +109,21 @@ def compare_failures(branch: set[str], base: set[str] | None) -> tuple[list[str]
     if base is None:
         return sorted(branch), [], []
     return sorted(branch - base), sorted(branch & base), sorted(base - branch)
+
+
+def off_this_pc(endpoints: list[str]) -> list[str]:
+    """Remote endpoints ("addr:port") that are not this PC (loopback or unset)."""
+    outside = []
+    for endpoint in endpoints:
+        addr = endpoint.rsplit(":", 1)[0].strip("[]").split("%")[0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            outside.append(endpoint)
+            continue
+        if not (ip.is_loopback or ip.is_unspecified):
+            outside.append(endpoint)
+    return sorted(set(outside))
 
 
 def toml_value(value) -> str:
@@ -375,7 +399,78 @@ def record_sentence(path: Path, text: str) -> str | None:
     return voice if path.exists() and path.stat().st_size > 1000 else None
 
 
-def check_live(cfg: dict, work: Path, quick: bool) -> list[Result]:
+MIC_SCRIPT = r"""
+param([string]$Out, [string]$Text)
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Mci { [DllImport("winmm.dll", CharSet=CharSet.Auto)]
+  public static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb); }
+"@
+function M($c) { $r = [Mci]::mciSendString($c, $null, 0, [IntPtr]::Zero); if ($r -ne 0) { throw "mci '$c' failed: $r" } }
+M "open new type waveaudio alias alfredmic"
+try {
+  M "set alfredmic bitspersample 16 samplespersec 44100 channels 2"
+  M "record alfredmic"
+  Start-Sleep -Milliseconds 400
+  Add-Type -AssemblyName System.Speech
+  $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  $s.SetOutputToDefaultAudioDevice(); $s.Speak($Text); $s.Dispose()
+  Start-Sleep -Milliseconds 500
+  M "stop alfredmic"
+  M "save alfredmic `"$Out`""
+} finally { [Mci]::mciSendString("close alfredmic", $null, 0, [IntPtr]::Zero) | Out-Null }
+"""
+
+NET_SCRIPT = r"""
+param([int]$ProcessId, [string]$Out)
+$seen = @{}
+$deadline = (Get-Date).AddMinutes(15)
+while ((Get-Date) -lt $deadline -and -not (Test-Path "$Out.done")) {
+  Get-NetTCPConnection -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
+    Where-Object { $_.State -ne 'Listen' -and $_.State -ne 'Bound' } |
+    ForEach-Object { $seen["$($_.RemoteAddress):$($_.RemotePort)"] = $true }
+  Start-Sleep -Milliseconds 100
+}
+$seen.Keys | Sort-Object | Set-Content -Encoding ascii $Out
+"""
+
+
+def _powershell(script: str, path: Path, *args: str) -> list[str]:
+    path.write_text(script, encoding="utf-8")
+    return ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(path), *args]
+
+
+def record_from_mic(path: Path, text: str, work: Path) -> None:
+    """Record the real microphone while the OS voice says `text` on the real speakers."""
+    proc = subprocess.run(_powershell(MIC_SCRIPT, work / "mic.ps1", "-Out", str(path), "-Text", text),
+                          capture_output=True, text=True, timeout=90)
+    if proc.returncode != 0 or not path.exists():
+        raise RuntimeError(_short(proc.stderr or proc.stdout or "no recording"))
+
+
+class NetWatch:
+    """Every remote endpoint one process connects to while this is open (Windows)."""
+
+    def __init__(self, pid: int, work: Path):
+        self.out = work / f"net-{pid}.txt"
+        self.proc = subprocess.Popen(_powershell(NET_SCRIPT, work / "net.ps1",
+                                                 "-ProcessId", str(pid), "-Out", str(self.out)),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.5)  # let PowerShell start before the traffic we want to see
+
+    def close(self) -> list[str]:
+        Path(str(self.out) + ".done").touch()
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        if not self.out.exists():
+            raise RuntimeError("the connection watcher wrote nothing")
+        return [line.strip() for line in self.out.read_text(encoding="ascii").splitlines() if line.strip()]
+
+
+def check_live(cfg: dict, work: Path, quick: bool, sound: bool = True) -> list[Result]:
     results: list[Result] = []
     home = work / "home"
     alfred = Throwaway(throwaway_config(cfg, home), home, work / "throwaway.log")
@@ -404,16 +499,37 @@ def check_live(cfg: dict, work: Path, quick: bool) -> list[Result]:
             results.append(Result(SKIP, "typed reply, restart, where were we, speech", "--quick"))
             return results
 
-        # Typed reply.
+        # Typed reply, watching every connection he opens while he answers.
+        watch = None
+        if sys.platform == "win32":
+            try:
+                watch = NetWatch(alfred.proc.pid, work)
+            except OSError as exc:
+                results.append(Result(SKIP, "offline: typed reply stays on this PC", str(exc)))
         code, reply, took = alfred.chat("Reply with exactly one word: ready")
         text = reply.get("reply", "")
-        if code == 200 and text and not text.startswith("I can't answer"):
+        answered = code == 200 and text and not text.startswith("I can't answer")
+        if watch is not None:
+            try:
+                seen = watch.close()
+                outside = off_this_pc(seen)
+                if not answered:
+                    results.append(Result(SKIP, "offline: typed reply stays on this PC", "no reply to watch"))
+                else:
+                    results.append(Result(FAIL if outside else PASS, "offline: typed reply stays on this PC",
+                                          f"connected off this PC: {', '.join(outside)}" if outside else
+                                          f"{len(seen)} connection(s), all to this PC: {', '.join(seen) or 'none'}"))
+            except RuntimeError as exc:
+                results.append(Result(SKIP, "offline: typed reply stays on this PC", str(exc)))
+        elif sys.platform != "win32":
+            results.append(Result(SKIP, "offline: typed reply stays on this PC", "Windows only for now"))
+        if answered:
             results.append(Result(PASS, "typed reply", f"{took:.0f}s: {_short(text)}"))
         else:
             results.append(Result(FAIL, "typed reply",
                                   f"{code} after {took:.0f}s: {_short(reply.get('error') or text)}"))
             results.append(Result(SKIP, "restart and where were we", "no typed reply to build on"))
-            return results + check_speech(alfred, work)
+            return results + check_speech(alfred, work) + check_mic(alfred, work, sound)
 
         # Restart keeps the conversation; "where were we?" picks it up.
         code, reply, took = alfred.chat(
@@ -438,6 +554,7 @@ def check_live(cfg: dict, work: Path, quick: bool) -> list[Result]:
                               f"{took:.0f}s: {_short(text or reply.get('error', ''))}"
                               + ("" if picked_up else " (didn't mention the shelf)")))
         results += check_speech(alfred, work)
+        results += check_mic(alfred, work, sound)
     finally:
         alfred.stop()
     return results
@@ -469,6 +586,44 @@ def check_speech(alfred: Throwaway, work: Path) -> list[Result]:
                    f'{voice} clip, {took:.0f}s, {score:.0%} of words: "{_short(heard)}"')]
 
 
+def check_mic(alfred: Throwaway, work: Path, sound: bool) -> list[Result]:
+    """The real microphone hears the real speakers; he answers what it heard."""
+    name = "microphone and speakers"
+    if not sound:
+        return [Result(SKIP, name, "--no-sound")]
+    if sys.platform != "win32":
+        return [Result(SKIP, name, "Windows only for now")]
+    wav = work / "heard-aloud.wav"
+    try:
+        record_from_mic(wav, HEARD_ALOUD, work)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        return [Result(FAIL, name, f"couldn't record the microphone: {exc}")]
+    code, body = alfred.request("/api/stt", wav.read_bytes(), "audio/wav", timeout=300)
+    try:
+        heard = json.loads(body or b"{}").get("text", "") if code == 200 else ""
+    except ValueError:
+        heard = ""
+    score = heard_fraction(HEARD_ALOUD, heard)
+    results = [Result(PASS if score >= 0.8 else FAIL, name,
+                      f'said aloud, mic heard {score:.0%} of words: "{_short(heard)}"'
+                      if code == 200 else f"/api/stt {code}: {_short(body.decode(errors='replace'))}")]
+    if score < 0.8:
+        results[0].extra.append("Speakers muted or too quiet, or the mic is off or muted in Windows?")
+        return results
+    started = time.monotonic()
+    code, body = alfred.request("/api/chat", json.dumps({"message": heard, "via": "voice"}).encode(),
+                                timeout=600)
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        payload = {}
+    said = payload.get("reply", "")
+    ok = code == 200 and said and not said.startswith("I can't answer")
+    results.append(Result(PASS if ok else FAIL, "spoken request gets a reply",
+                          f"{time.monotonic() - started:.0f}s: {_short(said or payload.get('error', code))}"))
+    return results
+
+
 def check_ollama_down(cfg: dict, work: Path) -> list[Result]:
     home = work / "home-down"
     dead = f"http://127.0.0.1:{free_port()}"  # nothing listens there
@@ -496,6 +651,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", default=str(ROOT / "configs" / "desktop.toml"))
     ap.add_argument("--quick", action="store_true", help="skip the model reply and speech")
+    ap.add_argument("--no-sound", action="store_true",
+                    help="don't say a test sentence out loud for the microphone check")
     ap.add_argument("--base", default=None, help="branch to compare tests with (default origin/main, else main)")
     ap.add_argument("--no-tests", action="store_true", help="skip the test suite")
     ap.add_argument("--_run-tests", nargs=2, help=argparse.SUPPRESS)
@@ -550,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         stage("tests (this branch, then main for comparison)", check_tests, base, checks_dir)
     stage("packages", check_packages)
     stage("doctor", check_doctor, cfg)
-    stage("throwaway Alfred", check_live, cfg, work, args.quick)
+    stage("throwaway Alfred", check_live, cfg, work, args.quick, not args.no_sound)
     stage("Ollama down", check_ollama_down, cfg, work)
 
     counts = {s: sum(r.status == s for r in results) for s in (PASS, FAIL, WARN, SKIP)}
