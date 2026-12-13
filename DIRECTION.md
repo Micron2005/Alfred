@@ -98,12 +98,14 @@ the repo root:
 
 Startup check: `python run_server.py --config configs\desktop.toml --doctor`.
 
+Before merging: `python check_pc.py` (or `check.bat`) must end with PASSED.
+
 ## Build order
 
 | # | Piece | Status |
 |---|-------|--------|
 | 0 | Reliable startup: installed models, Ollama timeout, port 8720, doctor, no MicronOS shell | Verified on PC 13 Dec 2026: doctor, typed reply, port-taken message. Voice, restart and Ollama-down/Wi-Fi-off not verified live |
-| 1 | "Works on my PC" check script every PR must pass | Roadmap |
+| 1 | "Works on my PC" check script every PR must pass | Present: `check_pc.py`, `check.bat`. Passed in a Linux container against a fake Ollama; not yet run on the PC |
 | 2 | The REMOVEs | Roadmap |
 | 3 | Tool layer + proof-of-result standard (contracts.py) | Partly present (sight, drafts), untested on PC |
 | 4 | Windows adapter, handlers moved behind it one at a time | Roadmap |

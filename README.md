@@ -84,6 +84,22 @@ optional packages present. To run only the check:
 If Ollama is down or the model is missing, chat says so plainly within a few
 seconds instead of hanging. Alfred never pulls models himself.
 
+Before merging a change, run the "works on my PC" check (or double-click
+`check.bat`):
+
+    python check_pc.py            # about 5 minutes with a cold model
+    python check_pc.py --quick    # no model reply or speech
+
+It runs the tests here and on `main` (in a separate worktree) and fails only
+on failures that are new on this branch. It also runs the doctor, then starts
+a throwaway Alfred with an empty temporary home folder on a spare port. Your
+memory, approvals and password lock aren't touched. Through that Alfred's own
+endpoints it checks the page, a typed reply, a restart followed by "where
+were we?", transcription of a sentence spoken by the Windows voice, and a
+plain message when Ollama is down. It installs and downloads nothing. The
+report goes to `~/.alfred/checks/`, and it ends with the checks that still
+need a person: hold-to-talk, "stop talking" and Wi-Fi off.
+
 `pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
 available, and otherwise opens the default browser.
 
