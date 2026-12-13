@@ -14,7 +14,17 @@ OS actions in `alfred/worker/handlers/oscontrol.py`, which can edit or pull
 `~/micron-os` with approval. See DIRECTION.md for who Alfred is, the
 architecture rules and the build order.
 
-Run him on Windows with `start.bat` (Linux: `start.sh`). Tests use only the
+Run him on Windows with `start.bat` (Linux: `start.sh`). For everyday use on
+Windows, make the icons once:
+
+    python alfred_launch.py --add-shortcuts --at-login
+
+That puts **Alfred** on the desktop and in the Start menu (it opens his window,
+starting him first only if he isn't already running; closing the window leaves
+him running), **Stop Alfred** in the Start menu (a clean stop), and, with
+`--at-login`, starts him in the background each time you sign in. His log is
+`~/.alfred/logs/server.log`. `python alfred_launch.py --status` says whether
+he is running; `--remove-shortcuts` takes the icons away again. Tests use only the
 standard library: `python -m unittest discover -s tests`.
 
 ## Projects: resume where you stopped

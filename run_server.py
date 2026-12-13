@@ -51,11 +51,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hmac
 import importlib
 import importlib.util
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -85,6 +87,17 @@ log = logging.getLogger("alfred.server")
 _SPELL_WORDS_LOCK = threading.Lock()
 _FOLDERS_LOCK = threading.Lock()
 PANEL = Path(__file__).parent / "panel" / "index.html"
+# A one-time code for stopping a background Alfred cleanly (Windows has no
+# SIGTERM for him). Only something that can read this file -- the owner's own
+# programs, not a web page -- can stop him, and only from this PC.
+CONTROL_TOKEN_FILE = Path("~/.alfred/control.token").expanduser()
+_CONTROL: dict = {}
+
+
+def shutdown_allowed(client_ip: str, given: str | None, token: str | None) -> bool:
+    """A stop request counts only from this PC and with the current code."""
+    local = client_ip in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+    return bool(local and token and given and hmac.compare_digest(given, token))
 INBOX_DIR = Path("~/.alfred/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_PRESENCE_FRAME_BYTES = 2 * 1024 * 1024
@@ -632,6 +645,16 @@ def make_handler(bridge: Bridge):
 
         def do_POST(self) -> None:  # noqa: N802
             import re as _re
+            if self.path == "/api/shutdown":
+                if not shutdown_allowed(self.client_address[0],
+                                        self.headers.get("X-Alfred-Control"),
+                                        _CONTROL.get("token")):
+                    self._json(403, {"error": "not allowed"})
+                    return
+                self._json(200, {"ok": True, "stopping": True})
+                log.info("stop requested from this PC; shutting down")
+                _CONTROL["loop"].call_soon_threadsafe(_CONTROL["stop"].set)
+                return
             if self.path == "/api/login":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
@@ -1456,6 +1479,13 @@ async def main(
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+    token = secrets.token_urlsafe(32)
+    try:
+        CONTROL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CONTROL_TOKEN_FILE.write_text(f"{httpd.server_port} {token}\n", encoding="utf-8")
+        _CONTROL.update(token=token, loop=loop, stop=stop)
+    except OSError as exc:
+        log.warning("can't write %s (%s); stop me with Ctrl-C", CONTROL_TOKEN_FILE, exc)
     if window_state is not None:
         window_state.update(loop=loop, stop=stop, url=page_url)
         window_state["ready"].set()
@@ -1474,6 +1504,11 @@ async def main(
         pass
     finally:
         httpd.shutdown()
+        try:
+            if CONTROL_TOKEN_FILE.read_text(encoding="utf-8").split()[-1] == token:
+                CONTROL_TOKEN_FILE.unlink()
+        except (OSError, IndexError):
+            pass
         for task in background:
             task.cancel()
         await bus.close()
