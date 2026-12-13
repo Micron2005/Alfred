@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Micron OS shell server. This is the front door on Alfred's brain machine.
 
-    python3 run_server.py --config configs/desktop.toml --port 8710
+    python3 run_server.py --config configs/desktop.toml --port 8720
+    python3 run_server.py --doctor       # check Ollama, models, port, audio; exit
 
 Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
-and serves the Micron OS shell at http://localhost:8710. The REPL keeps
+and serves the Micron OS shell at http://localhost:8720 (8710 belongs to the
+MicronOS shell preview, so Alfred stays off it). The REPL keeps
 working; this is an additional interface, not a replacement.
 
 The HTTP server and Alfred core use the standard library. The optional
@@ -76,7 +78,7 @@ from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
 from alfred.worker.runtime import WorkerRuntime
 from alfred.worker.handlers.files import is_protected_path
-from alfred import shell_lock, wsl
+from alfred import doctor, shell_lock, wsl
 from alfred.speech_text import speakable, split_spoken
 
 log = logging.getLogger("alfred.server")
@@ -128,10 +130,13 @@ def _folder_path(raw: str) -> Path:
     return path
 
 
+DEFAULT_PORT = 8720  # 8710 is the MicronOS shell preview's
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/desktop.toml")
-    ap.add_argument("--port", type=int, default=8710)
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--host", default="127.0.0.1",
                     help="0.0.0.0 to reach the shell from other machines")
     ap.add_argument("--project", default=None, help="default project id for the shell")
@@ -139,6 +144,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="open the page in the default browser once the server is up")
     ap.add_argument("--window", action="store_true",
                     help="open Alfred in an app window instead of a browser tab")
+    ap.add_argument("--doctor", action="store_true",
+                    help="check Ollama, models, port, audio and optional parts, then exit")
     return ap.parse_args(argv)
 
 
@@ -1487,6 +1494,11 @@ async def main(
     )
 
     cfg = load(args.config)
+    checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
+    log.info("%s", doctor.report(checks))
+    for failure in doctor.blocking(checks):
+        log.error("Alfred cannot start: %s", failure.detail)
+        raise SystemExit(1)
     try:
         bus, join_url = await connect_core(cfg)
     except (BusUnreachable, RuntimeError) as exc:
@@ -1572,8 +1584,16 @@ async def main(
         hosting.stop_server()
 
 
+def run_doctor(args: argparse.Namespace) -> int:
+    checks = doctor.run_checks(load(args.config), args.host, args.port)
+    print(doctor.report(checks))
+    return 1 if any(c.status == doctor.FAIL for c in checks) else 0
+
+
 def run_cli(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.doctor:
+        raise SystemExit(run_doctor(args))
     if args.window:
         run_window(args)
     else:

@@ -24,9 +24,15 @@ supervisor_tick_s = 30
 # poor decomposition. The planner validates and retries, so this degrades
 # into "handled without delegation" rather than into nonsense.
 provider   = "ollama"
-model      = "qwen2.5:7b"
-ollama_url = "http://127.0.0.1:11434"
-vision_model = "llava:7b"   # ollama pull llava:7b — the eyes
+# Models this desktop actually has (`ollama list`). Alfred never pulls a
+# model; if this one is missing he says so and names the installed ones.
+# qwen2.5:7b was the original pick; pull it yourself to switch back.
+model      = "llama3.1:8b-instruct-q4_K_M"
+# [::1], not 127.0.0.1: on this Windows desktop WSL's relay also holds
+# 127.0.0.1:11434 and answers with a different (WSL) Ollama. Windows Ollama
+# answers on [::1]. `python run_server.py --doctor` shows which is which.
+ollama_url = "http://[::1]:11434"
+vision_model = "llama3.2-vision"   # installed; llava:7b is not (on Windows)
 
 # --- speed tuning for an 8GB card, all local ---
 keep_alive  = "30m"    # hold the model in VRAM between messages ("-1" = forever)
@@ -47,7 +53,7 @@ num_predict = 1024     # cap reply length; raise for long technical answers
 # Frames never leave this machine, whatever [core] uses for words. The panel
 # shows the indicator and switch; saying "look away" / "eyes on" does the same.
 # Seeing grants no permission to act.
-# Off by default here: llava beside qwen2.5:7b overfills the 8GB card and
+# Off by default here: a vision model beside the 8B chat model overfills the 8GB card and
 # 15GB of RAM. Set true (or say "eyes on") once that has been measured.
 [sight]
 enabled  = false
@@ -85,7 +91,7 @@ capabilities = [
     "ui.windows", "ui.act",
     "media.inspect",
     "media.play",
-    # Image and video work once llava:7b is pulled; uncomment then:
+    # Image and video work with vision_model above; uncomment once measured:
     # "vision.describe", "media.video", "media.watch",
     # screen.view is for looking at OTHER machines' screens on request; the
     # owner's own screen is [sight] above, not a worker capability.

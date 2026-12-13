@@ -67,6 +67,17 @@ and send results back.
     # brain: start.sh / start.bat -- runs the server in Alfred's app window
     python run_server.py --config configs/desktop.toml --window
 
+Alfred's page is on port 8720 by default (8710 is the MicronOS shell
+preview's). Use `--port` to pick another, or `start.bat desktop 8730`.
+Before starting he runs a doctor check and logs it: Ollama reachable,
+configured models installed, port free, microphone and speaker present,
+optional packages present. To run only the check:
+
+    python run_server.py --config configs/desktop.toml --doctor
+
+If Ollama is down or the model is missing, chat says so plainly within a few
+seconds instead of hanging. Alfred never pulls models himself.
+
 `pywebview` is optional; without it Alfred uses Edge or Chrome app mode when
 available, and otherwise opens the default browser.
 
@@ -164,7 +175,7 @@ The password is on Alfred's page. Say “you can drive the work computer” for
 an unlimited grant, or approve each action as it appears. “Take away hands”
 or STOP ends access; closing the join window disconnects that machine.
 
-The page at http://127.0.0.1:8710 (`panel/index.html`, served when the Micron
+The page at http://127.0.0.1:8720 (`panel/index.html`, served when the Micron
 OS shell is not installed, always at `/panel`) is the whole control surface:
 chat, which machines are online, "Give it a job" for a new one, approve or
 decline parked changes, the join command to copy, the lock. The REPL
