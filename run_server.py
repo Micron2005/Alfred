@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Micron OS shell server. This is the front door on Alfred's brain machine.
+"""Alfred's server. This is the front door on Alfred's brain machine.
 
     python3 run_server.py --config configs/desktop.toml --port 8720
     python3 run_server.py --doctor       # check Ollama, models, port, audio; exit
 
 Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
-and serves the Micron OS shell at http://localhost:8720 (8710 belongs to the
-MicronOS shell preview, so Alfred stays off it). The REPL keeps
+and serves Alfred's own panel at http://localhost:8720 (8710 belongs to the
+MicronOS shell preview, so Alfred stays off it). Alfred does not serve the
+MicronOS shell, its apps or its wallpaper: that is MicronOS's own server. The REPL keeps
 working; this is an additional interface, not a replacement.
 
 The HTTP server and Alfred core use the standard library. The optional
@@ -17,8 +18,7 @@ there is one Alfred — two simultaneous conversations would interleave his
 memory writes.
 
 Endpoints:
-    GET  /                    the Micron OS shell if installed, else Alfred's own panel
-    GET  /panel               Alfred's own panel: chat, machines, approvals, enrolment
+    GET  / and /panel         Alfred's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/workshop        active projects with decisions, questions and recent work
@@ -84,22 +84,10 @@ from alfred.speech_text import speakable, split_spoken
 log = logging.getLogger("alfred.server")
 _SPELL_WORDS_LOCK = threading.Lock()
 _FOLDERS_LOCK = threading.Lock()
-SHELL = Path(__file__).parent / "shell" / "index.html"
 PANEL = Path(__file__).parent / "panel" / "index.html"
-LOGIN_HTML = (Path(__file__).parent / "shell" / "login.html").read_text() \
-    if (Path(__file__).parent / "shell" / "login.html").exists() else "<h1>Micron OS locked</h1>"
-APPS_DIR = Path(__file__).parent / "apps"
-APPDATA_DIR = Path("~/.alfred/appdata").expanduser()
 INBOX_DIR = Path("~/.alfred/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_PRESENCE_FRAME_BYTES = 2 * 1024 * 1024
-MAX_APPDATA_BYTES = 5 * 1024 * 1024
-MIME_BY_EXT = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
-               ".css": "text/css", ".json": "application/json",
-               ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg"}
-WALLPAPER = Path("~/.alfred/wallpaper.img").expanduser()
-WALLPAPER_MIME = Path("~/.alfred/wallpaper.mime").expanduser()
-MAX_WALLPAPER_BYTES = 15 * 1024 * 1024
 STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
 TTS_HINT = "install piper on the core, or bring the Pi online with speech.synthesize"
 
@@ -540,7 +528,7 @@ class Bridge:
 
 def make_handler(bridge: Bridge):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "MicronOS/0.1"
+        server_version = "Alfred/0.1"
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -571,17 +559,13 @@ def make_handler(bridge: Bridge):
                 self._json(200, {"ok": True, "locked": shell_lock.is_set()})
                 return
             if shell_lock.is_set() and not self._authed():
-                if self.path == "/panel" or (self.path in {"/", "/index.html"} and not SHELL.exists()):
+                if self.path in {"/", "/index.html", "/panel"}:
                     self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")  # asks for the password itself
-                elif self.path in {"/", "/index.html"}:
-                    self._send(200, LOGIN_HTML.encode(), "text/html; charset=utf-8")
                 else:
                     self._json(401, {"error": "locked"})
                 return
-            if self.path == "/panel" or (self.path in {"/", "/index.html"} and not SHELL.exists()):
+            if self.path in {"/", "/index.html", "/panel"}:
                 self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")
-            elif self.path in {"/", "/index.html"}:
-                self._send(200, SHELL.read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/history":
                 self._json(200, {
                     "turns": bridge.alfred.state.recent_turns_at(
@@ -641,56 +625,6 @@ def make_handler(bridge: Bridge):
                     self._json(200, bridge.status())
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
-            elif self.path == "/api/apps":
-                # An app is a folder in apps/ with an app.json. That is the
-                # entire registry — no database, no build step. Delete the
-                # folder and the app has never existed.
-                apps = []
-                if APPS_DIR.is_dir():
-                    for d in sorted(APPS_DIR.iterdir()):
-                        manifest = d / "app.json"
-                        if d.is_dir() and manifest.exists():
-                            try:
-                                meta = json.loads(manifest.read_text())
-                                meta["id"] = d.name
-                                apps.append(meta)
-                            except Exception:
-                                continue
-                self._json(200, {"apps": apps})
-            elif self.path.startswith("/apps/"):
-                # Static serving, jailed to the apps directory.
-                raw = self.path.split("?")[0].removeprefix("/apps/")
-                rel = raw.rstrip("/") or ""
-                target = (APPS_DIR / rel).resolve()
-                if target.is_dir():
-                    target = target / "index.html"
-                try:
-                    target.relative_to(APPS_DIR.resolve())  # traversal jail
-                except ValueError:
-                    self._json(404, {"error": "no such app"})
-                    return
-                if not target.is_file():
-                    self._json(404, {"error": "no such app file"})
-                    return
-                mime = MIME_BY_EXT.get(target.suffix.lower(), "application/octet-stream")
-                self._send(200, target.read_bytes(), mime)
-            elif self.path.startswith("/api/appdata/"):
-                app_id = self.path.split("?")[0].removeprefix("/api/appdata/").strip("/")
-                store = (APPDATA_DIR / f"{app_id}.json").resolve()
-                if not app_id or "/" in app_id or not str(store).startswith(str(APPDATA_DIR.resolve())):
-                    self._json(400, {"error": "bad app id"})
-                    return
-                if store.exists():
-                    self._send(200, store.read_bytes(), "application/json")
-                else:
-                    self._json(200, {})
-            elif self.path.startswith("/wallpaper"):
-                if WALLPAPER.exists():
-                    mime = (WALLPAPER_MIME.read_text().strip()
-                            if WALLPAPER_MIME.exists() else "image/jpeg")
-                    self._send(200, WALLPAPER.read_bytes(), mime)
-                else:
-                    self._json(404, {"error": "no wallpaper set"})
             elif self.path == "/api/health":
                 self._json(200, {"ok": True})
             else:
@@ -1405,43 +1339,6 @@ def make_handler(bridge: Bridge):
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
-            if self.path.startswith("/api/appdata/"):
-                app_id = self.path.removeprefix("/api/appdata/").strip("/")
-                if not app_id or "/" in app_id:
-                    self._json(400, {"error": "bad app id"})
-                    return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if length > MAX_APPDATA_BYTES:
-                        self._json(400, {"error": "app data over 5MB"})
-                        return
-                    body = self.rfile.read(length)
-                    json.loads(body)  # must be valid JSON; apps store state, not blobs
-                    APPDATA_DIR.mkdir(parents=True, exist_ok=True)
-                    (APPDATA_DIR / f"{app_id}.json").write_bytes(body)
-                    self._json(200, {"ok": True})
-                except json.JSONDecodeError:
-                    self._json(400, {"error": "app data must be JSON"})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
-            if self.path == "/api/wallpaper":
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if length <= 0 or length > MAX_WALLPAPER_BYTES:
-                        self._json(400, {"error": "wallpaper must be under 15MB"})
-                        return
-                    mime = self.headers.get("Content-Type", "image/jpeg")
-                    if not mime.startswith("image/"):
-                        self._json(400, {"error": "wallpaper must be an image"})
-                        return
-                    WALLPAPER.parent.mkdir(parents=True, exist_ok=True)
-                    WALLPAPER.write_bytes(self.rfile.read(length))
-                    WALLPAPER_MIME.write_text(mime)
-                    self._json(200, {"ok": True})
-                except Exception as exc:
-                    self._json(500, {"error": str(exc)})
-                return
             if self.path != "/api/chat":
                 self._json(404, {"error": "no such path"})
                 return
@@ -1553,8 +1450,7 @@ async def main(
         "127.0.0.1" if args.window or args.host == "0.0.0.0" else args.host
     )
     page_url = f"http://{page_host}:{httpd.server_port}"
-    log.info("%s at %s", "Micron OS shell" if SHELL.exists() else "Alfred's panel",
-             page_url)
+    log.info("Alfred's panel at %s", page_url)
     if args.open and window_state is None:
         webbrowser.open(page_url)
 

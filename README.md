@@ -1,15 +1,21 @@
 # Alfred
 
-The butler. His mind (core, planner, memory), his hands (worker handlers),
-his senses (capabilities, probe), and his runners. This repository is HIM --
-and only him.
+A.L.F.R.E.D. (Adaptive Local Framework for Research, Execution, and
+Delegation): the owner's local-first personal assistant. His mind (core,
+planner, memory), his hands (worker handlers), his senses (capabilities,
+probe), and his runners. This repository is Alfred and only Alfred.
 
-His house is a separate repository: **MicronOS** (cloned locally to ~/micron-os) -- the shell, the apps,
-the configs, the deploy. He may renovate the house (house_edit,
-owner-approved, git-revertible). He may never edit this repository:
-ALFRED IS NOT HIS OS, and the code layout now says so.
+MicronOS (the owner's operating system) and Micron Core (the owner's local
+model) are separate projects in separate repositories. Alfred does not serve
+the MicronOS shell. Two leftovers from when they were one project still reach
+into MicronOS and are flagged in DIRECTION.md: `alfred/provider.py` (a plug
+for an old MicronOS assistant interface) and the `house_edit` / `self_update`
+OS actions in `alfred/worker/handlers/oscontrol.py`, which can edit or pull
+`~/micron-os` with approval. See DIRECTION.md for who Alfred is, the
+architecture rules and the build order.
 
-Run him: see micron-os/DEPLOY.md -- the house fetches its butler.
+Run him on Windows with `start.bat` (Linux: `start.sh`). Tests use only the
+standard library: `python -m unittest discover -s tests`.
 
 ## Projects: resume where you stopped
 
@@ -175,8 +181,7 @@ The password is on Alfred's page. Say “you can drive the work computer” for
 an unlimited grant, or approve each action as it appears. “Take away hands”
 or STOP ends access; closing the join window disconnects that machine.
 
-The page at http://127.0.0.1:8720 (`panel/index.html`, served when the Micron
-OS shell is not installed, always at `/panel`) is the whole control surface:
+The page at http://127.0.0.1:8720 (`panel/index.html`, also at `/panel`) is the whole control surface:
 chat, which machines are online, "Give it a job" for a new one, approve or
 decline parked changes, the join command to copy, the lock. The REPL
 (`run_core.py`, `/nodes`, `/assign`) and the API (`GET /api/status`,

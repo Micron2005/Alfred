@@ -59,6 +59,17 @@ class PortTests(unittest.TestCase):
         self.assertEqual(run_server.parse_args([]).port, 8720)
         self.assertNotEqual(run_server.DEFAULT_PORT, 8710)
 
+    def test_micronos_shell_is_not_served(self):
+        # Alfred serves only his own panel; the shell, its apps, app data and
+        # wallpaper belong to MicronOS's own server.
+        from pathlib import Path
+        for name in ("SHELL", "APPS_DIR", "APPDATA_DIR", "WALLPAPER"):
+            self.assertFalse(hasattr(run_server, name), name)
+        source = Path(run_server.__file__).read_text(encoding="utf-8")
+        for route in ('"/api/apps"', '"/apps/"', '"/api/appdata/"',
+                      '"/wallpaper"', '"/api/wallpaper"'):
+            self.assertNotIn(route, source, route)
+
     def test_port_stays_configurable(self):
         self.assertEqual(run_server.parse_args(["--port", "8730"]).port, 8730)
 
