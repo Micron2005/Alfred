@@ -457,7 +457,7 @@ class Bridge:
         with self._voice_status_lock:
             if (self._voice_status_cache is not None
                     and now - self._voice_status_at < 30):
-                return dict(self._voice_status_cache)
+                return self._with_voiceprint(dict(self._voice_status_cache))
             advertised = self.speech_available()
             self._voice_status_cache = {
                 "stt": (
@@ -473,7 +473,10 @@ class Bridge:
                 "tts_hint": TTS_HINT,
             }
             self._voice_status_at = now
-            status = dict(self._voice_status_cache)
+            return self._with_voiceprint(dict(self._voice_status_cache))
+
+    def _with_voiceprint(self, status: dict) -> dict:
+        """How far he has got learning the owner's voice (always fresh)."""
         try:
             status["voiceprint"] = self.alfred.voiceprint.status()
         except Exception:
