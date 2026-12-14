@@ -19,7 +19,7 @@ from alfred.bus.hosting import stop_server
 from alfred.bus.nats_bus import BusUnreachable
 from alfred.capabilities import eligible_for
 from alfred.contracts import Assignment
-from alfred.config import load
+from alfred.config import load, machine_config
 from alfred.core.alfred import Alfred
 from alfred.llm import ModelUnavailable
 from alfred.worker.runtime import WorkerRuntime
@@ -151,7 +151,7 @@ async def handle_command(alfred, line: str) -> str:
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/desktop.toml")
+    ap.add_argument("--config", default=None, help="default: this computer's own")
     ap.add_argument("--project", default=None, help="existing project id")
     ap.add_argument("--new-project", default=None, help="name for a new project")
     args = ap.parse_args()
@@ -160,7 +160,7 @@ async def main() -> None:
         level=logging.INFO, format="%(asctime)s %(name)-18s %(levelname)-7s %(message)s"
     )
 
-    cfg = load(args.config)
+    cfg = load(args.config or machine_config())
     try:
         bus, join_url = await connect_core(cfg)
     except (BusUnreachable, RuntimeError) as exc:

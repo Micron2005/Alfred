@@ -73,7 +73,7 @@ from alfred.bus import connect_core, hosting
 from alfred.bus.auth import load_token
 from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
-from alfred.config import load
+from alfred.config import load, machine_config
 from alfred.contracts import Assignment
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
@@ -158,7 +158,8 @@ DEFAULT_PORT = 8720  # 8710 is the MicronOS shell preview's
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/desktop.toml")
+    ap.add_argument("--config", default=None,
+                    help="default: this computer's own (see ~/.alfred/machine_config)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--host", default="127.0.0.1",
                     help="0.0.0.0 to reach the shell from other machines")
@@ -538,6 +539,7 @@ class Bridge:
                 "pending_actions": self.alfred.state.pending_actions(),
                 "bus": {
                     "kind": self.alfred.cfg["bus"]["kind"],
+                    "network": hosting.open_to_network(self.alfred.cfg),
                     "join_url": self.join_url,
                     "join_token": self.join_token,
                     "open": self.bus_open,
@@ -1395,7 +1397,7 @@ async def main(
         level=logging.INFO, format="%(asctime)s %(name)-16s %(levelname)-7s %(message)s"
     )
 
-    cfg = load(args.config)
+    cfg = load(args.config or machine_config())
     checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
     log.info("%s", doctor.report(checks))
     for failure in doctor.blocking(checks):
@@ -1498,7 +1500,7 @@ async def main(
 
 
 def run_doctor(args: argparse.Namespace) -> int:
-    checks = doctor.run_checks(load(args.config), args.host, args.port)
+    checks = doctor.run_checks(load(args.config or machine_config()), args.host, args.port)
     print(doctor.report(checks))
     return 1 if any(c.status == doctor.FAIL for c in checks) else 0
 

@@ -76,9 +76,17 @@ suggestions and “add to my words”. It runs locally; install it with
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
 The machine running Alfred's brain hosts the bus (`nats-server`, installed by
-`install.sh`, started and stopped by `run_server.py`/`run_core.py`) and
-broadcasts its address on the LAN. Other machines can pull work from the bus
-and send results back.
+`install.sh`, started and stopped by `run_server.py`/`run_core.py`). Other
+machines can pull work from the bus and send results back.
+
+By default the bus stays on the brain: it listens on 127.0.0.1 only and
+nothing is announced on the LAN, so no other device on the Wi-Fi can see it
+or give Alfred work. To let other machines join, add this to the brain's
+config and restart Alfred; he then listens on every interface and broadcasts
+his address:
+
+    [bus]
+    network = true
 
     # brain: start.sh / start.bat -- runs the server in Alfred's app window
     python run_server.py --config configs/desktop.toml --window
@@ -89,7 +97,7 @@ Before starting he runs a doctor check and logs it: Ollama reachable,
 configured models installed, port free, microphone and speaker present,
 optional packages present. To run only the check:
 
-    python run_server.py --config configs/desktop.toml --doctor
+    python run_server.py --doctor          # this computer's own settings
 
 If Ollama is down or the model is missing, chat says so plainly within a few
 seconds instead of hanging. Alfred never pulls models himself.
@@ -135,13 +143,18 @@ The worker only needs to reach the brain's port 4222 (open it in the brain's
 firewall); the brain never connects to the worker. A worker started before
 the brain waits and says so once in a while.
 
-## Zenbook as the brain (for now)
+## Which settings each computer uses
 
-On the Zenbook, double-click `start-zenbook.bat` to run Alfred with
-`configs/zenbook-brain.toml`. The `llama3.1:8b-instruct-q4_K_M` and
-`llama3.2-vision` models are already pulled, so startup does not need to
-download them. When the desktop takes over, use `start.bat` with its default
-`desktop.toml` and run the Zenbook with `configs/zenbook.toml`.
+Alfred's home is the desktop (`configs/desktop.toml`). The Zenbook is for
+testing him for now (`configs/zenbook-brain.toml`). Each computer names its
+own settings in `~/.alfred/machine_config`, one line such as
+`zenbook-brain`; with no file he uses the desktop's. The Alfred icon,
+`start.bat`, `check_pc.py` and `--doctor` all follow it, so the icon that
+OneDrive copies to both computers starts each with its own settings. Pass
+`--config` (or a name to `start.bat`) to override.
+
+When the desktop runs Alfred, run the Zenbook as one of his devices with
+`python run_worker.py --config configs/zenbook.toml`.
 
 ## Zenbook jobs
 

@@ -1925,6 +1925,10 @@
       box.innerHTML = `<div class="hint">This desktop runs with <code>[bus] kind = "local"</code>, which is single-machine only. Set <code>kind = "nats"</code> in its config and restart to let other machines join.</div>`;
       return;
     }
+    if (!bus.network) {
+      box.innerHTML = `<div class="hint">Other machines can't join: Alfred keeps his machine network on this PC, so nothing else on the Wi-Fi can see it or give him work. To let a laptop or Pi join, add <code>network = true</code> under <code>[bus]</code> in his config and restart him.</div>`;
+      return;
+    }
     const url = bus.join_url, port = url ? url.split(":").pop() : "4222";
     const token = bus.join_token || "";
     const pinned = bus.wsl && !bus.wsl.auto_works;

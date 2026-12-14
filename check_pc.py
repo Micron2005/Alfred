@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from alfred.config import machine_config
+
 ROOT = Path(__file__).resolve().parent
 PASS, FAIL, WARN, SKIP = "PASS", "FAIL", "WARN", "SKIP"
 
@@ -649,7 +651,7 @@ def check_ollama_down(cfg: dict, work: Path) -> list[Result]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--config", default=str(ROOT / "configs" / "desktop.toml"))
+    ap.add_argument("--config", default=None, help="default: this computer's own")
     ap.add_argument("--quick", action="store_true", help="skip the model reply and speech")
     ap.add_argument("--no-sound", action="store_true",
                     help="don't say a test sentence out loud for the microphone check")
@@ -668,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     checks_dir = Path.home() / ".alfred" / "checks"
     work = Path(tempfile.mkdtemp(prefix="alfred-check-"))
+    args.config = args.config or str(machine_config())
     with open(args.config, "rb") as fh:
         cfg = tomllib.load(fh)
 
