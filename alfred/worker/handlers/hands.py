@@ -8,9 +8,8 @@ Two capabilities:
     ui.act       ONE action from the closed catalog below. Never dispatched
                  without the owner's approval (the panel card) or a standing
                  "let Alfred drive" grant with minutes left on it; the core
-                 marks the task `_approved` either way and this handler
-                 refuses anything unmarked, so a task that slips past the gate
-                 still does nothing.
+                 marks the task `_approved` and signs it either way; this
+                 handler refuses anything without a valid approval signature.
 
 Two backends behind one interface: Windows through PowerShell (the owner
 runs Alfred inside WSL, so `powershell.exe` reaches the real desktop), and
@@ -35,6 +34,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from alfred import approvals
 from alfred import wsl
 from alfred.contracts import Task, TaskResult
 from alfred.worker.handlers import handler
@@ -540,11 +540,11 @@ async def ui_act(task: Task, cfg: dict) -> TaskResult:
     if action not in ACTIONS:
         return TaskResult(task_id=task.id, worker_id="", status="rejected",
                           error=f"'{action}' is not in the catalog: {', '.join(ACTIONS)}")
-    if not task.inputs.get("_approved"):
+    reason = approvals.refusal(task, cfg)
+    if reason:
         return TaskResult(
             task_id=task.id, worker_id="", status="rejected",
-            error="ui.act without the owner's approval or a driving grant; this task should "
-                  "have been parked as a pending action, not dispatched",
+            error=f"ui.act without owner approval: {reason}",
         )
     if not task.idempotency_key:
         return TaskResult(task_id=task.id, worker_id="", status="error",

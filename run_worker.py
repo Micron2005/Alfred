@@ -19,6 +19,7 @@ import logging
 
 from alfred.bus import build_bus, resolve_url
 from alfred.bus.auth import save_token
+from alfred.approvals import save_public_key
 from alfred.config import load
 from alfred.worker.runtime import WorkerRuntime
 
@@ -30,6 +31,8 @@ async def main() -> None:
                     help="nats://HOST:4222 or 'auto'; overrides [bus] in the config")
     ap.add_argument("--token", default=None,
                     help="machine-network password from Alfred's page")
+    ap.add_argument("--brain-key", default=None,
+                    help="Alfred's approval key from the brain page")
     ap.add_argument("--hands", action="store_true",
                     help="allow this machine to offer Alfred's screen and hands")
     args = ap.parse_args()
@@ -45,6 +48,11 @@ async def main() -> None:
         cfg["bus"]["url"] = args.bus
     if args.token is not None:
         save_token(cfg, args.token)
+    if args.brain_key is not None:
+        try:
+            save_public_key(cfg, args.brain_key)
+        except ValueError as exc:
+            ap.error(f"invalid --brain-key: {exc}")
     if cfg["bus"]["kind"] != "nats":
         print("a worker on another machine needs [bus] kind = \"nats\" "
               "(kind = \"local\" never leaves this process)")

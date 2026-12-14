@@ -218,7 +218,8 @@ class DoctorTests(unittest.TestCase):
 
     def test_optional_packages_listed(self):
         names = [c.name for c in doctor.check_packages()]
-        self.assertEqual(names, ["faster-whisper", "piper-tts", "pywebview"])
+        self.assertEqual(
+            names, ["faster-whisper", "piper-tts", "pywebview", "cryptography"])
 
     def test_report_is_plain_text(self):
         text = doctor.report([doctor.Check("port", doctor.OK, "127.0.0.1:8720 is free")])

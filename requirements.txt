@@ -32,5 +32,8 @@ pyspellchecker>=0.8
 # Google Docs on the Zenbook: pip install google-auth-oauthlib
 google-auth-oauthlib>=1.2
 
+# Signs owner approvals.
+cryptography>=41
+
 # Optional: Alfred's own app window on the brain
 pywebview>=5.0

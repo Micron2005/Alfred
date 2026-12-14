@@ -8,6 +8,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from alfred import approvals
 from alfred.contracts import Task, TaskResult
 from alfred.worker.handlers import fail, handler, ok, refuse
 from alfred.worker.handlers.oscontrol import PROTECTED_PATHS
@@ -386,12 +387,9 @@ def describe_action(action: str, inputs: dict) -> str:
 async def files_change(task: Task, _cfg: dict) -> TaskResult:
     inputs = task.inputs
     action = inputs.get("action")
-    if inputs.get("_approved") is not True:
-        return refuse(
-            task,
-            "files.change without owner approval; this task should have been "
-            "parked as a pending action, not dispatched",
-        )
+    reason = approvals.refusal(task, _cfg)
+    if reason:
+        return refuse(task, f"files.change without owner approval: {reason}")
     if not task.idempotency_key:
         return fail(task, "refusing a file change without an idempotency_key")
 
