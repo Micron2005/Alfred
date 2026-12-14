@@ -106,10 +106,27 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
                     companion.blocked(self.clock()), "asleep")
 
         awake = self.make_companion()
+        awake.set(snooze_minutes=5)
         self.assertEqual(
             awake.command("I'm back"),
             "All right. I'll speak up again when there's something worth saying.",
         )
+        self.assertIsNone(awake.snoozed_until)
+
+    async def test_awake_new_wake_phrases_do_not_clear_snooze_or_state(self):
+        companion = self.make_companion()
+        companion.set(snooze_minutes=5)
+        snoozed_until = companion.snoozed_until
+        saved_asleep_since = self.state.setting("companion_asleep_since")
+        saved_snooze = self.state.setting("companion_snooze_until")
+
+        self.assertIsNone(companion.command("good morning"))
+
+        self.assertEqual(companion.snoozed_until, snoozed_until)
+        self.assertEqual(
+            self.state.setting("companion_asleep_since"), saved_asleep_since)
+        self.assertEqual(
+            self.state.setting("companion_snooze_until"), saved_snooze)
 
     async def test_sleep_and_wake_phrases_require_full_matches(self):
         companion = self.make_companion()
@@ -282,6 +299,35 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["greeting"], "Hello.")
         greet.assert_awaited_once()
+
+    async def test_awake_good_morning_uses_normal_conversation(self):
+        project_id = self.core.state.create_project(
+            "NORMAL_PROJECT_NAME", "A normal project briefing.")
+        self.assertIsNone(self.core.companion.command("good morning"))
+        self.core.companion.set(snooze_minutes=5)
+        snoozed_until = self.core.companion.snoozed_until
+        saved_asleep_since = self.core.state.setting("companion_asleep_since")
+        saved_snooze = self.core.state.setting("companion_snooze_until")
+
+        with patch(
+            "alfred.core.alfred.llm.complete",
+            new_callable=AsyncMock,
+            return_value="Good morning.",
+        ) as complete:
+            reply = await self.core.converse("good morning", project_id)
+
+        self.assertEqual(reply, "Good morning.")
+        prompt = complete.await_args.args[0]
+        self.assertIn("NORMAL_PROJECT_NAME", prompt)
+        self.assertNotIn("The owner is asleep", prompt)
+        self.assertEqual(self.core.companion.snoozed_until, snoozed_until)
+        self.assertEqual(
+            self.core.state.setting("companion_asleep_since"),
+            saved_asleep_since,
+        )
+        self.assertEqual(
+            self.core.state.setting("companion_snooze_until"), saved_snooze)
+        complete.assert_awaited_once()
 
 
 if __name__ == "__main__":

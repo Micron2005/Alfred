@@ -648,6 +648,8 @@ class Companion:
         )
         if waking:
             was_asleep = self.asleep
+            if not was_asleep and text not in existing_wake_phrases:
+                return None
             self.asleep_since = 0.0
             self._save("companion_asleep_since", 0)
             self.set(snooze_minutes=0)
