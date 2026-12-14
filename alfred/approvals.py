@@ -58,7 +58,12 @@ def ensure_signing_key(cfg: dict) -> Ed25519PrivateKey:
     private_path, public_path = _key_paths(cfg)
     if private_path.exists():
         raw = private_path.read_bytes()
-        secure_file.restrict_to_owner(private_path)
+        if raw and len(raw) != 32:
+            raise KeyProtectionError(
+                "approval_key is damaged; delete it to make a new one")
+    else:
+        raw = b""
+    if raw:
         key = Ed25519PrivateKey.from_private_bytes(raw)
     else:
         key = Ed25519PrivateKey.generate()
@@ -67,7 +72,7 @@ def ensure_signing_key(cfg: dict) -> Ed25519PrivateKey:
             format=serialization.PrivateFormat.Raw,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        secure_file.create_private_file(private_path, raw)
+    secure_file.create_private_file(private_path, raw)
 
     public_key = _public_key_bytes(key)
     encoded = base64.b64encode(public_key).decode("ascii")

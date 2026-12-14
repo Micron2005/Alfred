@@ -55,6 +55,41 @@ class ApprovalSignatureTests(unittest.TestCase):
             approvals.brain_public_key_b64(self.cfg),
         )
 
+    def test_empty_signing_key_is_replaced_and_public_key_is_written(self):
+        private_path = self.root / "approval_key"
+        public_path = self.root / "brain_public_key"
+        private_path.write_bytes(b"")
+
+        approvals.ensure_signing_key(self.cfg)
+
+        self.assertEqual(len(private_path.read_bytes()), 32)
+        self.assertEqual(
+            public_path.read_text(encoding="ascii").strip(),
+            approvals.brain_public_key_b64(self.cfg),
+        )
+
+    def test_damaged_signing_key_is_rejected(self):
+        (self.root / "approval_key").write_bytes(b"12345")
+
+        with self.assertRaisesRegex(
+            approvals.KeyProtectionError,
+            "approval_key is damaged; delete it to make a new one",
+        ):
+            approvals.ensure_signing_key(self.cfg)
+
+    def test_existing_signing_key_is_atomically_reprotected(self):
+        private_path = self.root / "approval_key"
+        original = private_path.read_bytes()
+
+        with patch.object(
+            approvals.secure_file, "create_private_file",
+            wraps=approvals.secure_file.create_private_file,
+        ) as create_private_file:
+            approvals.ensure_signing_key(self.cfg)
+
+        create_private_file.assert_called_once_with(private_path, original)
+        self.assertEqual(private_path.read_bytes(), original)
+
     @unittest.skipUnless(os.name == "nt", "Windows ACL assertion")
     def test_signing_key_has_owner_only_acl_and_public_key_is_written(self):
         private_path = self.root / "approval_key"
@@ -487,6 +522,50 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.core.approve_action(action_id)
 
+        self.assertEqual(len(dispatch_results), 1)
+        self.assertEqual(dispatch_results[0].status, "rejected")
+        self.assertEqual(dispatch_results[0].error, expected_error)
+        self.assertIn(expected_error, response)
+        submit.assert_not_awaited()
+        self.assertIsNone(self.core._approval_key)
+        self.assertTrue(target.exists())
+
+    async def test_damaged_key_rejects_approval_without_submission(self):
+        approved = self.root / "approved"
+        approved.mkdir()
+        target = approved / "note.txt"
+        target.write_text("keep me")
+        self.core.state.set_setting(
+            "approved_folders", json.dumps([str(approved)]))
+        private_path = self.root / "approval_key"
+        private_path.write_bytes(b"12345")
+        task = Task(
+            capability="files.change",
+            prompt="Delete note.txt",
+            idempotency_key="delete-note",
+            inputs={"action": "delete", "path": str(target)},
+        )
+        pending = await self.core._dispatch(task)
+        self.assertEqual(pending.status, "pending")
+        action_id = self.core.state.pending_actions()[0]["id"]
+        dispatch_results = []
+        original_dispatch_now = self.core._dispatch_now
+
+        async def capture_dispatch(approved_task):
+            result = await original_dispatch_now(approved_task)
+            dispatch_results.append(result)
+            return result
+
+        with (
+            patch.object(
+                self.core, "_dispatch_now", side_effect=capture_dispatch,
+            ),
+            patch.object(self.bus, "submit", new_callable=AsyncMock) as submit,
+        ):
+            response = await self.core.approve_action(action_id)
+
+        expected_error = (
+            "approval_key is damaged; delete it to make a new one")
         self.assertEqual(len(dispatch_results), 1)
         self.assertEqual(dispatch_results[0].status, "rejected")
         self.assertEqual(dispatch_results[0].error, expected_error)

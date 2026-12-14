@@ -79,18 +79,22 @@ def restrict_to_owner(path: Path) -> None:
 
 
 def create_private_file(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(
-        path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600,
-    )
-    os.close(fd)
+    temporary = path.with_name(path.name + ".tmp")
     try:
-        restrict_to_owner(path)
-    except Exception:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600,
+        )
+        os.close(fd)
+        restrict_to_owner(temporary)
+        with temporary.open("wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
         try:
-            path.unlink()
+            temporary.unlink()
         except OSError:
             pass
         raise
-    with path.open("wb") as stream:
-        stream.write(data)

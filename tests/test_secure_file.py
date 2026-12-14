@@ -90,8 +90,10 @@ class SecureFileTests(unittest.TestCase):
     def test_create_private_file_restricts_before_writing_and_cleans_on_error(self):
         path = self.root / "approval_key"
         sizes = []
+        protected_paths = []
 
         def check_empty(file_path):
+            protected_paths.append(file_path)
             sizes.append(file_path.stat().st_size)
 
         with patch.object(
@@ -100,7 +102,10 @@ class SecureFileTests(unittest.TestCase):
             secure_file.create_private_file(path, b"secret key bytes")
 
         self.assertEqual(sizes, [0])
+        self.assertEqual(
+            protected_paths, [path.with_name(path.name + ".tmp")])
         self.assertEqual(path.read_bytes(), b"secret key bytes")
+        self.assertFalse(path.with_name(path.name + ".tmp").exists())
 
         failed_path = self.root / "failed_key"
         with patch.object(
@@ -110,3 +115,5 @@ class SecureFileTests(unittest.TestCase):
             with self.assertRaises(secure_file.KeyProtectionError):
                 secure_file.create_private_file(failed_path, b"secret")
         self.assertFalse(failed_path.exists())
+        self.assertFalse(
+            failed_path.with_name(failed_path.name + ".tmp").exists())
