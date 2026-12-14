@@ -14,11 +14,6 @@
     --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
     font-family: var(--sans); font-size: 15px;
   }
-  body.light {
-    --bg: #f3efe6; --bg2: #f8f5ee; --card: #fffdf8; --line: #e3dccd; --line2: #d3cab6; --field: #f7f3ea;
-    --text: #24231f; --dim: #5f5a50; --faint: #8f897c; --you: #ece5d4; --on-accent: #fffdf8;
-    --brass: #8a7040; --brass-dim: #bba57a; --cyan: #4f7d74; --red: #a8473d; --amber: #9a7420; --green: #4f7a4a;
-  }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body { margin: 0; color: var(--text); overflow: hidden; background: var(--bg); }
@@ -34,7 +29,6 @@
          padding: 8px 10px; color: var(--dim); text-align: left; font-size: 14px; }
   .nav:hover { background: var(--card); color: var(--text); }
   .nav.on { background: var(--card); color: var(--text); font-weight: 600; }
-  body.light .nav:hover, body.light .nav.on { background: #ece6d8; }
   .nav svg { width: 18px; height: 18px; flex: none; }
   .nbadge { margin-left: auto; background: var(--brass); color: var(--on-accent); border-radius: 999px; font-size: 11px; font-weight: 700;
             padding: 1px 7px; display: none; }
@@ -435,8 +429,6 @@
     <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
   </div></section>
   <section class="page" id="page-settings"><div class="pagebody">
-    <div class="sec"><h3>Look</h3>
-      <div class="row"><span class="hint" style="flex:1">Graphite or ivory.</span><button class="btn" id="themebtn">Switch to ivory</button></div></div>
     <div class="sec"><h3>Conversation</h3>
       <div class="row" id="companion-modes">
         <button class="pill" data-companion-mode="quiet">Quiet</button>
@@ -503,10 +495,12 @@
     }, 1800);
   }
   let ink = "#ece6d8", brass = "#b59a63", blinkAt = 2500;
+  localStorage.removeItem("alfred.theme");   // his page is dark only
   function readColors() {
     const cs = getComputedStyle(document.body);
     ink = cs.getPropertyValue("--text").trim() || ink; brass = cs.getPropertyValue("--brass").trim() || brass;
   }
+  readColors();
   function draw(t) {
     const W = orb.width, c = W / 2, R = W * 0.4;
     let target = 0;
@@ -1416,16 +1410,6 @@
     const named = ((workshop && workshop.projects) || []).find((p) => p.name && low.includes(p.name.toLowerCase()));
     projView = named ? named.id : null; setProjPanel(true);
   }
-  function applyTheme(theme) {
-    document.body.classList.toggle("light", theme === "light");
-    $("themebtn").textContent = theme === "light" ? "Switch to graphite" : "Switch to ivory";
-    readColors();
-  }
-  applyTheme(localStorage.getItem("alfred.theme") || "dark");
-  $("themebtn").onclick = () => {
-    const theme = document.body.classList.contains("light") ? "dark" : "light";
-    localStorage.setItem("alfred.theme", theme); applyTheme(theme);
-  };
 
 
   // ---- machines ----
