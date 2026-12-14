@@ -35,6 +35,7 @@ from alfred.contracts import (
 from alfred.core import enrollment, planner, scheduler
 from alfred.core.cat import CatDesk
 from alfred.core.companion import Companion
+from alfred.core.initiative import Initiative
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
@@ -293,6 +294,8 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self._camera_evidence: dict | None = None
         self.hands = Hands(self.local_worker_id)
+        self.initiative = Initiative(
+            self.state, cfg, offer=self.companion.offer)
 
     def _approved_folders(self) -> list[str]:
         try:
@@ -1107,6 +1110,10 @@ class Alfred:
             if cat_reply is not None:
                 self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
+            initiative_reply = self._initiative_command(message, project_id)
+            if initiative_reply is not None:
+                self._remember(message, initiative_reply, [], project_id, via=via)
+                return initiative_reply
             companion_reply = self.companion.command(message)
             if companion_reply is not None:
                 self._remember(message, companion_reply, [], project_id, via=via)
@@ -1280,6 +1287,13 @@ class Alfred:
         small_talk = not attachments and (
             sum_finding is not None or not self._might_need_work(message))
         recent = self._recent_conversation(project_id, small_talk=small_talk)
+        if not small_talk and self.initiative.following(project_id):
+            # Something said about a project he follows: weighed later, in
+            # the background, once the conversation pauses. Never in the way
+            # of this reply.
+            self.initiative.trigger(
+                "conversation", f'He said: "{message[:600]}"',
+                project_id=project_id, key=f"conversation:{uuid.uuid4().hex}")
         briefing, pending = self._conversation_briefing(
             project_id, message=message, small_talk=small_talk)
 
@@ -2634,6 +2648,101 @@ class Alfred:
                 log.exception("supervisor tick failed")
             await asyncio.sleep(tick)
 
+    INITIATIVE_IDLE_S = 20      # the conversation has paused this long
+    INITIATIVE_SCAN_S = 60
+
+    async def initiative_loop(self, tick: float = 5.0) -> None:
+        """Noticing (a folder listing), deliberating and running his own jobs.
+        Deliberation waits until nobody is mid-conversation, so it never
+        holds up a reply; the jobs never call the model at all."""
+        last_scan = 0.0
+        while True:
+            try:
+                now = time.time()
+                if now - last_scan >= self.INITIATIVE_SCAN_S:
+                    last_scan = now
+                    self.initiative.scan()
+                self.initiative.run_due_jobs()
+                self.initiative.retry_held()
+                last = self.state.db.execute(
+                    "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+                ).fetchone()
+                quiet_for = now - float((last["at"] if last else 0) or 0)
+                if not self._talking and quiet_for >= self.INITIATIVE_IDLE_S:
+                    await self.initiative.deliberate_pending(limit=1)
+            except Exception:
+                log.exception("initiative loop failed")
+            await asyncio.sleep(tick)
+
+    _STOP_RE = re.compile(
+        r"(?:stop|stop that|stop it|cancel that|cancel it|never mind|don'?t do that)",
+        re.IGNORECASE)
+    _WHY_RE = re.compile(
+        r"(?:why(?:'d| did) you (?:do|say|make|pull up) (?:that|this|it)"
+        r"|what made you (?:do|say) (?:that|this|it)|why that)",
+        re.IGNORECASE)
+    _LEAVE_RE = re.compile(
+        r"(?:leave|don'?t touch|hands off|stay out of)\s+(?:the\s+)?(.+?)"
+        r"(?:\s+(?:project|alone))*", re.IGNORECASE)
+    _MAY_TOUCH_RE = re.compile(
+        r"you can (?:work on|touch)\s+(?:the\s+)?(.+?)(?:\s+project)?\s+again",
+        re.IGNORECASE)
+    _FOLLOW_RE = re.compile(
+        r"(?:keep an eye on|follow)\s+(?:the\s+)?(.+?)(?:\s+project)?",
+        re.IGNORECASE)
+    _UNFOLLOW_RE = re.compile(
+        r"stop following\s+(?:the\s+)?(.+?)(?:\s+project)?", re.IGNORECASE)
+
+    def _initiative_command(self, message: str, project_id: str | None) -> str | None:
+        """The owner's controls over Alfred's own initiative. Plain code: a
+        stop, a hands-off or a "why" never waits on the model."""
+        text = re.sub(r"^\s*alfred\s*,?\s*", "", message.strip(), flags=re.IGNORECASE)
+        text = text.strip().rstrip(".!?").strip()
+        if self._WHY_RE.fullmatch(text):
+            return self.initiative.explain()
+        if self._STOP_RE.fullmatch(text):
+            stopped = self.initiative.stop()
+            if not stopped:
+                return None
+            return (f"Stopped. {'That' if stopped == 1 else 'Those'} won't run, "
+                    "and I won't start it again on my own.")
+        for pattern, action in (
+            (self._UNFOLLOW_RE, "unfollow"), (self._MAY_TOUCH_RE, "may_touch"),
+            (self._LEAVE_RE, "leave"), (self._FOLLOW_RE, "follow"),
+        ):
+            match = pattern.fullmatch(text)
+            if not match:
+                continue
+            name = match.group(1).strip()
+            if name.casefold() in {"it", "this", "that"}:
+                project = self.state.project(project_id) if project_id else None
+            else:
+                project = self.state.find_project(name)
+            if not project:
+                return None
+            pid, label = project["id"], project["name"]
+            if action == "leave":
+                stopped = self.initiative.leave_alone(pid, said=message)
+                extra = (f" I've stopped {stopped} thing{'s' if stopped != 1 else ''} "
+                         "I had waiting for it.") if stopped else ""
+                return (f"Understood. I won't touch {label}: no studies, no "
+                        f"changes, nothing pulled up. I may still mention "
+                        f"something if it matters.{extra}")
+            if action == "may_touch":
+                self.initiative.may_touch(pid)
+                return f"All right, {label} is open to me again."
+            if action == "unfollow":
+                self.initiative.unfollow(pid)
+                return f"I'll stop following {label}."
+            if not project.get("root"):
+                return (f"{label} has no folder I can look at, so there's "
+                        "nothing for me to follow yet.")
+            self.initiative.follow(pid)
+            return (f"I'll keep an eye on {label}'s folder. When something "
+                    "changes I'll decide whether it's worth your time; "
+                    "usually it won't be.")
+        return None
+
     async def companion_loop(self) -> None:
         while True:
             try:
@@ -2722,6 +2831,11 @@ class Alfred:
                 "task_finished", project_id=row["project_id"],
                 detail=f"{row['capability']} {row['status']}",
             )
+            if self.initiative.following(row["project_id"]):
+                self.initiative.trigger(
+                    "job_finished",
+                    f"{row['capability']} finished: {row['status']}",
+                    project_id=row["project_id"], key=f"job_finished:{row['id']}")
 
         # A machine that shows up should not have to wait for you to think
         # to ask. Noticed here, mentioned on your next turn.

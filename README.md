@@ -34,6 +34,28 @@ files, decisions, completed work, problems and next steps. Add a next step with
 “next step: …”; Alfred records verified outcomes and keeps unfinished work
 across restarts.
 
+## Alfred's own initiative
+
+Say "keep an eye on the Omnitrix" and Alfred follows that project's folder.
+When a file there changes, a job you approved finishes, or you say something
+about the project, he decides for himself whether it's worth doing anything.
+Usually it isn't. When it is, he might mention it, pull two revisions up side
+by side, make a separate study copy in the project's `studies` folder (your
+file is never changed), or ask you the one question that matters. Remarks
+follow the quiet/normal/company setting and are tagged "on his own".
+
+- "stop" stops anything of his that's still waiting. Each job waits 20 s
+  before it starts, so there's time to say it.
+- "leave the Omnitrix alone": no studies, no side-by-sides, nothing touched.
+  "You can work on the Omnitrix again" lifts it.
+- "why'd you do that?": what happened, what mattered, what he did, what he
+  was unsure of, and where the result is.
+
+He never gives himself permission. Anything he reads grants nothing.
+Contacting people is a mock for now: it saves an unsent draft, and nobody
+is reached. `python initiative_scenarios.py --config <your settings>` checks
+his judgment with fictional projects and people against the real model.
+
 ## Talking to Alfred
 
 Use the talk button on his page to speak; typed and spoken turns share one

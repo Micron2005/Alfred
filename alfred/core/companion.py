@@ -574,6 +574,35 @@ class Companion:
                 log.exception("companion remark failed")
                 return None
 
+    def offer(self, text, meta=None):
+        """Something Alfred decided on his own is worth saying (initiative).
+        It goes in the same slot as a remark, under the same mode rules,
+        except the remark cooldown and daily count: he already judged it
+        worth saying. Quiet mode, quiet hours and "stop talking" keep it for
+        his next turn instead ("kept_for_later"); a busy moment holds it
+        ("held") so it can be offered again."""
+        now = self.clock()
+        self._expire_pending(now)
+        reason = self.blocked(now)
+        if reason in {"quiet mode", "quiet hours", "snoozed"}:
+            return "kept_for_later"
+        if (reason not in {None, "cooldown", "daily limit"}
+                or self.pending is not None):
+            return "held"
+        meta = dict(meta or {})
+        self.pending = {
+            "id": uuid.uuid4().hex[:8],
+            "kind": "initiative",
+            "text": str(text),
+            "event": {"kind": "initiative",
+                      "project_id": meta.get("project_id"),
+                      "detail": meta.get("decision_id", "")},
+            "created_at": now,
+            "test": False,
+        }
+        self.recent = (self.recent + [str(text)])[-8:]
+        return "offered"
+
     def take(self, remark_id, delivered: bool) -> bool:
         now = self.clock()
         self._expire_pending(now)

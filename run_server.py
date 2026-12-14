@@ -1436,6 +1436,7 @@ async def main(
         asyncio.create_task(alfred.supervise()),
         asyncio.create_task(alfred.sight.run()),
         asyncio.create_task(alfred.companion_loop()),
+        asyncio.create_task(alfred.initiative_loop()),
     ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))
