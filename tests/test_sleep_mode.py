@@ -188,6 +188,8 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
 
         await self.core.converse("I'm going to bed", project_id)
         self.assertTrue(self.core.companion.asleep)
+        self.core.state.log_turn(
+            "Alfred", "SECRET_WATCH_RESULT", project_id)
 
         with (
             patch(
@@ -240,7 +242,7 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
         for secret in (
             "SECRET_PROJECT_NAME", "SECRET_PROJECT_GOAL",
             "SECRET_FACT_VALUE", "SECRET_HISTORY_VALUE",
-            "SECRET_NOTICE_VALUE",
+            "SECRET_NOTICE_VALUE", "SECRET_WATCH_RESULT",
         ):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, prompt)
@@ -255,11 +257,17 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
             [notice["body"] for notice in self.core.state.undelivered()],
             ["SECRET_NOTICE_VALUE"],
         )
-        turns = self.core.state.recent_turns(project_id, limit=10)
-        self.assertIn(
-            ("User", "hi, is Mukarram around?"), turns)
-        self.assertIn(
-            ("Alfred", "He's asleep at the moment."), turns)
+        turns = self.core.state.recent_turns_at(project_id, limit=10)
+        self.assertTrue(any(
+            role == "User" and body == "hi, is Mukarram around?"
+            and via == "guest"
+            for role, body, _at, via in turns
+        ))
+        self.assertTrue(any(
+            role == "Alfred" and body == "He's asleep at the moment."
+            and via == "guest"
+            for role, body, _at, via in turns
+        ))
 
         await self.core.converse("I'm up", project_id)
         with patch(
@@ -270,6 +278,10 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
             await self.core.converse("hello", project_id)
         self.assertIn(
             "SECRET_PROJECT_NAME", complete.await_args.args[0])
+        self.assertNotIn(
+            "hi, is Mukarram around?", complete.await_args.args[0])
+        self.assertNotIn(
+            "He's asleep at the moment.", complete.await_args.args[0])
 
     async def test_face_greeting_is_suppressed_while_asleep(self):
         self.core.companion.command("nap time")

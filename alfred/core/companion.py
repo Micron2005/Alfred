@@ -292,6 +292,7 @@ class Companion:
     def _last_user(self):
         row = self.state.db.execute(
             "SELECT at,project_id FROM conversation WHERE role='User' "
+            "AND (via IS NULL OR via != 'guest') "
             "ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if not row:

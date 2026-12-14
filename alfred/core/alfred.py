@@ -897,7 +897,8 @@ class Alfred:
         briefing = f"{presence}\n\n{guest_note}" if presence else guest_note
         rows = self.state.db.execute(
             "SELECT role, body FROM conversation "
-            "WHERE project_id IS ? AND at >= ? ORDER BY id DESC LIMIT ?",
+            "WHERE project_id IS ? AND at >= ? AND via = 'guest' "
+            "ORDER BY id DESC LIMIT ?",
             (project_id, asleep_since, 6),
         ).fetchall()
 
@@ -911,11 +912,12 @@ class Alfred:
         reply = await self._speak_via(message, briefing, recent, [], via)
         self.state.log_turn(
             "User", message, project_id, at=self._asked_at,
-            via=via if via == "voice" else None,
+            via="guest",
         )
         logged_reply = split_spoken(reply)[0] if via == "voice" else reply
         self.state.log_turn(
-            "Alfred", logged_reply, project_id, at=self._asked_at)
+            "Alfred", logged_reply, project_id, at=self._asked_at,
+            via="guest")
         return reply
 
     def _save_last_run(
@@ -1146,7 +1148,8 @@ class Alfred:
         self.presence.analysis_succeeded()
 
         row = self.state.db.execute(
-            "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+            "SELECT MAX(at) AS at FROM conversation WHERE role='User' "
+            "AND (via IS NULL OR via != 'guest')"
         ).fetchone()
         last_message_at = row["at"] if row and row["at"] is not None else None
         project_id = project_id or self.active_project
