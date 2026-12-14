@@ -103,9 +103,9 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         companion.set(mode="normal")
         companion.activity(visible=True)
         self.clock.now = datetime(2025, 1, 1, 22, 30).timestamp()
-        self.assertEqual(companion.blocked(self.clock()), "quiet hours")
+        self.assertIsNone(companion.blocked(self.clock()))
         self.clock.now = datetime(2025, 1, 2, 7, 59).timestamp()
-        self.assertEqual(companion.blocked(self.clock()), "quiet hours")
+        self.assertIsNone(companion.blocked(self.clock()))
         self.clock.now = datetime(2025, 1, 2, 8, 0).timestamp()
         self.assertIsNone(companion.blocked(self.clock()))
 
@@ -338,13 +338,15 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await companion.maybe_remark())
         self.assertIsNone(companion._next_whim_at)
 
-    async def test_company_whims_obey_quiet_hours_and_snooze(self):
+    async def test_company_whims_ignore_quiet_hours_but_obey_snooze(self):
         companion = self.make_companion(rng=FixedRng(value=0.5))
         companion.set(mode="company", quiet_hours="11:00-13:00")
         companion.activity(visible=True)
         companion._next_whim_at = self.clock() - 1
 
-        self.assertIsNone(await companion.maybe_remark())
+        remark = await companion.maybe_remark()
+        self.assertIsNotNone(remark)
+        self.assertEqual(remark["event"]["kind"], "whim")
 
         companion.set(quiet_hours="")
         companion.set(snooze_minutes=5)
