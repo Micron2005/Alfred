@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 from alfred.bus.local import LocalBus
 from alfred.capabilities import MANIFEST
 from alfred.config import DEFAULTS
-from alfred.contracts import NodeProfile, Task
+from alfred.contracts import NodeProfile, Task, WorkerAdvert
 from alfred.core import planner
 from alfred.core.alfred import Alfred
 from alfred.worker import runtime
@@ -216,6 +216,63 @@ class RemovedReplayTests(unittest.IsolatedAsyncioTestCase):
         )
         route.assert_not_awaited()
         run.assert_not_awaited()
+        dispatch.assert_not_awaited()
+        dispatch_now.assert_not_awaited()
+        submit.assert_not_awaited()
+
+    async def test_manifest_capability_is_not_refused_without_local_handler(self):
+        self.assertIn("hw.mqtt", MANIFEST)
+        await self.bus.heartbeat(WorkerAdvert(
+            worker_id="zenbook", host="remote",
+            capabilities=["hw.mqtt"],
+        ))
+        task = Task(capability="hw.mqtt", prompt="Publish a message")
+        saved = {
+            "message": "Publish a message",
+            "project_id": None,
+            "attachments": [],
+            "tasks": [json.loads(task.to_json())],
+            "at": time.time(),
+        }
+        self.core.state.set_setting("last_run", json.dumps(saved))
+
+        with (
+            patch(
+                "alfred.core.alfred.registered_capabilities",
+                return_value=set(),
+            ) as capabilities,
+            patch.object(
+                self.core, "_route_tasks", new_callable=AsyncMock,
+                return_value=None,
+            ) as route,
+            patch.object(
+                self.core, "_run_and_check", new_callable=AsyncMock,
+                return_value=([], []),
+            ) as run,
+            patch.object(
+                self.core, "_dispatch", new_callable=AsyncMock,
+            ) as dispatch,
+            patch.object(
+                self.core, "_dispatch_now", new_callable=AsyncMock,
+            ) as dispatch_now,
+            patch.object(
+                self.bus, "submit", new_callable=AsyncMock,
+            ) as submit,
+            patch.object(
+                self.core, "_speak_and_attach", new_callable=AsyncMock,
+                return_value="Done.",
+            ),
+        ):
+            reply = await self.core.converse("do it again")
+
+        self.assertNotIn("isn't something I do any more", reply)
+        capabilities.assert_called_once_with()
+        route.assert_awaited_once()
+        self.assertEqual(route.await_args.args[0][0].capability, "hw.mqtt")
+        self.assertTrue(any(
+            worker.can("hw.mqtt") for worker in route.await_args.args[3]
+        ))
+        run.assert_awaited_once()
         dispatch.assert_not_awaited()
         dispatch_now.assert_not_awaited()
         submit.assert_not_awaited()

@@ -29,6 +29,7 @@ from urllib.request import url2pathname
 
 from alfred import llm
 from alfred.bus.base import Bus
+from alfred.capabilities import MANIFEST
 from alfred.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert, _new_id,
 )
@@ -966,10 +967,10 @@ class Alfred:
         except (KeyError, TypeError, ValueError):
             return no_run, project_id
 
-        implemented = registered_capabilities()
+        known = set(MANIFEST) | registered_capabilities()
         gone = sorted({
             task.capability for task in tasks
-            if task.capability not in implemented
+            if task.capability not in known
         })
         if gone:
             return (
