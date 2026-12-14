@@ -31,8 +31,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from alfred.config import machine_config
+
 ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG = ROOT / "configs" / "desktop.toml"
 DEFAULT_PORT = 8720
 HOME = Path("~/.alfred").expanduser()
 LOG = HOME / "logs" / "server.log"
@@ -252,7 +253,8 @@ def remove_shortcuts() -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Start, open and stop Alfred.")
-    ap.add_argument("--config", default=str(DEFAULT_CONFIG))
+    ap.add_argument("--config", default=None,
+                    help="default: this computer's own (see ~/.alfred/machine_config)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--background", action="store_true", help="start him with no window")
@@ -283,11 +285,11 @@ def main(argv: list[str] | None = None) -> int:
             gone = remove_shortcuts()
             print("Removed:\n  " + "\n  ".join(map(str, gone)) if gone else "No Alfred shortcuts found.")
             return 0
-        url = start(Path(args.config), args.port)
+        url = start(Path(args.config) if args.config else machine_config(), args.port)
         if not args.background:
             open_window(url)
         return 0
-    except (RuntimeError, OSError, subprocess.CalledProcessError) as exc:
+    except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         tell(str(exc), error=True)
         return 1
 

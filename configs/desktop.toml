@@ -1,4 +1,6 @@
-# DESKTOP — Alfred core + fallback worker. The only machine running run_core.py.
+# DESKTOP — Alfred's home: his brain and his own worker. Other devices (the
+# Zenbook, a Pi) join this one over the home network and do work for him.
+# The Zenbook test setup lives in zenbook-brain.toml, not here.
 #
 # 8GB VRAM. That fits a 7B model at Q4 and nothing larger without spilling to
 # CPU. Alfred's model does planning and synthesis — the two jobs that cannot
@@ -7,12 +9,12 @@
 [bus]
 kind = "nats"
 url  = "nats://127.0.0.1:4222"   # the bus runs on this machine (no Pi yet)
-# With a local URL the core starts nats-server itself. It stays on this
-# machine (127.0.0.1, no LAN announcement) so nothing else on the Wi-Fi can
-# see it or give Alfred work. Uncomment `network = true` to bind every
-# interface and broadcast the address; other machines then join with
-# `python run_node.py` and the password from Alfred's page.
-# network = true
+# With a local URL the core starts nats-server itself. The desktop is the
+# hub his other devices join, so its bus is open to the home network: it
+# listens on every interface and announces itself on the LAN, and a device
+# joins with `python run_node.py` and the password from Alfred's page.
+# Set false to keep it on this machine only (nothing else can join).
+network = true
 # serve = false                  # if you run nats-server yourself
 # kind = "local"                 # single machine only; nothing else can join
 
@@ -27,15 +29,15 @@ supervisor_tick_s = 30
 # poor decomposition. The planner validates and retries, so this degrades
 # into "handled without delegation" rather than into nonsense.
 provider   = "ollama"
-# Models this desktop actually has (`ollama list`). Alfred never pulls a
-# model; if this one is missing he says so and names the installed ones.
-# qwen2.5:7b was the original pick; pull it yourself to switch back.
-model      = "llama3.1:8b-instruct-q4_K_M"
-# [::1], not 127.0.0.1: on this Windows desktop WSL's relay also holds
-# 127.0.0.1:11434 and answers with a different (WSL) Ollama. Windows Ollama
-# answers on [::1]. `python run_server.py --doctor` shows which is which.
-ollama_url = "http://[::1]:11434"
-vision_model = "llama3.2-vision"   # installed; llava:7b is not (on Windows)
+# The desktop's own values from before 13 Dec 2026 (the llama3.1 / [::1]
+# change that day was measured on the Zenbook, and moved to
+# zenbook-brain.toml). NOT YET CHECKED ON THE DESKTOP: run
+# `python run_server.py --doctor` there. Alfred never pulls a model; if one
+# is missing he says so and names the installed ones. If WSL's relay holds
+# 127.0.0.1:11434 there too, the doctor warns and [::1] is the Windows one.
+model      = "qwen2.5:7b"
+ollama_url = "http://127.0.0.1:11434"
+vision_model = "llava:7b"
 
 # --- speed tuning for an 8GB card, all local ---
 keep_alive  = "30m"    # hold the model in VRAM between messages ("-1" = forever)

@@ -1,6 +1,10 @@
-# ZENBOOK BRAIN — use this on the Zenbook while it is Alfred's brain.
-# When the desktop takes over again, use start.bat with desktop.toml and run
-# the Zenbook as a worker with `python run_worker.py --config configs/zenbook.toml`.
+# ZENBOOK — Alfred's brain while the owner tests him on the Zenbook laptop.
+# His real home is the desktop (configs/desktop.toml). This laptop has no
+# graphics card of its own (Radeon 860M, built in) and 31 GB of RAM.
+# The Alfred icon and check_pc.py pick this file on the Zenbook because
+# ~/.alfred/machine_config says "zenbook-brain" there; start-zenbook.bat does
+# the same. To run the Zenbook as a helper of the desktop instead, use
+# `python run_worker.py --config configs/zenbook.toml`.
 
 [bus]
 kind = "nats"
@@ -17,14 +21,18 @@ supervisor_tick_s = 30
 provider   = "ollama"
 model      = "llama3.1:8b-instruct-q4_K_M"
 vision_model = "llama3.2-vision"
-ollama_url = "http://127.0.0.1:11434"
+# [::1], not 127.0.0.1: on this laptop WSL's relay also holds 127.0.0.1:11434
+# and answers with WSL's own Ollama (llava:7b only). Windows Ollama answers on
+# [::1]. `python run_server.py --doctor` shows which is which.
+ollama_url = "http://[::1]:11434"
 
 keep_alive  = "30m"
 num_ctx     = 4096
 num_predict = 1024
 
+# Always-on screen watching is marked REMOVE in DIRECTION.md: off here.
 [sight]
-enabled  = true
+enabled  = false
 frame_s = 1
 change_threshold = 0.02
 refresh_s = 120

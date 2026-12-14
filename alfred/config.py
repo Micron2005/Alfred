@@ -51,6 +51,39 @@ PROBE_BINARIES = [
 ]
 
 
+REPO = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG_NAME = "desktop"
+
+
+def machine_config_file() -> Path:
+    """Where this computer names its own config. ~/.alfred is per computer
+    and never synced, so an Alfred icon that OneDrive copies to another
+    machine still starts each one with its own settings."""
+    return Path("~/.alfred/machine_config").expanduser()
+
+
+def machine_config() -> Path:
+    """The config to use when none is named: configs/<name>.toml for the
+    name in ~/.alfred/machine_config (e.g. "zenbook-brain"), else the
+    desktop's, Alfred's home."""
+    name = DEFAULT_CONFIG_NAME
+    try:
+        written = machine_config_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        written = ""
+    if written:
+        if not all(c.isalnum() or c in "-_" for c in written):
+            raise ValueError(
+                f"{machine_config_file()} says {written!r}; it should hold just a "
+                "config name such as zenbook-brain")
+        name = written
+    path = REPO / "configs" / f"{name}.toml"
+    if not path.is_file():
+        raise ValueError(
+            f"{machine_config_file()} names {name!r}, but {path} doesn't exist")
+    return path
+
+
 def _merge(base: dict, override: dict) -> dict:
     out = dict(base)
     for key, value in override.items():
