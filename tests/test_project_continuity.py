@@ -251,7 +251,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
         dispatch.start()
         spoken = []
 
-        async def speak(message, briefing, recent, findings):
+        async def speak(message, briefing, recent, findings, *,
+                        via="text", hands=False):
             spoken.append(findings)
             return "\n".join(findings) or "No worker findings."
 
@@ -449,7 +450,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
                 "content": "approved only",
             }},
         )
-        async def speak(message, briefing, recent, findings):
+        async def speak(message, briefing, recent, findings, *,
+                        via="text", hands=False):
             return "\n".join(findings)
 
         with (
@@ -522,7 +524,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
                 "content": "approved only",
             }},
         )
-        async def speak(message, briefing, recent, findings):
+        async def speak(message, briefing, recent, findings, *,
+                        via="text", hands=False):
             return "\n".join(findings)
 
         with (
@@ -829,7 +832,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
         restarted = self.make_core()
         captured = []
 
-        async def speak(message, briefing, recent, findings):
+        async def speak(message, briefing, recent, findings, *,
+                        via="text", hands=False):
             captured.append((message, briefing, recent, findings))
             return briefing
 

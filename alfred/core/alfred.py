@@ -48,6 +48,23 @@ from alfred.worker.handlers.screen import VISION_SYSTEM
 log = logging.getLogger("alfred.core")
 
 PERSONA_PATH = Path(__file__).with_name("persona.md")
+HANDS_CAPABILITIES = frozenset({"ui.act", "ui.windows"})
+
+
+def _split_section(text: str, heading: str) -> tuple[str, str]:
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line == heading), None)
+    if start is None:
+        return text, ""
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    without = "\n".join(lines[:start] + lines[end:]).rstrip()
+    section = "\n".join(lines[start:end]).rstrip()
+    return without, section
+
+
 STALE_PROJECT_DAYS = 7
 _VIDEO_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
 _WATCH_PATH = re.compile(
@@ -268,6 +285,8 @@ class Alfred:
             current_project if current and current["status"] == "active" else None
         )
         self.persona = PERSONA_PATH.read_text() if PERSONA_PATH.exists() else ""
+        self._persona_base, self._persona_hands = _split_section(
+            self.persona, "## Hands")
         self.local_worker_id: str = cfg["worker"]["id"]
         self.local_node_id: str = local_node_id()
         self._bg_tasks: set = set()   # background learners, kept referenced
@@ -281,7 +300,7 @@ class Alfred:
         self.companion = Companion(
             cfg, self.state,
             llm_complete=lambda *args, **kwargs: llm.complete(*args, **kwargs),
-            persona=self.persona, busy=lambda: self._talking,
+            persona=self._persona_base, busy=lambda: self._talking,
         )
         self._companion_seen_finished_ids = {
             row["id"] for row in self.state.db.execute(
@@ -293,6 +312,39 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self._camera_evidence: dict | None = None
         self.hands = Hands(self.local_worker_id)
+
+    def _hands_relevant(self, tasks=()) -> bool:
+        if any(
+            getattr(task, "capability", None) in HANDS_CAPABILITIES
+            for task in tasks
+        ):
+            return True
+        if self.hands.driving:
+            return True
+        now = time.time()
+        for entry in self.hands.recent:
+            try:
+                at = float(entry.get("at", 0))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if now - 600 <= at <= now:
+                return True
+        rows = self.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE status='pending'"
+        ).fetchall()
+        for row in rows:
+            try:
+                task = json.loads(row["task_json"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(task, dict) and task.get("capability") == "ui.act":
+                return True
+        return False
+
+    def _persona(self, hands: bool) -> str:
+        if not hands or not self._persona_hands:
+            return self._persona_base
+        return self._persona_base + "\n\n" + self._persona_hands
 
     def _approved_folders(self) -> list[str]:
         try:
@@ -1054,8 +1106,12 @@ class Alfred:
         for part in (
             self._owner_briefing(), memory_briefing, *talk_briefings,
             self.sight.briefing(),
-            self.presence.briefing(), self.hands.briefing(),
+            self.presence.briefing(),
         ):
+            if part:
+                briefing = (briefing + "\n\n" + part) if briefing else part
+        if for_planner or self._hands_relevant():
+            part = self.hands.briefing()
             if part:
                 briefing = (briefing + "\n\n" + part) if briefing else part
         pending = self.state.undelivered() if include_pending else []
@@ -1184,7 +1240,7 @@ class Alfred:
             f"{VOICE_STYLE}"
         )
         return await llm.complete(
-            prompt, self.cfg, system=self.persona, timeout=600)
+            prompt, self.cfg, system=self._persona_base, timeout=600)
 
     async def _converse(self, message: str, project_id: str | None,
                         attachments: list[str] | None, *,
@@ -1631,19 +1687,26 @@ class Alfred:
         records: list[tuple[Task, TaskResult, str]], checked: list[str],
         briefing: str, recent: str, *, via: str = "text",
     ) -> str:
-        reply = await self._speak_via(message, briefing, recent, checked, via)
+        hands = self._hands_relevant(tasks)
+        if hands and not any(
+            line.startswith("Hands: ") for line in briefing.splitlines()
+        ):
+            briefing += "\n\n" + self.hands.briefing()
+        reply = await self._speak_via(
+            message, briefing, recent, checked, via, hands=hands)
         results = {task.id: result for task, result, _ in records}
         reply = self._attach_deliverables(reply, tasks, results, self.local_worker_id)
         return reply
 
     async def _speak_via(
         self, message: str, briefing: str, recent: str,
-        findings: list[str], via: str,
+        findings: list[str], via: str, *, hands: bool = False,
     ) -> str:
         if via == "voice":
             return await self._speak(
-                message, briefing, recent, findings, via="voice")
-        return await self._speak(message, briefing, recent, findings)
+                message, briefing, recent, findings, via="voice", hands=hands)
+        return await self._speak(
+            message, briefing, recent, findings, hands=hands)
 
     def _current_project_id(self, project_id: str | None) -> str | None:
         for candidate in (project_id, self.active_project):
@@ -2189,7 +2252,8 @@ class Alfred:
         return reply if not extra else reply.rstrip() + "\n\n" + "\n\n".join(extra)
 
     async def _speak(self, message: str, briefing: str, recent: str,
-                     findings: list[str], *, via: str = "text") -> str:
+                     findings: list[str], *, via: str = "text",
+                     hands: bool = False) -> str:
         """The only place in the entire system that produces user-facing text.
 
         Workers return artifacts. Alfred does all the narrating. That is the
@@ -2225,7 +2289,11 @@ class Alfred:
             )
         if via == "voice":
             prompt += "\n\n" + VOICE_STYLE
-        return await llm.complete(prompt, self.cfg, system=self.persona, timeout=600)
+        return await llm.complete(
+            prompt, self.cfg, system=self._persona(
+                hands or self._hands_relevant()),
+            timeout=600,
+        )
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
                   project_id: str | None, via: str = "text") -> None:
