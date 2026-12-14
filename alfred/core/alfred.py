@@ -1217,6 +1217,14 @@ class Alfred:
             return reply
 
         recent = self._recent_conversation(project_id)
+        camera_question = not attachments and self._asks_about_camera(message)
+        screen_question = (
+            not attachments and not camera_question
+            and self._asks_about_own_screen(message)
+        )
+        screen_finding = (
+            await self._fresh_look(message) if screen_question else None
+        )
         briefing, pending = self._conversation_briefing(
             project_id, message=message)
 
@@ -1225,18 +1233,17 @@ class Alfred:
         if attachments:
             available = await self._network_capabilities(only=forced_target)
             tasks = self._attachment_tasks(attachments, message, available=set(available))
-        elif self._asks_about_camera(message):
+        elif camera_question:
             # "Can you see me?" is answered from a real, fresh camera frame,
             # or honestly not at all; the panel shows the frame as proof.
             reply = await self._speak_via(
                 message, briefing, recent, [await self._fresh_camera_look(message)], via)
             remember_reply(reply)
             return reply
-        elif self._asks_about_own_screen(message):
-            # A fresh look beats a twenty-second-old glance, and the owner's
-            # own screen never goes through the planner or a worker.
+        elif screen_question:
+            # The owner's own screen never goes through the planner or a worker.
             reply = await self._speak_via(
-                message, briefing, recent, [await self._fresh_look(message)], via)
+                message, briefing, recent, [screen_finding], via)
             remember_reply(reply)
             return reply
         elif self._might_need_work(message):
@@ -1948,7 +1955,7 @@ class Alfred:
     def _asks_about_own_screen(self, message: str) -> bool:
         """"What's on my screen?" -- but "what's on the zenbook's screen" is a
         request about another machine and goes to the planner as before."""
-        if not self.sight.watching or not self.sight.asks_about_screen(message):
+        if not self.sight.asks_about_screen(message):
             return False
         m = message.lower()
         others = (self._online_nodes | self._offline_nodes) - {self.local_node_id}
@@ -2036,12 +2043,28 @@ class Alfred:
                 + seen)
 
     async def _fresh_look(self, question: str) -> str:
+        if not self.sight.enabled:
+            return (
+                "[eyes] OFF (screen sight is switched off in the config; say "
+                "plainly that you cannot see the screen)"
+            )
+        if not self.sight.open:
+            return (
+                "[eyes] LOOKING AWAY (Alfred is looking away from the screen; "
+                "say so plainly and mention that he can say \"eyes on\")"
+            )
         try:
+            if not await self.sight.check():
+                return (
+                    "[eyes] UNAVAILABLE (the local vision model is unavailable: "
+                    f"{self.sight.reason}; say plainly that you cannot see the "
+                    "screen right now, and do not describe it)"
+                )
             seen = await self.sight.glance(question)
         except Exception as exc:
             return ("[eyes] FAILED (could not look at the screen just now)\n"
                     f"{exc}")
-        return ("[eyes] OK (a fresh look at the owner's screen, taken just now; "
+        return ("[eyes] OK (one fresh look at the owner's screen, taken just now; "
                 f"answer from this, not from older glances)\n{seen}")
 
     @staticmethod
