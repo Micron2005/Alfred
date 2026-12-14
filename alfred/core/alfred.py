@@ -295,6 +295,8 @@ class Alfred:
             task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
+        if task.capability in GATED and not task.target:
+            task.target = await self._gated_target(task.capability)
         # OS changes and touches on a machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. A machine-scoped hands grant is
@@ -340,7 +342,7 @@ class Alfred:
                             "awaiting your approval.",
                 )
         if task.capability in GATED:
-            task.target = task.target or await self._gated_target(task.capability)
+            task.target = task.target or self.local_worker_id
         if granted:
             result = await self._dispatch_now(task)
             self.hands.record(

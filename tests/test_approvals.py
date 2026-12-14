@@ -442,8 +442,25 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.ok)
         return Task.from_json(submit.await_args.args[0].to_json())
 
-    async def test_untargeted_os_apply_targets_remote_capable_worker(self):
-        submitted = await self._dispatch_approved_os_task([
+    async def _park_untargeted_os_task(self, adverts):
+        for advert in adverts:
+            await self.bus.heartbeat(advert)
+        task = Task(
+            capability="os.apply",
+            prompt="apply a change",
+            inputs={"action": "file_write"},
+        )
+        pending = await self.core._dispatch(task)
+        self.assertEqual(pending.status, "pending")
+        action = self.core.state.pending_actions()[0]
+        task_json = self.core.state.db.execute(
+            "SELECT task_json FROM pending_actions WHERE id=?",
+            (action["id"],),
+        ).fetchone()["task_json"]
+        return action, Task.from_json(task_json)
+
+    async def test_untargeted_os_apply_target_is_saved_before_approval(self):
+        action, parked = await self._park_untargeted_os_task([
             WorkerAdvert(
                 worker_id="desktop", host="local", node_id="desktop-node",
                 capabilities=["files.change"],
@@ -452,14 +469,34 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 worker_id="zenbook", host="remote", node_id="zenbook-node",
                 capabilities=["os.apply"], queue_depth=2,
             ),
-        ], result_worker="zenbook")
+        ])
 
-        self.assertEqual(submitted.target, "zenbook")
+        self.assertTrue(action["description"].startswith("On zenbook:"))
+        self.assertEqual(parked.target, "zenbook")
+
+        async def result_for(task_id, timeout):
+            del timeout
+            return TaskResult(
+                task_id=task_id, worker_id="zenbook", summary="done")
+
+        with (
+            patch.object(
+                self.bus, "submit", new_callable=AsyncMock,
+            ) as submit,
+            patch.object(
+                self.bus, "await_result", new_callable=AsyncMock,
+                side_effect=result_for,
+            ),
+        ):
+            await self.core.approve_action(action["id"])
+
+        signed = Task.from_json(submit.await_args.args[0].to_json())
+        self.assertEqual(signed.target, "zenbook")
         self.assertIsNone(approvals.refusal(
-            submitted, self.cfg, worker_id="zenbook"))
+            signed, self.cfg, worker_id="zenbook"))
 
-    async def test_untargeted_os_apply_prefers_capable_local_worker(self):
-        submitted = await self._dispatch_approved_os_task([
+    async def test_untargeted_os_apply_parks_for_capable_local_worker(self):
+        action, parked = await self._park_untargeted_os_task([
             WorkerAdvert(
                 worker_id="DESKTOP", host="local", node_id="desktop-node",
                 capabilities=["os.apply"], queue_depth=8,
@@ -468,11 +505,10 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 worker_id="zenbook", host="remote", node_id="zenbook-node",
                 capabilities=["os.apply"], queue_depth=0,
             ),
-        ], result_worker="desktop")
+        ])
 
-        self.assertEqual(submitted.target, "desktop")
-        self.assertIsNone(approvals.refusal(
-            submitted, self.cfg, worker_id="desktop"))
+        self.assertFalse(action["description"].startswith("On "))
+        self.assertEqual(parked.target, "desktop")
 
     async def test_untargeted_os_apply_falls_back_to_local_without_adverts(self):
         submitted = await self._dispatch_approved_os_task([
