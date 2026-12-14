@@ -75,6 +75,7 @@ from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
+from alfred.voice import piper_command
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
@@ -453,7 +454,7 @@ class Bridge:
                 ),
                 "tts": (
                     "speech.synthesize" in advertised
-                    or shutil.which("piper") is not None
+                    or piper_command() is not None
                 ),
                 "stt_hint": STT_HINT,
                 "tts_hint": TTS_HINT,

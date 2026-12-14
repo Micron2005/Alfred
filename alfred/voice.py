@@ -17,6 +17,7 @@ than one you summon deliberately. Recording stops on trailing silence.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import shutil
 import subprocess
@@ -36,6 +37,33 @@ log = logging.getLogger("alfred.voice")
 SAMPLE_RATE = 16000  # what whisper expects
 FRAME_MS = 30
 DEFAULT_VOICE = "en_GB-alan-medium"
+
+# Whisper's first guess mishears words it rarely meets ("on shape", "pie",
+# "Creoleity"). Weighing five guesses and priming it with the words the
+# owner actually uses fixed every one of those in a test on the Zenbook, at
+# no extra time. Add names here as they come up.
+BEAM_SIZE = 5
+VOCABULARY = (
+    "Alfred, Zenbook, Onshape, FreeCAD, Creality, K1 Max, PETG, Pi, projector, "
+    "workshop, CAD, STL, slicing, bracket, YouTube, Devin, Claude, Vultrix, MicronOS."
+)
+
+
+def whisper_options() -> dict:
+    """How Alfred asks Whisper to listen: English, five guesses, his words."""
+    return {"language": "en", "beam_size": BEAM_SIZE, "vad_filter": True,
+            "initial_prompt": VOCABULARY}
+
+
+def piper_command() -> list[str] | None:
+    """How to run Piper: its CLI when it is on PATH, otherwise through this
+    Python (a `pip install --user` puts the CLI in a Scripts folder that is
+    often not on PATH on Windows). None when piper-tts is not installed."""
+    if shutil.which("piper"):
+        return ["piper"]
+    if importlib.util.find_spec("piper") is not None:
+        return [sys.executable, "-m", "piper"]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +137,7 @@ class Ears:
 
     def transcribe(self, audio: np.ndarray) -> str:
         model = self._load()
-        segments, _info = model.transcribe(
-            audio, language="en", beam_size=1, vad_filter=True
-        )
+        segments, _info = model.transcribe(audio, **whisper_options())
         return " ".join(s.text.strip() for s in segments).strip()
 
 
@@ -161,9 +187,12 @@ class Mouth:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             wav = tmp.name
         try:
+            command = piper_command()
+            if command is None:
+                raise FileNotFoundError("piper")
             subprocess.run(
-                ["piper", "--data-dir", str(self.data_dir),
-                 "--model", self.voice, "--output_file", wav],
+                command + ["--data-dir", str(self.data_dir),
+                           "--model", self.voice, "--output_file", wav],
                 input=text.encode(), check=True, capture_output=True,
             )
             subprocess.run(self._player + [wav], check=False)
@@ -199,13 +228,14 @@ def transcribe_file(path: str, model_size: str = "base.en") -> str:
 
     if _EARS_MODEL is None:
         _EARS_MODEL = WhisperModel(model_size, device="cpu", compute_type="int8")
-    segments, _info = _EARS_MODEL.transcribe(str(path), vad_filter=True, beam_size=1)
+    segments, _info = _EARS_MODEL.transcribe(str(path), **whisper_options())
     return " ".join(seg.text.strip() for seg in segments).strip()
 
 
 def synth_wav(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     """Text to wav bytes via Piper. Raises RuntimeError when piper is absent."""
-    if shutil.which("piper") is None:
+    command = piper_command()
+    if command is None:
         raise RuntimeError("piper not installed (pip install piper-tts)")
     data_dir = Path("~/.alfred/voices").expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -218,7 +248,7 @@ def synth_wav(text: str, voice: str = DEFAULT_VOICE) -> bytes:
         wav = tmp.name
     try:
         subprocess.run(
-            ["piper", "--data-dir", str(data_dir), "--model", voice, "--output_file", wav],
+            command + ["--data-dir", str(data_dir), "--model", voice, "--output_file", wav],
             input=speakable(text).encode(), check=True, capture_output=True,
         )
         return Path(wav).read_bytes()

@@ -215,6 +215,46 @@ def _draft_recipient(message: str) -> str:
     return to_match.group(1) if to_match else ""
 
 
+_NUMBER = r"-?\d+(?:\.\d+)?"
+_OPERATORS = {
+    "+": "+", "plus": "+", "-": "-", "minus": "-",
+    "*": "*", "x": "*", "×": "*", "times": "*", "multiplied by": "*",
+    "/": "/", "÷": "/", "divided by": "/", "over": "/",
+}
+_SUM_RE = re.compile(
+    r"^(?:alfred[,\s]+)?(?:what(?:'s|\s+is)|how\s+much\s+is|calculate|work\s+out)?\s*"
+    rf"({_NUMBER})\s*(multiplied by|divided by|plus|minus|times|over|[-+*x×/÷])\s*({_NUMBER})"
+    r"\s*[?.!]*$",
+    re.IGNORECASE,
+)
+
+
+def simple_arithmetic(message: str) -> str | None:
+    """A finding for "what's 12 times 7?": two numbers and one operator,
+    worked out exactly here. Anything more involved goes to the planner."""
+    match = _SUM_RE.match(message.strip())
+    if not match:
+        return None
+    from decimal import Decimal, DivisionByZero, InvalidOperation
+
+    left, word, right = match.groups()
+    op = _OPERATORS[word.casefold()]
+    a, b = Decimal(left), Decimal(right)
+    try:
+        value = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else None}[op]
+    except (DivisionByZero, InvalidOperation):
+        value = None
+    if value is None:
+        return None
+    if value == value.to_integral_value():
+        shown = str(value.quantize(Decimal(1)))
+    else:
+        shown = format(value.normalize(), "f")
+    symbol = {"+": "+", "-": "−", "*": "×", "/": "÷"}[op]
+    return (f"[sum] OK (worked out exactly just now): "
+            f"{left} {symbol} {right} = {shown}")
+
+
 class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
@@ -994,10 +1034,11 @@ class Alfred:
     def _conversation_briefing(
         self, project_id: str | None, base: str | None = None, *,
         message: str = "", include_pending: bool = True,
-        for_planner: bool = False,
+        for_planner: bool = False, small_talk: bool = False,
     ) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
-            self.state.briefing(project_id) if project_id else "")
+            self.state.briefing(project_id, recent_work=not small_talk)
+            if project_id else "")
         memory_briefing = (
             self.memory.procedures_briefing(message, project_id)
             if for_planner else self.memory.briefing(message, project_id)
@@ -1217,8 +1258,11 @@ class Alfred:
             return reply
 
         recent = self._recent_conversation(project_id)
+        sum_finding = None if attachments else simple_arithmetic(message)
         briefing, pending = self._conversation_briefing(
-            project_id, message=message)
+            project_id, message=message,
+            small_talk=not attachments and (
+                sum_finding is not None or not self._might_need_work(message)))
 
         offline: dict[str, str] = {}
         machine_adverts: list[WorkerAdvert] = []
@@ -1237,6 +1281,13 @@ class Alfred:
             # own screen never goes through the planner or a worker.
             reply = await self._speak_via(
                 message, briefing, recent, [await self._fresh_look(message)], via)
+            remember_reply(reply)
+            return reply
+        elif sum_finding is not None:
+            # "What's 12 times 7?" needs no planner, worker or file: the
+            # planner alone took 36 s on the Zenbook's processor.
+            reply = await self._speak_via(
+                message, briefing, recent, [sum_finding], via)
             remember_reply(reply)
             return reply
         elif self._might_need_work(message):
