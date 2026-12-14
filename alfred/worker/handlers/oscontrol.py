@@ -9,9 +9,8 @@ any other work. Three tiers, strictly enforced:
     os.apply    mutating, and NEVER executes on Alfred's own judgment. The
                 core parks these as pending actions; only the owner's
                 explicit approval (shell button or /approve) dispatches
-                them. The handler additionally refuses any task that does
-                not carry the approval mark, so even a bug in the core
-                cannot skip the gate.
+                them. The handler verifies the brain's signature too, so a
+                task published directly to the bus cannot skip the gate.
 
     denied      a short list of operations no approval can unlock, because
                 the owner must never be locked out of his own house: the
@@ -32,6 +31,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from alfred import approvals
 from alfred.contracts import Task, TaskResult
 from alfred.worker.handlers import fail, handler, ok, refuse
 
@@ -315,13 +315,11 @@ async def os_apply(task: Task, cfg: dict) -> TaskResult:
     if action not in ACTIONS:
         return refuse(task, f"'{action}' is not in the catalog: {', '.join(ACTIONS)}")
 
-    # The gate, enforced at the last possible moment as well as in the core.
-    # Approval is granted by the owner, marked by the core at dispatch time.
-    if not task.inputs.get("_approved"):
+    reason = approvals.refusal(task, cfg)
+    if reason:
         return TaskResult(
             task_id=task.id, worker_id="", status="rejected",
-            error="os.apply without owner approval; this task should have been "
-                  "parked as a pending action, not dispatched",
+            error=f"os.apply without owner approval: {reason}",
         )
     if not task.idempotency_key:
         return fail(task, "refusing an OS change without an idempotency_key")

@@ -14,6 +14,7 @@ import platform
 import shutil
 import time
 
+from alfred import approvals
 from alfred.bus.base import Bus
 from alfred.bus.nats_bus import BusUnreachable
 from alfred.contracts import Assignment, Task, TaskResult, WorkerAdvert
@@ -90,6 +91,7 @@ class WorkerRuntime:
         self._running = 0
         self._running_long = 0
         self._done_keys: dict[str, TaskResult] = {}
+        self._used_approvals: dict[str, float] = {}
         self._stop = asyncio.Event()
 
         # The desktop is a fallback, not a competitor. Without this delay it
@@ -214,6 +216,26 @@ class WorkerRuntime:
             log.info("task %s already done under key %s, replaying", task.id, key)
             cached = self._done_keys[key]
             return TaskResult(**{**cached.__dict__, "task_id": task.id})
+
+        if task.capability in approvals.GATED_CAPABILITIES:
+            reason = approvals.refusal(
+                task, self.cfg, worker_id=self.worker_id)
+            if reason:
+                return TaskResult(
+                    task_id=task.id, worker_id=self.worker_id,
+                    status="rejected", error=reason,
+                )
+            now = time.time()
+            self._used_approvals = {
+                task_id: exp for task_id, exp in self._used_approvals.items()
+                if exp > now
+            }
+            if task.id in self._used_approvals:
+                return TaskResult(
+                    task_id=task.id, worker_id=self.worker_id,
+                    status="rejected", error="approval already used",
+                )
+            self._used_approvals[task.id] = float(task.approval["exp"])
 
         handler = get_handler(task.capability)
         if handler is None:

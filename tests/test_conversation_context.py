@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from alfred import approvals
 from alfred.bus.local import LocalBus
 from alfred.contracts import Task, TaskResult
 from alfred.core.alfred import Alfred, _drop_camera_opener
@@ -571,7 +572,8 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         parked.inputs["_approved"] = True
 
         async def dispatch(task):
-            return await files.files_change(task, {})
+            approvals.sign(task, approvals.ensure_signing_key(core.cfg))
+            return await files.files_change(task, core.cfg)
 
         with patch.object(
             core, "_dispatch_now", new_callable=AsyncMock,

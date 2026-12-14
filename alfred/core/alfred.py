@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from alfred import llm
+from alfred import approvals, llm
 from alfred.bus.base import Bus
 from alfred.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert, _new_id,
@@ -133,7 +133,7 @@ _AGAIN = re.compile(
 
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
-GATED = frozenset({"os.apply", "ui.act", "files.change"})
+GATED = approvals.GATED_CAPABILITIES
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -219,6 +219,7 @@ class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
         self.cfg = cfg
+        self._approval_key = None
         self.state = State(cfg["core"]["state_db"])
         if not self.state.setting("approved_folders"):
             self.state.set_setting("approved_folders", "[]")
@@ -266,6 +267,25 @@ class Alfred:
 
     # ---- dispatch --------------------------------------------------------
 
+    async def _gated_target(self, capability: str) -> str:
+        try:
+            workers = await self.bus.workers()
+        except Exception:
+            return self.local_worker_id
+        local = next(
+            (worker for worker in workers
+             if worker.worker_id.casefold() == self.local_worker_id.casefold()),
+            None,
+        )
+        if local is not None and local.can(capability):
+            return self.local_worker_id
+        eligible = [worker for worker in workers if worker.can(capability)]
+        if not eligible:
+            return self.local_worker_id
+        return min(
+            eligible, key=lambda worker: (worker.queue_depth, worker.worker_id)
+        ).worker_id
+
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
@@ -275,6 +295,8 @@ class Alfred:
             task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
+        if task.capability in GATED and not task.target:
+            task.target = await self._gated_target(task.capability)
         # OS changes and touches on a machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. A machine-scoped hands grant is
@@ -319,6 +341,8 @@ class Alfred:
                     summary=f"'{description}' is queued as pending change #{action_id}, "
                             "awaiting your approval.",
                 )
+        if task.capability in GATED:
+            task.target = task.target or self.local_worker_id
         if granted:
             result = await self._dispatch_now(task)
             self.hands.record(
@@ -336,6 +360,21 @@ class Alfred:
             # Without it, `expired_leases()` returns nothing forever and a
             # worker that sleeps mid-job takes the work silently with it.
             self.state.lease(task.id, "queued", task.timeout_s)
+            if task.capability in GATED and task.inputs.get("_approved"):
+                try:
+                    if self._approval_key is None:
+                        self._approval_key = approvals.ensure_signing_key(self.cfg)
+                    approvals.sign(task, self._approval_key)
+                except (ImportError, approvals.KeyProtectionError) as exc:
+                    error = (
+                        "approvals need the 'cryptography' package on this machine"
+                        if isinstance(exc, ImportError) else str(exc)
+                    )
+                    self.state.finish(task.id, "rejected", error=error)
+                    return TaskResult(
+                        task_id=task.id, worker_id="approval", status="rejected",
+                        error=error,
+                    )
             await self.bus.submit(task)
 
             waited = 0.0

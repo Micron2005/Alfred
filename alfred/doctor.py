@@ -39,6 +39,8 @@ OPTIONAL_PACKAGES = [
      "Alfred speaks with the browser's built-in voice instead of Piper"),
     ("webview", "pywebview",
      "Alfred opens in Edge/Chrome app mode or a browser tab instead of his own window"),
+    ("cryptography", "cryptography",
+     "owner approvals (file changes, OS changes, hands) are refused until it's installed"),
 ]
 
 

@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import run_server
+from alfred import approvals
 from alfred.bus.local import LocalBus
 from alfred.capabilities import MANIFEST
 from alfred.contracts import NodeProfile, Task
@@ -44,6 +45,15 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.approved.mkdir()
         self.outside = self.base / "outside"
         self.outside.mkdir()
+        self.approval_cfg = {
+            "core": {"state_db": str(self.base / "approval-state.db")}
+        }
+        self.approval_key = approvals.ensure_signing_key(self.approval_cfg)
+        public_key = approvals.brain_public_key_b64(self.approval_cfg)
+        self.public_key_env = patch.dict(
+            os.environ, {"ALFRED_BRAIN_KEY": public_key})
+        self.public_key_env.start()
+        self.addCleanup(self.public_key_env.stop)
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -61,9 +71,11 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
             "files.local", action, _folders=[str(self.approved)], **inputs)
 
     def change_task(self, action, **inputs):
-        return self.task(
+        task = self.task(
             "files.change", action, _folders=[str(self.approved)],
             _approved=True, **inputs)
+        approvals.sign(task, self.approval_key)
+        return task
 
     def test_resolver_rejects_parent_absolute_symlink_protected_and_no_folder(self):
         outside_file = self.outside / "outside.txt"
@@ -191,6 +203,7 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
                 "_approved": True,
             },
         )
+        approvals.sign(task, self.approval_key)
         result = await files.files_change(task, {})
         self.assertIn("without an idempotency_key", result.error)
 
@@ -448,9 +461,12 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
                 "_approved": True,
                 "_folders": [str(self.approved)],
             })
+            task.target = "file-change-test"
+            approvals.sign(task, self.approval_key)
             return task
 
         cfg = {
+            "core": {"state_db": str(self.base / "approval-state.db")},
             "worker": {
                 "id": "file-change-test",
                 "capabilities": ["files.change"],

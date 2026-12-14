@@ -82,6 +82,7 @@ class Task:
 
     created_at: float = field(default_factory=_now)
     target: str | None = None
+    approval: dict[str, Any] | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))

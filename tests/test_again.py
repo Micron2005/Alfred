@@ -182,6 +182,7 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.core.state.setting("pending_reroute"))
 
     async def test_approved_gated_task_repeats_as_a_new_pending_action(self):
+        await self.add_worker("desktop", ["os.apply"])
         task = Task(
             capability="os.apply",
             prompt="Write the protected file",
@@ -285,6 +286,7 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         dispatch_now.assert_awaited_once()
 
     async def test_approved_dependent_action_repeats_without_old_dependency(self):
+        await self.add_worker("desktop", ["os.apply"])
         prerequisite = Task(
             capability="code.test", prompt="Check prerequisites", id="prerequisite")
         task = Task(

@@ -27,6 +27,7 @@ import logging
 
 from alfred.bus import AUTO, build_bus, resolve_url
 from alfred.bus.auth import save_token
+from alfred.approvals import save_public_key
 from alfred.config import load
 from alfred.probe import probe
 from alfred.worker.runtime import WorkerRuntime
@@ -39,6 +40,8 @@ async def main() -> None:
                          "beacon (the default when no config names one)")
     ap.add_argument("--token", default=None,
                     help="machine-network password from Alfred's page")
+    ap.add_argument("--brain-key", default=None,
+                    help="Alfred's approval key from the brain page")
     ap.add_argument("--config", default=None, help="optional; the flags override it")
     ap.add_argument("--name", default=None, help="skip enrollment, use this id")
     ap.add_argument("--capabilities", default="", help="skip enrollment, comma separated")
@@ -67,6 +70,11 @@ async def main() -> None:
         cfg["bus"]["url"] = AUTO
     if args.token is not None:
         save_token(cfg, args.token)
+    if args.brain_key is not None:
+        try:
+            save_public_key(cfg, args.brain_key)
+        except ValueError as exc:
+            ap.error(f"invalid --brain-key: {exc}")
     if args.artifacts:
         cfg["core"]["artifact_dir"] = args.artifacts
     if args.model_host:
