@@ -5,6 +5,8 @@
 [bus]
 kind = "nats"
 url  = "nats://127.0.0.1:4222"
+# The bus stays on this laptop unless this is uncommented (see desktop.toml).
+# network = true
 
 [core]
 state_db     = "~/.alfred/state.db"

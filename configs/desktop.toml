@@ -7,9 +7,12 @@
 [bus]
 kind = "nats"
 url  = "nats://127.0.0.1:4222"   # the bus runs on this machine (no Pi yet)
-# With a local URL the core starts nats-server itself (bound to every
-# interface so the laptop can reach it) and broadcasts the address on the
-# LAN; other machines join with `python run_node.py` and nothing else.
+# With a local URL the core starts nats-server itself. It stays on this
+# machine (127.0.0.1, no LAN announcement) so nothing else on the Wi-Fi can
+# see it or give Alfred work. Uncomment `network = true` to bind every
+# interface and broadcast the address; other machines then join with
+# `python run_node.py` and the password from Alfred's page.
+# network = true
 # serve = false                  # if you run nats-server yourself
 # kind = "local"                 # single machine only; nothing else can join
 

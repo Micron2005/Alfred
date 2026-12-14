@@ -538,6 +538,7 @@ class Bridge:
                 "pending_actions": self.alfred.state.pending_actions(),
                 "bus": {
                     "kind": self.alfred.cfg["bus"]["kind"],
+                    "network": hosting.open_to_network(self.alfred.cfg),
                     "join_url": self.join_url,
                     "join_token": self.join_token,
                     "open": self.bus_open,

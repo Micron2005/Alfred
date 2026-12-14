@@ -7,8 +7,11 @@ start before Alfred.
 
     nats-server -js -sd ~/.alfred/nats -a 0.0.0.0 -p 4222
 
-Binding 0.0.0.0 is what lets the laptop in; the brain's own processes still
-talk to it over 127.0.0.1.
+By default the bus stays on this machine: nats-server listens on 127.0.0.1
+only and Alfred announces nothing on the LAN, so no other device can see it
+or give him work. `[bus] network = true` binds 0.0.0.0 instead, which is
+what lets the laptop in; the brain's own processes still talk to it over
+127.0.0.1.
 
 Under WSL the address we bind is the VM's private one; the URL we advertise
 is the Windows host's, and reaching it depends on `alfred.wsl.bridge()`.
@@ -93,6 +96,12 @@ async def _accepts_without_token(url: str) -> bool:
     return True
 
 
+def open_to_network(cfg: dict) -> bool:
+    """Whether other machines may reach the bus we host. Off unless the
+    config says `[bus] network = true`."""
+    return cfg.get("bus", {}).get("network") is True
+
+
 def should_host(cfg: dict) -> bool:
     bus = cfg.get("bus", {})
     if bus.get("kind") != "nats":
@@ -105,8 +114,9 @@ def should_host(cfg: dict) -> bool:
 
 async def ensure_server(cfg: dict) -> str | None:
     """Make sure a bus is listening at cfg["bus"]["url"]; start one if this
-    machine is supposed to host it. Returns the URL workers should use, or
-    None when the bus is not ours to run."""
+    machine is supposed to host it. Returns the URL other machines should
+    join with, or None when there is none to give: the bus is not ours to
+    run, or it stays on this machine (`[bus] network` is not true)."""
     global _child, bus_open
     bus_open = False
     if not should_host(cfg):
@@ -114,6 +124,7 @@ async def ensure_server(cfg: dict) -> str | None:
     url = cfg["bus"].get("url", "nats://127.0.0.1:4222")
     _, port = host_port(url)
     token = ensure_token(cfg)
+    network = open_to_network(cfg)
 
     if await reachable(url, timeout=1.0) is None:
         log.info("bus already listening at %s", url)
@@ -123,7 +134,7 @@ async def ensure_server(cfg: dict) -> str | None:
                 "the bus has no password; stop that nats-server so Alfred "
                 "can start his own with one"
             )
-        return await join_url(url)
+        return await join_url(url) if network else None
 
     binary = find_binary()
     if binary is None:
@@ -144,7 +155,8 @@ async def ensure_server(cfg: dict) -> str | None:
     os.chmod(conf_path, 0o600)
     with open(log_path, "ab") as log_fh:   # the child keeps its own copy of the fd
         _child = subprocess.Popen(
-            [binary, "-js", "-sd", str(data_dir), "-a", "0.0.0.0", "-p", str(port),
+            [binary, "-js", "-sd", str(data_dir),
+             "-a", "0.0.0.0" if network else "127.0.0.1", "-p", str(port),
              "-c", str(conf_path)],
             stdout=log_fh,
             stderr=subprocess.STDOUT,
@@ -158,6 +170,10 @@ async def ensure_server(cfg: dict) -> str | None:
                 f"nats-server exited with code {_child.returncode}; see {log_path}"
             )
         if await reachable(url, timeout=0.5) is None:
+            if not network:
+                log.info("bus kept on this machine (127.0.0.1:%d); other machines "
+                         "can't join until [bus] network = true", port)
+                return None
             return await join_url(url)
         await asyncio.sleep(0.2)
     raise RuntimeError(f"nats-server started but {url} never answered; see {log_path}")

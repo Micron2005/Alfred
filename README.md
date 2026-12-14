@@ -76,9 +76,17 @@ suggestions and “add to my words”. It runs locally; install it with
 ## Other machines (the Zenbook, a Pi, a spare laptop)
 
 The machine running Alfred's brain hosts the bus (`nats-server`, installed by
-`install.sh`, started and stopped by `run_server.py`/`run_core.py`) and
-broadcasts its address on the LAN. Other machines can pull work from the bus
-and send results back.
+`install.sh`, started and stopped by `run_server.py`/`run_core.py`). Other
+machines can pull work from the bus and send results back.
+
+By default the bus stays on the brain: it listens on 127.0.0.1 only and
+nothing is announced on the LAN, so no other device on the Wi-Fi can see it
+or give Alfred work. To let other machines join, add this to the brain's
+config and restart Alfred; he then listens on every interface and broadcasts
+his address:
+
+    [bus]
+    network = true
 
     # brain: start.sh / start.bat -- runs the server in Alfred's app window
     python run_server.py --config configs/desktop.toml --window
