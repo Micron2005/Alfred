@@ -2089,11 +2089,6 @@ class Alfred:
 
         for task in tasks:
             result = results[task.id]
-            if task.capability == "marketing.draft" and result.ok and result.summary:
-                draft = result.summary.split("\n---\n")[0].strip()
-                probe = " ".join(draft.split())[:60]
-                if probe and probe not in " ".join(reply.split()):
-                    extra.append(draft)
             if task.capability == "email.draft" and result.ok and result.summary:
                 draft = result.summary
                 if draft not in reply:

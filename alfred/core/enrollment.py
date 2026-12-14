@@ -11,8 +11,8 @@ The flow:
 
 The important property: `propose()` never lets a model choose freely. The
 eligible set is computed from the manifest against the probed hardware, and
-the model only ranks within it. A 7B model cannot assign FreeCAD work to a
-machine without FreeCAD, because that option is not on the table.
+the model only ranks within it. A 7B model cannot assign work to a machine
+without its required tools, because that option is not on the table.
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ async def propose(
     if not eligible:
         return Assignment(
             node_id=profile.node_id, name="", capabilities=[],
-            note="nothing this machine can currently do; install FreeCAD, "
-                 "httpx/pypdf, or paho-mqtt to give it a job",
+            note="nothing this machine can currently do; install httpx/pypdf "
+                 "or paho-mqtt to give it a job",
         )
 
     existing = ""

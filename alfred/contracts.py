@@ -38,13 +38,10 @@ def _from_json(cls, raw: str | bytes):
 
 CAP_CODE_WRITE = "code.write"
 CAP_CODE_TEST = "code.test"
-CAP_CAD = "cad.model"
 CAP_CALC = "calc.engineering"
 CAP_RESEARCH_WEB = "research.web"
 CAP_RESEARCH_DOC = "research.document"
 CAP_DOCS_WRITE = "docs.write"
-CAP_MARKETING_AUDIT = "marketing.audit"
-CAP_MARKETING_DRAFT = "marketing.draft"
 CAP_HW_MQTT = "hw.mqtt"
 CAP_HW_SENSOR = "hw.sensor"
 

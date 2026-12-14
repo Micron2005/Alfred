@@ -4,7 +4,7 @@ This exists so that assigning work to a new machine is a filter, not a guess.
 When an unknown device enrolls, Alfred does not ask a 7B model "what should
 this run?" and hope — he computes which capabilities the hardware can
 actually support, and only then asks the model to choose among the eligible
-ones. A model that cannot assign `cad.generate` to a box without FreeCAD
+ones. A model that cannot assign `hw.mqtt` to a box without paho-mqtt
 installed cannot make that mistake at all.
 
 `weight` is a rough cost hint used to keep heavy work off weak machines even
@@ -56,16 +56,6 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         min_ram_gb=1, needs_model=True, weight="light",
     ),
     Capability(
-        "marketing.audit", "Fetch a live web page and check what search engines and "
-        "link previews see: title, description, Open Graph, headline, sitemap",
-        min_ram_gb=1, needs_model=True, weight="light",
-    ),
-    Capability(
-        "marketing.draft", "Write marketing copy (posts, emails, ads, landing hero, "
-        "comparison page, weekly plan) grounded in a product brief",
-        min_ram_gb=1, needs_model=True, weight="light",
-    ),
-    Capability(
         "email.draft", "Draft an email and save it locally as an unsent draft. Never sends.",
         min_ram_gb=1, needs_model=True, weight="light", owner_only=True,
     ),
@@ -92,14 +82,6 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
     Capability(
         "cad.evaluate", "Run FeatureScript against an Onshape model",
         min_ram_gb=0.5, weight="light",
-    ),
-    Capability(
-        "cad.generate", "Author new geometry in FreeCAD",
-        binaries=["freecadcmd"], min_ram_gb=4, needs_model=True, weight="heavy",
-    ),
-    Capability(
-        "cad.inspect", "Measure a local STEP/FCStd file",
-        binaries=["freecadcmd"], min_ram_gb=4, weight="medium",
     ),
     Capability(
         "vision.describe", "Look at an image and describe or answer about it",
