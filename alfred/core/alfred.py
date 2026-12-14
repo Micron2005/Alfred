@@ -61,6 +61,33 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+# Words that ask for something done, or name something he can act on. A
+# message with none of these is conversation and skips the planner.
+_WORK_CUE_RE = re.compile(
+    r"(?:https?://|www\.|[\\/][\w.-]+[\\/]|\b\w+\.(?:py|js|ts|html|css|json|toml|md|txt|"
+    r"csv|xlsx?|docx?|pdf|pptx?|stl|step|stp|scad|f3d|ino|cpp|c|h|png|jpe?g|mp[34]|wav)\b)"
+    r"|\b(?:can|could|would|will)\s+you\b|\bplease\b|\b(?:i\s+(?:need|want)|i'd\s+like)\s+(?:you|to)\b"
+    r"|\b(?:open|close|launch|start|stop|pause|resume|play|put\s+on|skip|watch|listen|"
+    r"find|search|look\s+(?:up|for|at|into|through)|google|research|check|inspect|scan|read|"
+    r"write|draft|make|build|create|design|generate|model|code|program|script|test|run|fix|debug|"
+    r"change|edit|update|rename|move|copy|delete|remove|save|export|import|print|measure|"
+    r"calculate|compute|convert|summari[sz]e|translate|compare|send|email|mail|text|message|"
+    r"call|schedule|remind|set|turn|switch|type|click|scroll|download|upload|install|show|"
+    r"tell\s+me\s+(?:about|what|how|when|where|who|which)|what's\s+on|"
+    r"take\s+a\s+(?:screenshot|photo|picture|look))(?:s|es|e?d|ing)?\b"
+    r"|\b(?:file|folder|document|doc|docs|email|inbox|video|youtube|song|music|playlist|"
+    r"website|site|page|link|screen|window|app|browser|notepad|cad|part|sketch|drawing|"
+    r"sensor|temperature|mqtt|esp32|arduino|pi|printer|repo|branch|commit|pdf|spreadsheet|"
+    r"slides|weather|forecast|news|price|calendar|meeting|reminder|timer|alarm|log)s?\b"
+    # Answers to what he just offered or asked: "yes", "do it", "shorter".
+    r"|^(?:yes|yeah|yep|yup|sure|ok|okay|alright|go\s+ahead|go\s+on|do\s+it|do\s+that|"
+    r"again|shorter|longer|simpler|another|more|less|redo|retry|try\s+again|instead|"
+    r"the\s+(?:first|second|third|other|last|next)(?:\s+one)?|that\s+one|this\s+one)\b"
+    r"|\bdo\s+(?:it|that|this|the|both|all)\b"
+    r"|\bwhat\s+(?:should|could|can|do)\s+(?:i|we)\s+do\b|\bnext\s+steps?\b"
+)
+
+
 _RESEARCH_RE = re.compile(
     r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
@@ -228,6 +255,19 @@ _SUM_RE = re.compile(
     r"\s*[?.!]*$",
     re.IGNORECASE,
 )
+
+
+def unquote_reply(reply: str) -> str:
+    """The model sometimes wraps its whole answer in quote marks, as if
+    writing a line of dialogue; the panel showed them and the voice read
+    them. Remove one pair that wraps the whole reply and nothing else."""
+    text = (reply or "").strip()
+    for left, right in (('"', '"'), ("“", "”")):
+        inner = text[1:-1]
+        if (len(text) > 2 and text.startswith(left) and text.endswith(right)
+                and left not in inner and right not in inner):
+            return inner.strip()
+    return text
 
 
 def simple_arithmetic(message: str) -> str | None:
@@ -911,9 +951,18 @@ class Alfred:
     })
 
     def _might_need_work(self, message: str) -> bool:
+        """Only a message that asks for something done goes to the planner.
+        Asking the model "is this a job?" cost about 40 s on the Zenbook's
+        processor for "how are you doing today?"; plain conversation goes
+        straight to his reply. A word for an action, a thing he can act on
+        (a file, a video, a window, a machine) or a polite request is enough
+        to send it on, so a real request is rarely mistaken for chat."""
+        said = message.casefold().strip()
+        if said.rstrip(".!?") in self._CHAT_ONLY:
+            return self._named_machine(message) is not None
         return (
             self._named_machine(message) is not None
-            or message.casefold().strip().rstrip(".!?") not in self._CHAT_ONLY
+            or _WORK_CUE_RE.search(said) is not None
         )
 
     # A pause this long ends a conversation: coming back the next day and
@@ -2258,7 +2307,7 @@ class Alfred:
             )
         if via == "voice":
             prompt += "\n\n" + VOICE_STYLE
-        return await llm.complete(prompt, self.cfg, system=self.persona, timeout=600)
+        return unquote_reply(await llm.complete(prompt, self.cfg, system=self.persona, timeout=600))
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
                   project_id: str | None, via: str = "text") -> None:
@@ -2647,6 +2696,29 @@ class Alfred:
             except Exception:
                 log.exception("supervisor tick failed")
             await asyncio.sleep(tick)
+
+    WARM_EVERY_S = 240
+
+    async def keep_warm_loop(self) -> None:
+        """Keep his model loaded and his persona in Ollama's prompt cache, so
+        a "hello" after a quiet spell reads only the new part of the prompt
+        instead of the whole persona again. Runs at startup, then only while
+        nobody is talking, so it never delays a reply."""
+        first = True
+        while True:
+            try:
+                last = self.state.db.execute(
+                    "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+                ).fetchone()
+                idle = time.time() - float((last["at"] if last else 0) or 0)
+                if first or (not self._talking and idle >= 60):
+                    took = await llm.warm(self.cfg, self.persona)
+                    if first or took > 5:
+                        log.info("model warm (persona cached) in %.1fs", took)
+                    first = False
+            except Exception as exc:
+                log.warning("couldn't warm the model: %s", exc)
+            await asyncio.sleep(self.WARM_EVERY_S)
 
     INITIATIVE_IDLE_S = 20      # the conversation has paused this long
     INITIATIVE_SCAN_S = 60

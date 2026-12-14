@@ -75,7 +75,7 @@ from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
-from alfred.voice import piper_command
+from alfred.voice import kokoro_ready, piper_command, set_speaking_voice
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
@@ -455,6 +455,7 @@ class Bridge:
                 "tts": (
                     "speech.synthesize" in advertised
                     or piper_command() is not None
+                    or kokoro_ready()
                 ),
                 "stt_hint": STT_HINT,
                 "tts_hint": TTS_HINT,
@@ -1397,6 +1398,12 @@ async def main(
     )
 
     cfg = load(args.config)
+    set_speaking_voice(cfg.get("voice"))
+    if kokoro_ready():
+        # Load the voice now, so his first spoken sentence doesn't wait for it.
+        from alfred.voice import synth_wav
+        threading.Thread(target=synth_wav, args=("Ready.",), daemon=True,
+                         name="voice-warm").start()
     checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
     log.info("%s", doctor.report(checks))
     for failure in doctor.blocking(checks):
@@ -1437,6 +1444,7 @@ async def main(
         asyncio.create_task(alfred.sight.run()),
         asyncio.create_task(alfred.companion_loop()),
         asyncio.create_task(alfred.initiative_loop()),
+        asyncio.create_task(alfred.keep_warm_loop()),
     ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))

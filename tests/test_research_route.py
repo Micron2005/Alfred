@@ -147,7 +147,9 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         ):
             await self.core.converse("hello there")
 
-        plan.assert_awaited_once()
+        # Plain conversation skips the planner now (about 40 s saved on a
+        # processor); it still gets no research fallback.
+        plan.assert_not_awaited()
         run.assert_not_awaited()
         self.assertEqual(self.dispatched, [])
         self.assertIn(NO_TOOL_INSTRUCTION, complete.await_args.args[0])

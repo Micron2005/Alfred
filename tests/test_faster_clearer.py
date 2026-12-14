@@ -1,5 +1,6 @@
 """Speed and hearing fixes measured on the Zenbook (14 Dec 2026)."""
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -126,6 +127,42 @@ class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
         recent = self.speak.await_args.args[2]
         self.assertNotIn("YouTube", recent)
         self.assertIn("Right.", recent)
+
+
+class KeepLoadedTests(unittest.TestCase):
+    def test_keep_alive_written_as_text_is_sent_as_a_number(self):
+        from alfred import llm
+        for given, sent in (("-1", -1), (" 300 ", 300), (-1, -1), ("30m", "30m")):
+            _url, payload, _h, _x = llm._ollama("hi", "sys", "m", {"keep_alive": given}, 5, False)
+            self.assertEqual(payload["keep_alive"], sent)
+
+    def test_the_model_stays_loaded_by_default(self):
+        from alfred import llm
+        _url, payload, _h, _x = llm._ollama("hi", "sys", "m", {}, 5, False)
+        self.assertEqual(payload["keep_alive"], -1)
+
+    def test_warming_asks_for_one_token_with_the_persona(self):
+        from alfred import llm
+        sent = {}
+        def fake_post(url, payload, timeout, headers):
+            sent.update(payload)
+            return {"response": "."}
+        with patch.object(llm, "_post", fake_post):
+            asyncio.run(llm.warm({"core": {"model": "m"}}, "PERSONA"))
+        self.assertEqual((sent["system"], sent["options"]["num_predict"]), ("PERSONA", 1))
+
+
+class UnquoteReplyTests(unittest.TestCase):
+    def test_a_reply_wrapped_in_quotes_loses_them(self):
+        from alfred.core.alfred import unquote_reply
+        self.assertEqual(unquote_reply('"Long day, huh? Want to talk about it?"'),
+                         "Long day, huh? Want to talk about it?")
+        self.assertEqual(unquote_reply("“Good evening, sir.”"), "Good evening, sir.")
+
+    def test_quotes_inside_a_reply_stay(self):
+        from alfred.core.alfred import unquote_reply
+        for kept in ('He said "fine" and left.', '"Fine," he said. "Go on."', "Hello."):
+            self.assertEqual(unquote_reply(kept), kept)
 
 
 if __name__ == "__main__":

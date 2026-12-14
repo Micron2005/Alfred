@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import os
 import time
 import urllib.error
@@ -44,6 +45,15 @@ def _post(url: str, payload: dict, timeout: int, headers: dict) -> dict:
         return json.loads(resp.read())
 
 
+def _keep_alive(value):
+    """Ollama takes a number of seconds or a duration like "30m"; a bare
+    number written as text ("-1", the natural way to put it in a settings
+    file) is refused with 400 Bad Request. Send it as a number."""
+    if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
+        return int(value)
+    return value
+
+
 def _ollama(prompt, system, model, cfg, timeout, json_mode, images=None):
     options = {"temperature": 0.1 if json_mode else 0.7}
     # num_ctx and num_predict, when set, cap context and output length. On an
@@ -58,9 +68,11 @@ def _ollama(prompt, system, model, cfg, timeout, json_mode, images=None):
         "options": options,
         # keep_alive: hold the model in VRAM between messages so a paused
         # conversation does not pay a full reload on the next word. The
-        # single biggest latency win on a local box. "30m" by default; set
-        # "-1" to pin it forever, "0" to unload immediately after each call.
-        "keep_alive": cfg.get("keep_alive", "30m"),
+        # single biggest latency win on a local box. Pinned ("-1") by default:
+        # after a 30-minute unload the next "hello" paid a reload plus a full
+        # reread of the persona (about 50 s on the Zenbook's processor).
+        # "30m" or "0" to let it go.
+        "keep_alive": _keep_alive(cfg.get("keep_alive", -1)),
     }
     if images:
         payload["images"] = images  # base64 strings; needs a vision model
@@ -199,6 +211,22 @@ async def complete(
         raise ModelUnavailable(
             f"{provider} at {url} didn't answer within {timeout}s") from exc
     return (extract(data) or "").strip()
+
+
+async def warm(cfg: dict, system: str, section: str = "core") -> float:
+    """Load the model and read `system` into Ollama's prompt cache, so the
+    next real reply only reads what's new. One token out; about a second when
+    already cached. Returns the seconds it took."""
+    settings = cfg.get(section) or cfg.get("core", {})
+    if settings.get("provider", "ollama") != "ollama":
+        return 0.0
+    model = settings.get("model", "qwen2.5:7b")
+    url, payload, headers, _extract = _ollama(
+        "Hello.", system, model, settings, 600, False)
+    payload["options"]["num_predict"] = 1
+    started = time.monotonic()
+    await asyncio.to_thread(_post, url, payload, 600, headers)
+    return time.monotonic() - started
 
 
 async def complete_json(prompt: str, cfg: dict, system: str = WORKER_SYSTEM, **kw):

@@ -17,7 +17,7 @@ model      = "llama3.1:8b-instruct-q4_K_M"
 vision_model = "llama3.2-vision"
 ollama_url = "http://127.0.0.1:11434"
 
-keep_alive  = "30m"
+keep_alive  = "-1"     # keep the model loaded
 num_ctx     = 4096
 num_predict = 1024
 

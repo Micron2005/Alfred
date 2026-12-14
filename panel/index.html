@@ -810,6 +810,19 @@
     const vs = speechSynthesis.getVoices().filter((v) => v.localService && v.lang.startsWith("en"));
     return vs.find((v) => /GB/.test(v.lang) && /male|george|ryan|daniel|alan/i.test(v.name)) || vs.find((v) => /GB/.test(v.lang)) || vs[0] || null;
   }
+  function speechChunks(text) {
+    const sentences = text.match(/[\s\S]+?(?:[.!?…]+["'’”)\]]*(?=\s|$)|$)\s*/g) || [text];
+    const chunks = [];
+    let current = "";
+    for (const sentence of sentences) {
+      if (!chunks.length && !current) { chunks.push(sentence.trim()); continue; }
+      if (current && (current + sentence).length > 220) { chunks.push(current.trim()); current = ""; }
+      current += sentence;
+    }
+    if (current.trim()) chunks.push(current.trim());
+    const parts = chunks.filter(Boolean);
+    return parts.length ? parts : [text];
+  }
   async function speak(text) {
     stopSpeaking();
     if (!text) return;
@@ -817,25 +830,38 @@
     ttsAbort = controller;
     speaking = true; setMode("speaking");
     const done = new Promise((resolve) => { endSpeech = resolve; });
+    // Sentence by sentence: the first sentence is spoken as soon as it's
+    // made, and each next part is made while the one before plays.
+    let spoke = false;
     try {
-      const res = await fetch("/api/tts", {
+      const chunks = speechChunks(text);
+      const make = (part) => fetch("/api/tts", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({text}), signal: controller.signal,
-      });
-      if (!speaking || ttsAbort !== controller) return;
-      if (!res.ok) throw new Error("no server voice");
-      const blob = await res.blob();
-      if (ttsAbort !== controller) return;
-      ttsAbort = null;
-      if (!speaking) return;
-      const audio = new Audio(URL.createObjectURL(blob));
-      currentAudio = audio;
-      try { const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination); levelSource = () => rmsOf(an); } catch (e) {}
-      audio.onended = () => { if (currentAudio === audio) stopSpeaking(); };
-      await audio.play();
+        body: JSON.stringify({text: part}), signal: controller.signal,
+      }).then((res) => { if (!res.ok) throw new Error("no server voice"); return res.blob(); });
+      let next = make(chunks[0]);
+      for (let i = 0; i < chunks.length; i++) {
+        const blob = await next;
+        if (!speaking || ttsAbort !== controller) return;
+        next = i + 1 < chunks.length ? make(chunks[i + 1]) : null;
+        if (next) next.catch(() => {});
+        const audio = new Audio(URL.createObjectURL(blob));
+        currentAudio = audio;
+        try { const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination); levelSource = () => rmsOf(an); } catch (e) {}
+        const played = new Promise((resolve, reject) => {
+          audio.onended = resolve; audio.onerror = resolve;
+          audio.play().catch(reject);
+        });
+        spoke = true;
+        await Promise.race([played, done]);
+        if (!speaking || currentAudio !== audio) return;
+      }
+      if (ttsAbort === controller) ttsAbort = null;
+      stopSpeaking();
     } catch (e) {
       if (ttsAbort === controller) ttsAbort = null;
       if (!speaking || e.name === "AbortError") return;
+      if (spoke) { stopSpeaking(); return; }
       const v = localVoice();
       if (!v) {
         if (!warnedNoVoice) { warnedNoVoice = true; note("I can't speak out loud on this machine yet. See Settings → Voice."); }
@@ -892,7 +918,7 @@
       if (v > thresh) { heardSpeech = true; quietSince = 0; }
       else if (heardSpeech && !quietSince) quietSince = now;
       $("talklvl").style.width = Math.min(100, v * 700) + "%";
-      if (!holding && heardSpeech && quietSince && now - quietSince > 1300) finishListening();
+      if (!holding && heardSpeech && quietSince && now - quietSince > 800) finishListening();
       else if (!holding && !heardSpeech && now - started > (auto ? 8000 : 15000)) cancelListening(true);
       else if (now - started > 45000) finishListening();
     }, 60);
