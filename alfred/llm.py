@@ -213,16 +213,77 @@ async def complete(
     return (extract(data) or "").strip()
 
 
-async def warm(cfg: dict, system: str, section: str = "core") -> float:
-    """Load the model and read `system` into Ollama's prompt cache, so the
-    next real reply only reads what's new. One token out; about a second when
-    already cached. Returns the seconds it took."""
+def _stream_ollama(url, payload, timeout, on_text) -> tuple[str, bool]:
+    """Read Ollama's reply as it is written. `on_text` gets each new piece
+    and returns False to stop (the owner talked over him): closing the
+    connection makes Ollama stop writing. Returns (text, finished)."""
+    payload = dict(payload, stream=True)
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    parts: list[str] = []
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        for line in resp:
+            if not line.strip():
+                continue
+            data = json.loads(line)
+            if data.get("error"):
+                raise RuntimeError(f"ollama: {data['error']}")
+            piece = data.get("response", "")
+            if piece:
+                parts.append(piece)
+                if on_text(piece) is False:
+                    return "".join(parts), False
+            if data.get("done"):
+                break
+    return "".join(parts), True
+
+
+async def stream(
+    prompt: str, cfg: dict, on_text, system: str = WORKER_SYSTEM,
+    timeout: int = 300, section: str = "core",
+) -> tuple[str, bool]:
+    """Like complete(), but hands each piece of the reply to `on_text` (from
+    a worker thread) as the model writes it, so speaking can start with the
+    first sentence. Providers other than Ollama answer in one piece.
+    Returns (text, finished): finished is False when on_text stopped it."""
+    settings = cfg.get(section) or cfg.get("core", {})
+    if settings.get("provider", "ollama") != "ollama":
+        text = await complete(prompt, cfg, system=system, timeout=timeout, section=section)
+        on_text(text)
+        return text, True
+    chosen = settings.get("model", "qwen2.5:7b")
+    url, payload, _headers, _extract = _ollama(
+        prompt, system, chosen, settings, timeout, False)
+    await asyncio.to_thread(_ensure_ollama_ready, settings, chosen)
+    try:
+        text, finished = await asyncio.to_thread(
+            _stream_ollama, url, payload, timeout, on_text)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"ollama returned {exc.code}: {exc.read()[:300]!r}") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise ModelUnavailable(f"ollama at {url} didn't answer within {timeout}s") from exc
+        raise RuntimeError(f"ollama unreachable at {url}: {exc}") from exc
+    except TimeoutError as exc:
+        _ready.clear()
+        raise ModelUnavailable(f"ollama at {url} didn't answer within {timeout}s") from exc
+    return text.strip(), finished
+
+
+async def warm(cfg: dict, system: str, section: str = "core",
+               prompt: str = "Hello.") -> float:
+    """Load the model and read `system` and the start of the next prompt
+    into Ollama's prompt cache, so the next real reply only reads what's
+    new. One token out; under a second when already cached. Returns the
+    seconds it took."""
     settings = cfg.get(section) or cfg.get("core", {})
     if settings.get("provider", "ollama") != "ollama":
         return 0.0
     model = settings.get("model", "qwen2.5:7b")
     url, payload, headers, _extract = _ollama(
-        "Hello.", system, model, settings, 600, False)
+        prompt, system, model, settings, 600, False)
     payload["options"]["num_predict"] = 1
     started = time.monotonic()
     await asyncio.to_thread(_post, url, payload, 600, headers)

@@ -62,6 +62,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import queue
 import threading
 import time
 import webbrowser
@@ -75,6 +76,7 @@ from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
+from alfred.core.alfred import REPLY_SINK
 from alfred.voice import kokoro_ready, piper_command, set_speaking_voice
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
@@ -416,13 +418,23 @@ class Bridge:
 
     def chat(self, message: str, project_id: str | None,
              attachments: list[str] | None = None, *,
-             via: str = "text") -> str:
+             via: str = "text", on_sentence=None) -> str:
+        """`on_sentence`, when given, gets each sentence of a conversational
+        reply as it is written (from a worker thread); returning False stops
+        him there, as when the owner talks over him."""
         async def _serialized() -> str:
             async with self._talk_lock:  # one Alfred, one conversation at a time
-                return await self.alfred.converse(
-                    message, project_id or self.default_project,
-                    attachments=attachments, via=via,
-                )
+                token = None
+                if on_sentence is not None:
+                    token = REPLY_SINK.set(_SentenceSink(on_sentence, asyncio.current_task()))
+                try:
+                    return await self.alfred.converse(
+                        message, project_id or self.default_project,
+                        attachments=attachments, via=via,
+                    )
+                finally:
+                    if token is not None:
+                        REPLY_SINK.reset(token)
 
         future = asyncio.run_coroutine_threadsafe(_serialized(), self.loop)
         reply = future.result(timeout=CHAT_TIMEOUT_S)
@@ -1366,25 +1378,82 @@ def make_handler(bridge: Bridge):
                     except ValueError:
                         pass  # only inbox files may be attached
                 via = "voice" if payload.get("via") == "voice" else "text"
+                if payload.get("stream"):
+                    self._chat_streamed(message, payload.get("project_id"),
+                                        attachments or None, via)
+                    return
                 reply = bridge.chat(message, payload.get("project_id"),
                                     attachments or None, via=via)
-                evidence = bridge.take_camera_evidence()
-                if via == "voice":
-                    reply, spoken = split_spoken(reply)
-                else:
-                    spoken = speakable(reply)
-                body = {"reply": reply, "spoken": spoken}
-                if evidence:
-                    body["evidence"] = evidence
-                self._json(200, body)
+                self._json(200, self._chat_body(reply, via))
             except Exception as exc:
                 log.exception("chat failed")
                 self._json(500, {"error": str(exc)})
+
+        def _chat_body(self, reply: str, via: str) -> dict:
+            evidence = bridge.take_camera_evidence()
+            if via == "voice":
+                reply, spoken = split_spoken(reply)
+            else:
+                spoken = speakable(reply)
+            body = {"reply": reply, "spoken": spoken}
+            if evidence:
+                body["evidence"] = evidence
+            return body
+
+        def _chat_streamed(self, message, project_id, attachments, via) -> None:
+            """One JSON object per line: {"sentence": ...} as each is written,
+            then {"done": true, "reply": ..., "spoken": ...}. If the page goes
+            away (he was talked over), he stops writing there."""
+            lines: queue.Queue = queue.Queue()
+            gone = threading.Event()
+
+            def on_sentence(text: str) -> bool:
+                if gone.is_set():
+                    return False
+                lines.put({"sentence": text})
+                return True
+
+            def run() -> None:
+                try:
+                    reply = bridge.chat(message, project_id, attachments,
+                                        via=via, on_sentence=on_sentence)
+                    lines.put(dict(self._chat_body(reply, via), done=True))
+                except Exception as exc:
+                    log.exception("chat failed")
+                    lines.put({"error": str(exc), "done": True})
+
+            threading.Thread(target=run, daemon=True, name="chat-stream").start()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while True:
+                item = lines.get()
+                try:
+                    self.wfile.write((json.dumps(item) + "\n").encode())
+                    self.wfile.flush()
+                except OSError:
+                    gone.set()      # talked over: stop him, let the turn finish
+                    return
+                if item.get("done"):
+                    return
 
         def log_message(self, fmt: str, *args) -> None:
             log.debug("http: " + fmt, *args)
 
     return Handler
+
+
+class _SentenceSink:
+    """Where one streamed reply's sentences go; `owner` is the conversation
+    task, so work it starts in the background never streams into it."""
+
+    def __init__(self, emit, owner):
+        self.emit = emit
+        self.owner = owner
+
+    def __call__(self, text: str):
+        return self.emit(text)
 
 
 async def main(

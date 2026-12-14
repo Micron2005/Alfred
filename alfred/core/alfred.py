@@ -14,6 +14,7 @@ Alfred would only ever discover a finished job because you happened to ask.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import base64
 import json
 import logging
@@ -42,7 +43,7 @@ from alfred.core.presence import Presence
 from alfred.core.sight import Sight
 from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
-from alfred.speech_text import split_spoken
+from alfred.speech_text import SentenceFeed, split_spoken
 from alfred.worker.handlers import registered_capabilities
 from alfred.worker.handlers.screen import VISION_SYSTEM
 
@@ -255,6 +256,14 @@ _SUM_RE = re.compile(
     r"\s*[?.!]*$",
     re.IGNORECASE,
 )
+
+
+# While a reply streams to the owner's page, this holds where each sentence
+# goes (set by the server for that one conversation turn; .owner is the task
+# it belongs to, so background work that inherits it never streams).
+REPLY_SINK: contextvars.ContextVar = contextvars.ContextVar("reply_sink", default=None)
+# Kept on a reply he was talked over in, so the next turn knows he was cut off.
+INTERRUPTED_MARK = "[you cut me off here]"
 
 
 def unquote_reply(reply: str) -> str:
@@ -1122,10 +1131,14 @@ class Alfred:
                 self.memory.followups_briefing(),
             )
         )
+        # What stays the same from one message to the next goes first, so
+        # Ollama can reuse its reading of it; what depends on this message
+        # (memory recalled for it) and what changes by the second (the
+        # screen's "last frame is from 3s ago") goes last.
         for part in (
-            self._owner_briefing(), memory_briefing, *talk_briefings,
-            self.sight.briefing(),
-            self.presence.briefing(), self.hands.briefing(),
+            self._owner_briefing(), *talk_briefings,
+            self.hands.briefing(), self.presence.briefing(),
+            memory_briefing, self.sight.briefing(),
         ):
             if part:
                 briefing = (briefing + "\n\n" + part) if briefing else part
@@ -2307,7 +2320,20 @@ class Alfred:
             )
         if via == "voice":
             prompt += "\n\n" + VOICE_STYLE
-        return unquote_reply(await llm.complete(prompt, self.cfg, system=self.persona, timeout=600))
+        sink = REPLY_SINK.get()
+        if sink is None or getattr(sink, "owner", None) is not asyncio.current_task():
+            return unquote_reply(await llm.complete(
+                prompt, self.cfg, system=self.persona, timeout=600))
+        # Someone is listening as he speaks: hand each sentence over as it is
+        # written. If the owner talks over him, the model is stopped there and
+        # the reply is remembered as cut off.
+        feed = SentenceFeed(sink)
+        text, finished = await llm.stream(
+            prompt, self.cfg, feed.feed, system=self.persona, timeout=600)
+        if finished:
+            feed.close()
+            return unquote_reply(text)
+        return unquote_reply(text).rstrip() + " " + INTERRUPTED_MARK
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
                   project_id: str | None, via: str = "text") -> None:
@@ -2322,9 +2348,26 @@ class Alfred:
         if self.state.count_turns("User") % 20 == 0:
             self._learn_style_in_background()
 
+    # Noting facts from a message took about 19 s on the Zenbook's processor;
+    # started right after the reply, a quick next message waited behind it.
+    LEARN_AFTER_QUIET_S = 15
+
+    async def _wait_for_a_pause(self) -> None:
+        """Until he isn't talking and the owner has been quiet a moment, so
+        background model work never sits in front of a reply."""
+        while True:
+            last = self.state.db.execute(
+                "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+            ).fetchone()
+            quiet = time.time() - float((last["at"] if last else 0) or 0)
+            if not self._talking and quiet >= self.LEARN_AFTER_QUIET_S:
+                return
+            await asyncio.sleep(1)
+
     def _learn_in_background(self, message: str) -> None:
         async def _run():
             try:
+                await self._wait_for_a_pause()
                 await self._learn_from(message)
             except Exception:
                 pass  # a missed fact is fine; never disturb the reply
@@ -2699,6 +2742,20 @@ class Alfred:
 
     WARM_EVERY_S = 240
 
+    def _reply_opening(self) -> str:
+        """The start of the prompt his next conversational reply will have:
+        the briefing and recent conversation, up to the owner's words. Read
+        ahead of time, the first "hello" after a pause pays only for itself.
+        Must match how _speak lays the prompt out."""
+        last = self.state.db.execute(
+            "SELECT project_id FROM conversation WHERE role='User' "
+            "ORDER BY at DESC, id DESC LIMIT 1").fetchone()
+        project_id = self.active_project or (last["project_id"] if last else None)
+        briefing, _ = self._conversation_briefing(
+            project_id, message="hello", small_talk=True)
+        recent = self._recent_conversation(project_id, small_talk=True)
+        return f"{briefing}\n\nRecent conversation:\n{recent}\n\nUser: "
+
     async def keep_warm_loop(self) -> None:
         """Keep his model loaded and his persona in Ollama's prompt cache, so
         a "hello" after a quiet spell reads only the new part of the prompt
@@ -2712,9 +2769,10 @@ class Alfred:
                 ).fetchone()
                 idle = time.time() - float((last["at"] if last else 0) or 0)
                 if first or (not self._talking and idle >= 60):
-                    took = await llm.warm(self.cfg, self.persona)
+                    took = await llm.warm(self.cfg, self.persona,
+                                          prompt=self._reply_opening())
                     if first or took > 5:
-                        log.info("model warm (persona cached) in %.1fs", took)
+                        log.info("model warm (persona and briefing cached) in %.1fs", took)
                     first = False
             except Exception as exc:
                 log.warning("couldn't warm the model: %s", exc)

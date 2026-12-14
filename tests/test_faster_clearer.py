@@ -1,6 +1,8 @@
 """Speed and hearing fixes measured on the Zenbook (14 Dec 2026)."""
 
 import asyncio
+import time
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -163,6 +165,87 @@ class UnquoteReplyTests(unittest.TestCase):
         from alfred.core.alfred import unquote_reply
         for kept in ('He said "fine" and left.', '"Fine," he said. "Go on."', "Hello."):
             self.assertEqual(unquote_reply(kept), kept)
+
+
+class SentenceFeedTests(unittest.TestCase):
+    def _run(self, pieces, stop_after=None):
+        from alfred.speech_text import SentenceFeed
+        said = []
+        def emit(text):
+            said.append(text)
+            return not (stop_after and len(said) >= stop_after)
+        feed = SentenceFeed(emit)
+        for piece in pieces:
+            if feed.feed(piece) is False:
+                return said, False
+        feed.close()
+        return said, True
+
+    def test_sentences_come_out_whole_as_the_reply_is_written(self):
+        reply = '"Good evening, sir. The gap is 0.4 mm, not 1.0! Shall I show you?"'
+        said, finished = self._run([reply[i:i + 3] for i in range(0, len(reply), 3)])
+        self.assertEqual(said, ["Good evening, sir.", "The gap is 0.4 mm, not 1.0!", "Shall I show you?"])
+        self.assertTrue(finished)
+
+    def test_speaking_stops_at_the_screen_only_part(self):
+        said, _ = self._run(["Here's the gist.\n", "---", "\n", "Full detail for the screen."])
+        self.assertEqual(said, ["Here's the gist."])
+
+    def test_code_is_never_read_aloud(self):
+        said, _ = self._run(["Try this.\n", "```py\nprint(1)\n```"])
+        self.assertEqual(said, ["Try this.", "The code is on screen."])
+
+    def test_being_talked_over_stops_the_feed(self):
+        said, finished = self._run(["One. Two. Three. Four."], stop_after=2)
+        self.assertEqual((said, finished), (["One.", "Two."], False))
+
+
+class StreamedReplyTests(unittest.TestCase):
+    def test_a_streamed_reply_hands_over_sentences_and_stops_when_told(self):
+        from alfred import llm
+        pieces = ["One. ", "Two. ", "Three. ", "Four."]
+
+        class FakeResponse:
+            def __init__(self):
+                self.lines = [json.dumps({"response": p}).encode() + b"\n" for p in pieces]
+                self.lines.append(json.dumps({"done": True}).encode() + b"\n")
+            def __iter__(self):
+                return iter(self.lines)
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+
+        got = []
+        with patch.object(llm.urllib.request, "urlopen", lambda *a, **k: FakeResponse()):
+            text, finished = llm._stream_ollama("http://x", {}, 5, lambda p: got.append(p) or len(got) < 2)
+        self.assertEqual((text, finished), ("One. Two. ", False))
+
+
+class LearningWaitsItsTurnTests(unittest.TestCase):
+    def test_background_learning_waits_while_the_owner_is_talking(self):
+        from alfred.core.alfred import Alfred
+
+        class FakeDb:
+            def __init__(self):
+                self.at = time.time()
+            def execute(self, *_a):
+                class Row:
+                    def __init__(self, at): self.at = at
+                    def fetchone(self): return {"at": self.at}
+                return Row(self.at)
+
+        core = Alfred.__new__(Alfred)
+        core.state = type("S", (), {"db": FakeDb()})()
+        core._talking = False
+        core.LEARN_AFTER_QUIET_S = 0.3
+
+        async def check():
+            started = time.time()
+            await core._wait_for_a_pause()
+            return time.time() - started
+        waited = asyncio.run(check())
+        self.assertGreaterEqual(waited, 0.3)
 
 
 if __name__ == "__main__":
