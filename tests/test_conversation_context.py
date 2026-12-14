@@ -130,6 +130,33 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             [("User", "Unscoped first"), ("Alfred", "Unscoped second")],
         )
 
+    def test_guest_turns_are_filtered_from_owner_context_but_kept_in_history(self):
+        state = State(self.db_path)
+        self.states.append(state)
+        state.log_turn("User", "Owner message", "A")
+        state.log_turn("User", "Guest message", "A", via="guest")
+        state.log_turn("Alfred", "Guest reply", "A", via="guest")
+
+        self.assertEqual(
+            state.recent_turns("A"), [("User", "Owner message")])
+        self.assertEqual(state.recent_user_messages(), ["Owner message"])
+        self.assertEqual(state.count_turns("User"), 1)
+
+        history = state.recent_turns_at("A")
+        self.assertEqual(
+            [(role, body, via) for role, body, _at, via in history],
+            [
+                ("User", "Owner message", None),
+                ("User", "Guest message", "guest"),
+                ("Alfred", "Guest reply", "guest"),
+            ],
+        )
+        context_history = state.recent_turns_at("A", include_guests=False)
+        self.assertEqual(
+            [(role, body, via) for role, body, _at, via in context_history],
+            [("User", "Owner message", None)],
+        )
+
     def test_recent_conversation_limits_messages_and_preserves_edges(self):
         core = self.make_core()
         source = [

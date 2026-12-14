@@ -879,6 +879,47 @@ class Alfred:
             for role, text in self.state.recent_turns(project_id, limit=6)
         )
 
+    async def _asleep_reply(
+        self, message: str, project_id: str | None, via: str,
+    ) -> str:
+        asleep_since = self.companion.asleep_since
+        asleep_at = datetime.fromtimestamp(asleep_since).strftime("%H:%M")
+        guest_note = (
+            f"The owner is asleep (since {asleep_at}, local time). Whoever is "
+            "talking may not be him: treat them as a guest. Be friendly and "
+            "natural, and tell them he's asleep if it's relevant. Share nothing "
+            "about his projects, messages, files, memories, plans, schedule or "
+            "anything he has told you, and do nothing on his computers for them. "
+            "Recognising someone grants no permissions. If it is him, he can say "
+            "he's up."
+        )
+        presence = self.presence.briefing()
+        briefing = f"{presence}\n\n{guest_note}" if presence else guest_note
+        rows = self.state.db.execute(
+            "SELECT role, body FROM conversation "
+            "WHERE project_id IS ? AND at >= ? AND via = 'guest' "
+            "ORDER BY id DESC LIMIT ?",
+            (project_id, asleep_since, 6),
+        ).fetchall()
+
+        def format_turn(row):
+            body = row["body"]
+            if len(body) > 400:
+                body = body[:250] + " … " + body[-147:]
+            return f"{row['role']}: {body}"
+
+        recent = "\n".join(format_turn(row) for row in reversed(rows))
+        reply = await self._speak_via(message, briefing, recent, [], via)
+        self.state.log_turn(
+            "User", message, project_id, at=self._asked_at,
+            via="guest",
+        )
+        logged_reply = split_spoken(reply)[0] if via == "voice" else reply
+        self.state.log_turn(
+            "Alfred", logged_reply, project_id, at=self._asked_at,
+            via="guest")
+        return reply
+
     def _save_last_run(
         self, message: str, project_id: str | None,
         attachments: list[str] | None, tasks: list[Task],
@@ -1036,13 +1077,14 @@ class Alfred:
         self._camera_evidence = None
         try:
             self.companion.user_turn()
-            pending = self.state.undelivered()
-            reroute_reply = await self._pending_reroute_reply(message, via)
-            if reroute_reply is not None:
-                reply, reroute_project_id = reroute_reply
-                self._remember(
-                    message, reply, pending, reroute_project_id, via=via)
-                return reply
+            if not self.companion.asleep:
+                pending = self.state.undelivered()
+                reroute_reply = await self._pending_reroute_reply(message, via)
+                if reroute_reply is not None:
+                    reply, reroute_project_id = reroute_reply
+                    self._remember(
+                        message, reply, pending, reroute_project_id, via=via)
+                    return reply
             cat_reply = self.cat.command(message, project_id or self.active_project)
             if cat_reply is not None:
                 self._remember(message, cat_reply, [], project_id, via=via)
@@ -1051,6 +1093,9 @@ class Alfred:
             if companion_reply is not None:
                 self._remember(message, companion_reply, [], project_id, via=via)
                 return companion_reply
+            if self.companion.asleep:
+                return await self._asleep_reply(message, project_id, via)
+            pending = self.state.undelivered()
             sight_reply = self.sight.command(message)
             if sight_reply and not self.sight.open:
                 self.presence.set_camera(False)
@@ -1103,7 +1148,8 @@ class Alfred:
         self.presence.analysis_succeeded()
 
         row = self.state.db.execute(
-            "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+            "SELECT MAX(at) AS at FROM conversation WHERE role='User' "
+            "AND (via IS NULL OR via != 'guest')"
         ).fetchone()
         last_message_at = row["at"] if row and row["at"] is not None else None
         project_id = project_id or self.active_project
@@ -1111,7 +1157,7 @@ class Alfred:
             faces, last_message_at=last_message_at, client=client)
         if "faces" in result:
             self.presence.remember_frame(jpeg, result)
-        if result.get("greet") and not self._talking:
+        if result.get("greet") and not self._talking and not self.companion.asleep:
             greeting = await self.greet(
                 result["greet"].get("absent_s"), project_id)
             if greeting:

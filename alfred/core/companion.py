@@ -113,10 +113,12 @@ class Companion:
         self.busy = busy
         settings = cfg.get("companion", {})
         self.mode = settings.get("mode", "normal")
-        self.quiet_hours = settings.get("quiet_hours", "22:00-08:00")
+        # Retained for the panel until its quiet-hours setting is removed.
+        self.quiet_hours = settings.get("quiet_hours", "")
         self.topics = []
         self.test_mode = bool(settings.get("test_mode", False))
         self.snoozed_until = None
+        self.asleep_since = 0.0
         self.last_at = 0.0
         self.recent = []
         self._daily_times = []
@@ -179,7 +181,7 @@ class Companion:
         )
         if self.mode not in self.MODES:
             self.mode = mode_default
-        quiet_default = defaults.get("quiet_hours", "22:00-08:00")
+        quiet_default = defaults.get("quiet_hours", "")
         self.quiet_hours = (
             self.state.setting("companion_quiet_hours", quiet_default)
         )
@@ -199,6 +201,13 @@ class Companion:
         except (TypeError, ValueError):
             snoozed = 0.0
         self.snoozed_until = snoozed or None
+        try:
+            self.asleep_since = float(
+                self.state.setting("companion_asleep_since", "0"))
+            if not math.isfinite(self.asleep_since) or self.asleep_since < 0:
+                self.asleep_since = 0.0
+        except (TypeError, ValueError):
+            self.asleep_since = 0.0
         try:
             self.last_at = float(self.state.setting("companion_last_at", "0"))
         except (TypeError, ValueError):
@@ -277,12 +286,13 @@ class Companion:
             if last and last["at"] > self.pending["created_at"]:
                 self.pending = None
                 return
-        if self.blocked(now) in {"quiet mode", "quiet hours", "snoozed"}:
+        if self.blocked(now) in {"asleep", "quiet mode", "snoozed"}:
             self.pending = None
 
     def _last_user(self):
         row = self.state.db.execute(
             "SELECT at,project_id FROM conversation WHERE role='User' "
+            "AND (via IS NULL OR via != 'guest') "
             "ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if not row:
@@ -314,10 +324,10 @@ class Companion:
         ).timestamp() + end * 60
 
     def blocked(self, now):
+        if self.asleep:
+            return "asleep"
         if self.mode == "quiet":
             return "quiet mode"
-        if self._quiet_end_at(now) is not None:
-            return "quiet hours"
         if self.snoozed_until and now < self.snoozed_until:
             return "snoozed"
         if self._speaking and now - self._speaking_at <= 20:
@@ -594,13 +604,68 @@ class Companion:
         return True
 
     def _parse_command(self, message):
+        text = message.strip().replace("’", "'").replace("‘", "'")
         text = re.sub(
-            r"^\s*alfred\s*,\s*", "", message.strip(), flags=re.IGNORECASE)
+            r"^\s*alfred(?:\s*[,:\-]\s*|\s+)", "", text,
+            flags=re.IGNORECASE,
+        )
         return text.strip().rstrip(".!?").strip().casefold()
+
+    @property
+    def asleep(self):
+        return bool(self.asleep_since)
 
     def command(self, message):
         self.user_turn()
         text = self._parse_command(message)
+        sleeping = (
+            re.fullmatch(
+                r"(i'?m |i am )?(going|off|heading) to (bed|sleep)( now)?",
+                text,
+            )
+            or re.fullmatch(
+                r"(i'?m |i am )?(going to |gonna )?(take|taking) a nap( now)?",
+                text,
+            )
+            or text == "nap time"
+            or re.fullmatch(r"good ?night", text)
+            or re.fullmatch(r"night,? alfred", text)
+        )
+        if sleeping:
+            self.asleep_since = self.clock()
+            self._save("companion_asleep_since", self.asleep_since)
+            self.pending = None
+            if "nap" in text:
+                return "Enjoy the nap. I'll keep quiet until you tell me you're up."
+            return "Sleep well. I'll keep quiet until you tell me you're up."
+
+        existing_wake_phrases = {
+            "you can talk again", "i'm back", "im back", "unmute",
+        }
+        waking = (
+            re.fullmatch(r"(i'?m |i am )(up|awake)( now)?", text)
+            or text in {"good morning", "morning", "i woke up"}
+            or re.fullmatch(
+                r"(i'?m |i am )?back from (my |the )?nap", text)
+            or re.fullmatch(r"(just )?woke up", text)
+            or text in existing_wake_phrases
+        )
+        if waking:
+            was_asleep = self.asleep
+            if not was_asleep and text not in existing_wake_phrases:
+                return None
+            self.asleep_since = 0.0
+            self._save("companion_asleep_since", 0)
+            self.set(snooze_minutes=0)
+            if was_asleep:
+                return (
+                    "Morning. I'll speak up again when there's something "
+                    "worth saying."
+                )
+            return (
+                "All right. I'll speak up again when there's something "
+                "worth saying."
+            )
         if text in {
             "quiet for a bit", "be quiet", "shh", "hush", "give me some quiet",
             "leave me alone for a while", "not now",
@@ -635,9 +700,6 @@ class Companion:
             except (OverflowError, OSError, ValueError):
                 return "Of course. I'll keep my thoughts to myself for a while."
             return f"Of course. I'll keep my thoughts to myself until {until}."
-        if text in {"you can talk again", "i'm back", "im back", "unmute"}:
-            self.set(snooze_minutes=0)
-            return "All right. I'll speak up again when there's something worth saying."
         modes = {
             "quiet mode": ("quiet", "Quiet mode it is."),
             "normal mode": ("normal", "Back to normal."),
@@ -717,6 +779,8 @@ class Companion:
             "mode": self.mode,
             "quiet_hours": self.quiet_hours,
             "snoozed_until": self.snoozed_until,
+            "asleep": self.asleep,
+            "asleep_since": self.asleep_since or None,
             "test_mode": self.test_mode,
             "topics": list(self.topics),
             "blocked": reason,
@@ -727,8 +791,8 @@ class Companion:
     def _next_ok_at(self, now, reason):
         if reason is None:
             return now
-        if reason == "quiet hours":
-            return self._quiet_end_at(now)
+        if reason == "asleep":
+            return None
         if reason == "snoozed":
             return self.snoozed_until
         if reason == "he's speaking":

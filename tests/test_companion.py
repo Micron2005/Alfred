@@ -94,6 +94,14 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             busy=busy or (lambda: False),
         )
 
+    def test_parse_command_normalizes_apostrophes_and_alfred_prefixes(self):
+        parse = self.companion._parse_command
+        self.assertEqual(parse("I’m up"), "i'm up")
+        self.assertEqual(parse("Alfred I'm up"), "i'm up")
+        self.assertEqual(parse("alfred: good night"), "good night")
+        self.assertEqual(parse("I’m going to bed"), "i'm going to bed")
+        self.assertEqual(parse("Alfred's quiet mode"), "alfred's quiet mode")
+
     async def test_modes_cooldowns_daily_limit_and_blocking_order(self):
         busy = [False]
         companion = self.make_companion(busy=lambda: busy[0])
@@ -103,9 +111,9 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         companion.set(mode="normal")
         companion.activity(visible=True)
         self.clock.now = datetime(2025, 1, 1, 22, 30).timestamp()
-        self.assertEqual(companion.blocked(self.clock()), "quiet hours")
+        self.assertIsNone(companion.blocked(self.clock()))
         self.clock.now = datetime(2025, 1, 2, 7, 59).timestamp()
-        self.assertEqual(companion.blocked(self.clock()), "quiet hours")
+        self.assertIsNone(companion.blocked(self.clock()))
         self.clock.now = datetime(2025, 1, 2, 8, 0).timestamp()
         self.assertIsNone(companion.blocked(self.clock()))
 
@@ -338,13 +346,15 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await companion.maybe_remark())
         self.assertIsNone(companion._next_whim_at)
 
-    async def test_company_whims_obey_quiet_hours_and_snooze(self):
+    async def test_company_whims_ignore_quiet_hours_but_obey_snooze(self):
         companion = self.make_companion(rng=FixedRng(value=0.5))
         companion.set(mode="company", quiet_hours="11:00-13:00")
         companion.activity(visible=True)
         companion._next_whim_at = self.clock() - 1
 
-        self.assertIsNone(await companion.maybe_remark())
+        remark = await companion.maybe_remark()
+        self.assertIsNotNone(remark)
+        self.assertEqual(remark["event"]["kind"], "whim")
 
         companion.set(quiet_hours="")
         companion.set(snooze_minutes=5)

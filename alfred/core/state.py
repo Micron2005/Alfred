@@ -833,19 +833,26 @@ class State:
     def recent_turns(self, project_id: str | None, limit: int = 6) -> list[tuple[str, str]]:
         rows = self.db.execute(
             "SELECT role, body FROM conversation WHERE project_id IS ? "
+            "AND (via IS NULL OR via != 'guest') "
             "ORDER BY id DESC LIMIT ?", (project_id, limit)).fetchall()
         return [(r["role"], r["body"]) for r in reversed(rows)]
 
     def recent_turns_at(self, project_id: str | None,
-                        limit: int = 40) -> list[tuple[str, str, float, str | None]]:
+                        limit: int = 40, *,
+                        include_guests: bool = True) -> list[tuple[str, str, float, str | None]]:
+        guest_filter = (
+            "" if include_guests
+            else "AND (via IS NULL OR via != 'guest') "
+        )
         rows = self.db.execute(
             "SELECT role, body, at, via FROM conversation WHERE project_id IS ? "
-            "ORDER BY id DESC LIMIT ?", (project_id, limit)).fetchall()
+            f"{guest_filter}ORDER BY id DESC LIMIT ?", (project_id, limit)).fetchall()
         return [(r["role"], r["body"], r["at"], r["via"]) for r in reversed(rows)]
 
     def count_turns(self, role: str) -> int:
         row = self.db.execute(
-            "SELECT COUNT(*) AS count FROM conversation WHERE role=?", (role,)
+            "SELECT COUNT(*) AS count FROM conversation WHERE role=? "
+            "AND (via IS NULL OR via != 'guest')", (role,)
         ).fetchone()
         return int(row["count"])
 
@@ -855,6 +862,7 @@ class State:
             return []
         rows = self.db.execute(
             "SELECT body FROM conversation WHERE role='User' "
+            "AND (via IS NULL OR via != 'guest') "
             "ORDER BY id DESC LIMIT ?", (limit,),
         ).fetchall()
         return [row["body"] for row in reversed(rows)]
