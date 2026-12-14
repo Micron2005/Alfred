@@ -102,6 +102,26 @@ class HandsPersonaTests(unittest.IsolatedAsyncioTestCase):
         files_system, _ = await self.speak(files_core)
         self.assertNotIn("## Hands", files_system)
 
+    async def test_stale_pending_ui_act_does_not_make_hands_relevant(self):
+        action_id = self.core.state.park_action(
+            None, "stale UI action", json.dumps({"capability": "ui.act"}))
+        self.core.state._write(
+            "UPDATE pending_actions SET created_at=? WHERE id=?",
+            (time.time() - 1.5 * 24 * 60 * 60, action_id),
+        )
+
+        self.assertFalse(self.core._hands_relevant())
+
+    async def test_recent_pending_ui_act_makes_hands_relevant(self):
+        action_id = self.core.state.park_action(
+            None, "recent UI action", json.dumps({"capability": "ui.act"}))
+        self.core.state._write(
+            "UPDATE pending_actions SET created_at=? WHERE id=?",
+            (time.time() - 60, action_id),
+        )
+
+        self.assertTrue(self.core._hands_relevant())
+
     async def test_recent_hands_activity_expires_after_ten_minutes(self):
         self.core.hands.record("clicked", "done", True)
         recent_system, _ = await self.speak()

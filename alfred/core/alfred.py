@@ -330,7 +330,9 @@ class Alfred:
             if now - 600 <= at <= now:
                 return True
         rows = self.state.db.execute(
-            "SELECT task_json FROM pending_actions WHERE status='pending'"
+            "SELECT task_json FROM pending_actions "
+            "WHERE status='pending' AND created_at >= ?",
+            (now - 600,),
         ).fetchall()
         for row in rows:
             try:
