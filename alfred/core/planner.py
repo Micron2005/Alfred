@@ -13,7 +13,6 @@ import uuid
 from alfred import llm
 from alfred.contracts import Task, TaskResult, WorkerAdvert
 from alfred.worker.handlers import registered_capabilities
-from alfred.worker.handlers.marketing import list_briefs
 
 log = logging.getLogger("alfred.planner")
 
@@ -96,7 +95,7 @@ INPUT_HINTS = {
     ),
     "os.apply": (
         "inputs: {\"action\": one of pkg_install|pkg_remove|pkg_upgrade|"
-        "service_ctl|setting_set|file_write|self_update|house_edit, \"args\": {...}}"
+        "service_ctl|setting_set|file_write, \"args\": {...}}"
         " e.g. pkg_install {\"package\"}, service_ctl {\"name\", \"verb\"}, "
         "file_write {\"path\", \"content\"}; needs_idempotency: true"
     ),
@@ -141,12 +140,6 @@ INPUT_HINTS = {
         "inputs: {\"title\": str (reuse the same title to keep adding to that doc), "
         "\"instruction\": str}"
     ),
-    "marketing.audit": "inputs: {\"url\": str, \"product\": str (brief name, optional)}",
-    "marketing.draft": (
-        "inputs: {\"kind\": one of post|thread|email|followup|ad|landing|"
-        "comparison|script|plan|answer, \"channel\": str, \"audience\": str, "
-        "\"goal\": str, \"product\": str (brief name), \"count\": int 1-5}"
-    ),
     "email.draft": (
         "inputs: {\"to\": str, \"subject\": str, \"instruction\": str, "
         "\"tone\": professional|blunt|casual, \"must_include\": [str]} — "
@@ -182,13 +175,6 @@ async def plan(
         log.error("no capabilities available anywhere; is any worker running?")
         return []
     hints = "".join(f"  {c} {INPUT_HINTS[c]}\n" for c in caps if c in INPUT_HINTS)
-    briefs = list_briefs(cfg) if any(c.startswith("marketing.") for c in caps) else []
-    if briefs:
-        hints += (
-            f"  Product briefs on file: {', '.join(briefs)}. When the request is "
-            "about one of these products (by name or website), set \"product\" to "
-            "that brief name on every marketing.* task.\n"
-        )
     prompt = _PLAN_PROMPT.format(
         request=request,
         briefing=briefing or "(new project, no history)",
@@ -352,18 +338,6 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
             return False, "calculation produced no output"
         return True, "calculation executed"
 
-    if task.capability == "marketing.audit":
-        if not result.data.get("fetched"):
-            return False, "the page was never fetched"
-        return True, f"live page checked, {len(result.data.get('issues', []))} issue(s) found"
-
-    if task.capability.startswith("marketing."):
-        if not result.artifacts:
-            return False, "no copy produced"
-        if not result.data.get("brief"):
-            return True, "drafted without a product brief; facts are unverified"
-        return True, f"drafted from the {result.data['brief']} brief"
-
     if task.capability.startswith("research."):
         if result.data.get("truncated"):
             return True, "sources exceeded the read budget; coverage is partial"
@@ -371,14 +345,7 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
             return False, "no sources were actually read"
         return True, "sources read and cited"
 
-    if task.capability == "cad.generate":
-        if not result.data.get("valid") or result.data.get("volume_mm3", 0) <= 0:
-            return False, "generated geometry is not a valid solid"
-        if not result.data.get("exported"):
-            return False, "solid was valid but export failed"
-        return True, f"valid solid, {result.data.get('attempts', 1)} attempt(s)"
-
-    if task.capability in {"cad.measure", "cad.inspect"}:
+    if task.capability == "cad.measure":
         if result.data.get("valid") is False:
             return False, "the model itself fails a geometry validity check"
         if result.data.get("volume_m3") == 0 or result.data.get("volume_mm3") == 0:

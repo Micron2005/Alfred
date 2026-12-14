@@ -138,7 +138,7 @@ class WorkerRuntime:
             try:
                 # Announce the machine itself as well as the worker. Alfred
                 # uses the profile to decide what an unknown box is good for,
-                # and to notice when a known one gains FreeCAD or a GPU.
+                # and to notice when a known one gains software or a GPU.
                 self.profile.seen_at = time.time()
                 await self.bus.announce(self.profile)
                 if self.capabilities:

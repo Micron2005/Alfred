@@ -29,6 +29,7 @@ from urllib.request import url2pathname
 
 from alfred import llm
 from alfred.bus.base import Bus
+from alfred.capabilities import MANIFEST
 from alfred.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert, _new_id,
 )
@@ -965,6 +966,18 @@ class Alfred:
             ]
         except (KeyError, TypeError, ValueError):
             return no_run, project_id
+
+        known = set(MANIFEST) | registered_capabilities()
+        gone = sorted({
+            task.capability for task in tasks
+            if task.capability not in known
+        })
+        if gone:
+            return (
+                f"I can't do that one again: {', '.join(gone)} "
+                "isn't something I do any more. What should I do?",
+                stored_project,
+            )
 
         saved_targets = {task.target for task in tasks}
         forced_target = (
@@ -2089,11 +2102,6 @@ class Alfred:
 
         for task in tasks:
             result = results[task.id]
-            if task.capability == "marketing.draft" and result.ok and result.summary:
-                draft = result.summary.split("\n---\n")[0].strip()
-                probe = " ".join(draft.split())[:60]
-                if probe and probe not in " ".join(reply.split()):
-                    extra.append(draft)
             if task.capability == "email.draft" and result.ok and result.summary:
                 draft = result.summary
                 if draft not in reply:

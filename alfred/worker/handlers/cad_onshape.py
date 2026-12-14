@@ -1,9 +1,7 @@
 """Onshape capabilities.
 
-Onshape is the one CAD option that changes the architecture rather than just
-the implementation. FreeCAD and OpenSCAD need the software installed on the
-worker; Fusion can only be scripted from inside its own running GUI. Onshape
-is a cloud REST API, so this "CAD worker" is an HTTPS client with no local
+Onshape is the CAD option that needs no application installed on the worker;
+it is a cloud REST API, so this "CAD worker" is an HTTPS client with no local
 compute and no GPU. It can run on the Pi.
 
 What it can honestly do:
