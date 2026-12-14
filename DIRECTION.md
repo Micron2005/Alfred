@@ -70,13 +70,23 @@ reaches them through adapters, with permission, and reports with proof.**
 - Separate parts: persona, model, voice, memory, permissions, jobs, tools.
   Changing one must not break the others. No monolith.
 - **One Alfred, many devices** (like JARVIS on Tony Stark's main computer).
-  His brain and memory live on the desktop. The Zenbook and other devices
-  join him over the home network and do work for him. When the owner moves
-  to another device, Alfred is still there: the same Alfred with the same
-  memory, maybe slower on a weaker machine. Devices joining and taking jobs
-  exists today. Talking to the desktop's Alfred from another device does not
-  yet, and the Zenbook as stand-in brain keeps its own memory. Never
+  Alfred exists only on the desktop: one brain, one memory. Other devices
+  get no copy of him, only a small helper that lets him use them. He uses
+  them freely, within his permissions: opens the browser or a terminal on
+  the Zenbook, shows something on the projector run by a Pi 4. He picks the
+  device himself by what it can do and who is free. Example: busy with CAD
+  on the desktop, he writes the code on the Zenbook; with the Zenbook busy,
+  he puts the video on the Pi's projector. When the owner moves to another
+  device, Alfred is still there, maybe less capable on a weaker one. Never
   Tailscale.
+  - Today: devices join and take jobs (`run_node.py`, `join.bat`, which
+    still need the whole repo and Python), busy machines are skipped, and
+    mouse/keyboard on another machine waits for approval or a driving grant.
+  - Missing: a small helper instead of the whole repo, talking to the
+    desktop's Alfred from another device, and a display device (Pi 4
+    projector).
+  - The Zenbook running as the brain (`zenbook-brain.toml`) is only for
+    testing now; in the end the Zenbook is one of his devices.
 
 ## What Alfred is NOT
 
