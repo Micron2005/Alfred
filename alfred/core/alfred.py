@@ -344,8 +344,11 @@ class Alfred:
                     if self._approval_key is None:
                         self._approval_key = approvals.ensure_signing_key(self.cfg)
                     approvals.sign(task, self._approval_key)
-                except ImportError:
-                    error = "approvals need the 'cryptography' package on this machine"
+                except (ImportError, approvals.KeyProtectionError) as exc:
+                    error = (
+                        "approvals need the 'cryptography' package on this machine"
+                        if isinstance(exc, ImportError) else str(exc)
+                    )
                     self.state.finish(task.id, "rejected", error=error)
                     return TaskResult(
                         task_id=task.id, worker_id="approval", status="rejected",

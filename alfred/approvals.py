@@ -10,7 +10,10 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from alfred import secure_file
 from alfred.contracts import Task
+
+KeyProtectionError = secure_file.KeyProtectionError
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -53,9 +56,10 @@ def ensure_signing_key(cfg: dict) -> Ed25519PrivateKey:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     private_path, public_path = _key_paths(cfg)
-    private_path.parent.mkdir(parents=True, exist_ok=True)
     if private_path.exists():
-        key = Ed25519PrivateKey.from_private_bytes(private_path.read_bytes())
+        raw = private_path.read_bytes()
+        secure_file.restrict_to_owner(private_path)
+        key = Ed25519PrivateKey.from_private_bytes(raw)
     else:
         key = Ed25519PrivateKey.generate()
         raw = key.private_bytes(
@@ -63,11 +67,7 @@ def ensure_signing_key(cfg: dict) -> Ed25519PrivateKey:
             format=serialization.PrivateFormat.Raw,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        fd = os.open(
-            private_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw)
-        os.chmod(private_path, 0o600)
+        secure_file.create_private_file(private_path, raw)
 
     public_key = _public_key_bytes(key)
     encoded = base64.b64encode(public_key).decode("ascii")

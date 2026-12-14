@@ -2,6 +2,8 @@ import asyncio
 import copy
 import json
 import os
+import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,12 +43,48 @@ class ApprovalSignatureTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    @unittest.skipIf(os.name == "nt", "POSIX file-mode assertion")
     def test_signing_key_is_private_and_public_key_is_written(self):
         private_path = self.root / "approval_key"
         public_path = self.root / "brain_public_key"
 
         self.assertEqual(len(private_path.read_bytes()), 32)
         self.assertEqual(private_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(
+            public_path.read_text(encoding="ascii").strip(),
+            approvals.brain_public_key_b64(self.cfg),
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL assertion")
+    def test_signing_key_has_owner_only_acl_and_public_key_is_written(self):
+        private_path = self.root / "approval_key"
+        public_path = self.root / "brain_public_key"
+        result = subprocess.run(
+            ["icacls", str(private_path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        output = result.stdout
+        lines = output.splitlines()
+        ace_lines = [
+            line for line in lines
+            if re.search(r":\([A-Z]+\)", line, re.IGNORECASE)
+        ]
+
+        self.assertFalse(any("(I)" in line for line in lines), output)
+        self.assertEqual(len(ace_lines), 1, output)
+        self.assertIn(os.environ["USERNAME"].casefold(), ace_lines[0].casefold())
+        for principal in (
+            "BUILTIN\\Administrators",
+            "NT AUTHORITY\\SYSTEM",
+            "Everyone",
+            "BUILTIN\\Users",
+            "Authenticated Users",
+        ):
+            with self.subTest(principal=principal):
+                self.assertNotIn(principal.casefold(), output.casefold())
+        self.assertEqual(len(private_path.read_bytes()), 32)
         self.assertEqual(
             public_path.read_text(encoding="ascii").strip(),
             approvals.brain_public_key_b64(self.cfg),
@@ -301,6 +339,7 @@ class ApprovalWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         cfg = copy.deepcopy(self.cfg)
         cfg["worker"]["capabilities"] = ["code.test"]
+        handlers.registered_capabilities()
         with patch.dict(handlers._REGISTRY, {"code.test": handler}):
             profile = NodeProfile(node_id="desktop", hostname="test")
             with patch.object(runtime, "probe", return_value=profile):
@@ -408,6 +447,53 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(submitted_task.target, "desktop")
             self.assertIsNone(approvals.refusal(
                 submitted_task, self.cfg, worker_id="desktop"))
+
+    async def test_key_protection_failure_rejects_approval_without_submission(self):
+        approved = self.root / "approved"
+        approved.mkdir()
+        target = approved / "note.txt"
+        target.write_text("keep me")
+        self.core.state.set_setting(
+            "approved_folders", json.dumps([str(approved)]))
+        task = Task(
+            capability="files.change",
+            prompt="Delete note.txt",
+            idempotency_key="delete-note",
+            inputs={"action": "delete", "path": str(target)},
+        )
+        pending = await self.core._dispatch(task)
+        self.assertEqual(pending.status, "pending")
+        action_id = self.core.state.pending_actions()[0]["id"]
+        expected_error = (
+            "couldn't make approval_key private on this machine: test"
+        )
+        dispatch_results = []
+        original_dispatch_now = self.core._dispatch_now
+
+        async def capture_dispatch(approved_task):
+            result = await original_dispatch_now(approved_task)
+            dispatch_results.append(result)
+            return result
+
+        with (
+            patch.object(
+                approvals, "ensure_signing_key",
+                side_effect=approvals.KeyProtectionError(expected_error),
+            ),
+            patch.object(
+                self.core, "_dispatch_now", side_effect=capture_dispatch,
+            ),
+            patch.object(self.bus, "submit", new_callable=AsyncMock) as submit,
+        ):
+            response = await self.core.approve_action(action_id)
+
+        self.assertEqual(len(dispatch_results), 1)
+        self.assertEqual(dispatch_results[0].status, "rejected")
+        self.assertEqual(dispatch_results[0].error, expected_error)
+        self.assertIn(expected_error, response)
+        submit.assert_not_awaited()
+        self.assertIsNone(self.core._approval_key)
+        self.assertTrue(target.exists())
 
 
 class ApprovalDoctorTests(unittest.TestCase):
