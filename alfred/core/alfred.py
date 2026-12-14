@@ -267,6 +267,25 @@ class Alfred:
 
     # ---- dispatch --------------------------------------------------------
 
+    async def _gated_target(self, capability: str) -> str:
+        try:
+            workers = await self.bus.workers()
+        except Exception:
+            return self.local_worker_id
+        local = next(
+            (worker for worker in workers
+             if worker.worker_id.casefold() == self.local_worker_id.casefold()),
+            None,
+        )
+        if local is not None and local.can(capability):
+            return self.local_worker_id
+        eligible = [worker for worker in workers if worker.can(capability)]
+        if not eligible:
+            return self.local_worker_id
+        return min(
+            eligible, key=lambda worker: (worker.queue_depth, worker.worker_id)
+        ).worker_id
+
     async def _dispatch(self, task: Task) -> TaskResult:
         """Submit, wait, retry, and let the local worker take over if nobody
         else does. The fallback is not a special path — the brain's own
@@ -321,7 +340,7 @@ class Alfred:
                             "awaiting your approval.",
                 )
         if task.capability in GATED:
-            task.target = task.target or self.local_worker_id
+            task.target = task.target or await self._gated_target(task.capability)
         if granted:
             result = await self._dispatch_now(task)
             self.hands.record(

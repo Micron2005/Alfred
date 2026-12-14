@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from alfred import approvals, doctor
 from alfred.bus.local import LocalBus
 from alfred.config import DEFAULTS
-from alfred.contracts import Task, TaskResult, NodeProfile
+from alfred.contracts import Task, TaskResult, NodeProfile, WorkerAdvert
 from alfred.core.alfred import Alfred
 from alfred.worker import handlers, runtime
 from alfred.worker.handlers import files, hands, oscontrol
@@ -413,6 +413,102 @@ class BrainApprovalIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.core.state.db.close()
         self.temp_dir.cleanup()
+
+    async def _dispatch_approved_os_task(self, adverts, result_worker):
+        for advert in adverts:
+            await self.bus.heartbeat(advert)
+        task = Task(
+            capability="os.apply",
+            prompt="apply an approved change",
+            inputs={"_approved": True, "action": "file_write"},
+        )
+
+        async def result_for(task_id, timeout):
+            del timeout
+            return TaskResult(
+                task_id=task_id, worker_id=result_worker, summary="done")
+
+        with (
+            patch.object(
+                self.bus, "submit", new_callable=AsyncMock,
+            ) as submit,
+            patch.object(
+                self.bus, "await_result", new_callable=AsyncMock,
+                side_effect=result_for,
+            ),
+        ):
+            result = await self.core._dispatch(task)
+
+        self.assertTrue(result.ok)
+        return Task.from_json(submit.await_args.args[0].to_json())
+
+    async def test_untargeted_os_apply_targets_remote_capable_worker(self):
+        submitted = await self._dispatch_approved_os_task([
+            WorkerAdvert(
+                worker_id="desktop", host="local", node_id="desktop-node",
+                capabilities=["files.change"],
+            ),
+            WorkerAdvert(
+                worker_id="zenbook", host="remote", node_id="zenbook-node",
+                capabilities=["os.apply"], queue_depth=2,
+            ),
+        ], result_worker="zenbook")
+
+        self.assertEqual(submitted.target, "zenbook")
+        self.assertIsNone(approvals.refusal(
+            submitted, self.cfg, worker_id="zenbook"))
+
+    async def test_untargeted_os_apply_prefers_capable_local_worker(self):
+        submitted = await self._dispatch_approved_os_task([
+            WorkerAdvert(
+                worker_id="DESKTOP", host="local", node_id="desktop-node",
+                capabilities=["os.apply"], queue_depth=8,
+            ),
+            WorkerAdvert(
+                worker_id="zenbook", host="remote", node_id="zenbook-node",
+                capabilities=["os.apply"], queue_depth=0,
+            ),
+        ], result_worker="desktop")
+
+        self.assertEqual(submitted.target, "desktop")
+        self.assertIsNone(approvals.refusal(
+            submitted, self.cfg, worker_id="desktop"))
+
+    async def test_untargeted_os_apply_falls_back_to_local_without_adverts(self):
+        submitted = await self._dispatch_approved_os_task([
+            WorkerAdvert(
+                worker_id="desktop", host="local", node_id="desktop-node",
+                capabilities=["files.change"],
+            ),
+            WorkerAdvert(
+                worker_id="zenbook", host="remote", node_id="zenbook-node",
+                capabilities=["code.test"],
+            ),
+        ], result_worker="desktop")
+
+        self.assertEqual(submitted.target, "desktop")
+        self.assertIsNone(approvals.refusal(
+            submitted, self.cfg, worker_id="desktop"))
+
+    async def test_untargeted_os_apply_breaks_remote_queue_ties_by_worker_id(self):
+        submitted = await self._dispatch_approved_os_task([
+            WorkerAdvert(
+                worker_id="desktop", host="local", node_id="desktop-node",
+                capabilities=["files.change"],
+            ),
+            WorkerAdvert(
+                worker_id="zenbook", host="remote", node_id="zenbook-node",
+                capabilities=["os.apply"], queue_depth=2,
+            ),
+            WorkerAdvert(
+                worker_id="work", host="other", node_id="work-node",
+                capabilities=["os.apply"], queue_depth=2,
+            ),
+        ], result_worker="work")
+
+        self.assertEqual(submitted.target, "work")
+        self.assertIsNone(approvals.refusal(
+            submitted, self.cfg, worker_id="work"))
 
     async def test_approved_file_change_and_retry_have_fresh_signatures(self):
         approved = self.root / "approved"
