@@ -1,7 +1,9 @@
 import asyncio
 import copy
+import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -11,6 +13,7 @@ from alfred.capabilities import MANIFEST
 from alfred.config import DEFAULTS
 from alfred.contracts import NodeProfile, Task
 from alfred.core import planner
+from alfred.core.alfred import Alfred
 from alfred.worker import runtime
 from alfred.worker.handlers import registered_capabilities
 from alfred.worker.handlers import oscontrol
@@ -153,6 +156,69 @@ class RemovesTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(name=removed):
                 self.assertNotIn(removed, prompt)
+
+
+class RemovedReplayTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        cfg = copy.deepcopy(DEFAULTS)
+        cfg["core"]["state_db"] = str(
+            Path(self.temp_dir.name) / "state.db")
+        cfg["worker"]["id"] = "desktop"
+        self.bus = LocalBus()
+        self.core = Alfred(self.bus, cfg)
+        self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(self.core.state.db.close)
+
+    async def test_replay_refuses_saved_removed_capability_without_dispatch(self):
+        task = Task(
+            capability="marketing.draft",
+            prompt="Draft a marketing campaign",
+        )
+        saved = {
+            "message": "Draft a marketing campaign",
+            "project_id": None,
+            "attachments": [],
+            "tasks": [json.loads(task.to_json())],
+            "at": time.time(),
+        }
+        self.core.state.set_setting("last_run", json.dumps(saved))
+
+        with (
+            patch.object(
+                self.core, "_route_tasks", new_callable=AsyncMock,
+                return_value=None,
+            ) as route,
+            patch.object(
+                self.core, "_run_and_check", new_callable=AsyncMock,
+                return_value=([], []),
+            ) as run,
+            patch.object(
+                self.core, "_dispatch", new_callable=AsyncMock,
+            ) as dispatch,
+            patch.object(
+                self.core, "_dispatch_now", new_callable=AsyncMock,
+            ) as dispatch_now,
+            patch.object(
+                self.bus, "submit", new_callable=AsyncMock,
+            ) as submit,
+            patch.object(
+                self.core, "_speak_and_attach", new_callable=AsyncMock,
+                return_value="Done.",
+            ),
+        ):
+            reply = await self.core.converse("do it again")
+
+        self.assertEqual(
+            reply,
+            "I can't do that one again: marketing.draft isn't something I do "
+            "any more. What should I do?",
+        )
+        route.assert_not_awaited()
+        run.assert_not_awaited()
+        dispatch.assert_not_awaited()
+        dispatch_now.assert_not_awaited()
+        submit.assert_not_awaited()
 
 
 if __name__ == "__main__":

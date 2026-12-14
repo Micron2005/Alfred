@@ -966,6 +966,18 @@ class Alfred:
         except (KeyError, TypeError, ValueError):
             return no_run, project_id
 
+        implemented = registered_capabilities()
+        gone = sorted({
+            task.capability for task in tasks
+            if task.capability not in implemented
+        })
+        if gone:
+            return (
+                f"I can't do that one again: {', '.join(gone)} "
+                "isn't something I do any more. What should I do?",
+                stored_project,
+            )
+
         saved_targets = {task.target for task in tasks}
         forced_target = (
             next(iter(saved_targets))
