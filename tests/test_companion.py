@@ -94,6 +94,14 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             busy=busy or (lambda: False),
         )
 
+    def test_parse_command_normalizes_apostrophes_and_alfred_prefixes(self):
+        parse = self.companion._parse_command
+        self.assertEqual(parse("I’m up"), "i'm up")
+        self.assertEqual(parse("Alfred I'm up"), "i'm up")
+        self.assertEqual(parse("alfred: good night"), "good night")
+        self.assertEqual(parse("I’m going to bed"), "i'm going to bed")
+        self.assertEqual(parse("Alfred's quiet mode"), "alfred's quiet mode")
+
     async def test_modes_cooldowns_daily_limit_and_blocking_order(self):
         busy = [False]
         companion = self.make_companion(busy=lambda: busy[0])

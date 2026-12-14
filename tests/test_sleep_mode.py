@@ -49,6 +49,8 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
             ("I'm going to bed", "Sleep well."),
             ("Alfred, taking a nap.", "Enjoy the nap."),
             ("good night", "Sleep well."),
+            ("alfred: good night", "Sleep well."),
+            ("I’m going to bed", "Sleep well."),
         ):
             with self.subTest(phrase=phrase):
                 self.state.set_setting("companion_asleep_since", "0")
@@ -80,7 +82,8 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wake_phrases_clear_sleep_and_allow_remarks(self):
         for phrase in (
-            "I'm up", "good morning", "back from my nap", "I'm back",
+            "I'm up", "I’m up", "Alfred I'm up", "good morning",
+            "back from my nap", "I'm back",
         ):
             with self.subTest(phrase=phrase):
                 companion = self.make_companion()

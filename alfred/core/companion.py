@@ -604,8 +604,11 @@ class Companion:
         return True
 
     def _parse_command(self, message):
+        text = message.strip().replace("’", "'").replace("‘", "'")
         text = re.sub(
-            r"^\s*alfred\s*,\s*", "", message.strip(), flags=re.IGNORECASE)
+            r"^\s*alfred(?:\s*[,:\-]\s*|\s+)", "", text,
+            flags=re.IGNORECASE,
+        )
         return text.strip().rstrip(".!?").strip().casefold()
 
     @property
