@@ -913,10 +913,29 @@ class Alfred:
             or message.casefold().strip().rstrip(".!?") not in self._CHAT_ONLY
         )
 
-    def _recent_conversation(self, project_id: str | None) -> str:
+    # A pause this long ends a conversation: coming back the next day and
+    # saying "hello" starts a new one instead of rereading yesterday's. Without
+    # it, an old topic (YouTube, 1.5 days old) opened every greeting, and each
+    # reply about it kept it among the last six turns, so it never faded.
+    CONVERSATION_GAP_S = 2 * 60 * 60
+    SMALL_TALK_TURNS = 2
+
+    def _recent_conversation(self, project_id: str | None, *,
+                             small_talk: bool = False) -> str:
+        turns = self.state.recent_turns_at(project_id, limit=6)
+        kept: list[tuple[str, str]] = []
+        newer = time.time()
+        for role, text, at, _via in reversed(turns):
+            if newer - float(at or 0) > self.CONVERSATION_GAP_S:
+                break
+            kept.append((role, text))
+            newer = float(at or 0)
+        kept.reverse()
+        if small_talk:
+            kept = kept[-self.SMALL_TALK_TURNS:]
         return "\n".join(
             f"{role}: {text if len(text) <= 400 else text[:250] + ' … ' + text[-147:]}"
-            for role, text in self.state.recent_turns(project_id, limit=6)
+            for role, text in kept
         )
 
     def _save_last_run(
@@ -1257,12 +1276,12 @@ class Alfred:
             remember_reply(reply)
             return reply
 
-        recent = self._recent_conversation(project_id)
         sum_finding = None if attachments else simple_arithmetic(message)
+        small_talk = not attachments and (
+            sum_finding is not None or not self._might_need_work(message))
+        recent = self._recent_conversation(project_id, small_talk=small_talk)
         briefing, pending = self._conversation_briefing(
-            project_id, message=message,
-            small_talk=not attachments and (
-                sum_finding is not None or not self._might_need_work(message)))
+            project_id, message=message, small_talk=small_talk)
 
         offline: dict[str, str] = {}
         machine_adverts: list[WorkerAdvert] = []

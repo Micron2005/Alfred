@@ -101,6 +101,32 @@ class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("= 84" in f for f in findings), findings)
         self.assertNotIn("Recent work", self.speak.await_args.args[1])
 
+    async def test_an_old_conversation_does_not_open_a_new_hello(self):
+        long_ago = __import__("time").time() - 36 * 3600
+        self.core.state.log_turn("User", "open youtube", self.pid, at=long_ago)
+        self.core.state.log_turn("Alfred", "We still can't open YouTube.", self.pid, at=long_ago + 5)
+        await self.core.converse("hello", self.pid)
+        recent = self.speak.await_args.args[2]
+        self.assertNotIn("YouTube", recent)
+
+    async def test_a_conversation_still_going_is_kept(self):
+        now = __import__("time").time()
+        self.core.state.log_turn("User", "the bracket is 40 mm", self.pid, at=now - 600)
+        self.core.state.log_turn("Alfred", "Noted, 40 mm.", self.pid, at=now - 590)
+        await self.core.converse("make it 45 instead", self.pid)
+        recent = self.speak.await_args.args[2]
+        self.assertIn("40 mm", recent)
+
+    async def test_small_talk_sees_only_the_last_two_turns(self):
+        now = __import__("time").time()
+        for i, (role, text) in enumerate([("User", "open youtube"), ("Alfred", "YouTube failed."),
+                                          ("User", "ok"), ("Alfred", "Right.")]):
+            self.core.state.log_turn(role, text, self.pid, at=now - 300 + i)
+        await self.core.converse("thanks", self.pid)
+        recent = self.speak.await_args.args[2]
+        self.assertNotIn("YouTube", recent)
+        self.assertIn("Right.", recent)
+
 
 if __name__ == "__main__":
     unittest.main()
