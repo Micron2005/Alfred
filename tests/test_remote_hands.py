@@ -553,7 +553,8 @@ class ScreenQuestionRoutingTests(unittest.TestCase):
 
     def test_synthetic_desktop_alias_is_not_a_remote_node_name(self):
         self.assertTrue(
-            self.core._asks_about_own_screen("what's on my desktop screen?"))
+            self.core._asks_about_own_screen(
+                "what am I looking at on my desktop?"))
 
 
 class HandsApiTests(unittest.TestCase):

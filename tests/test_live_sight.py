@@ -1,319 +1,239 @@
-import asyncio
 import base64
+import tempfile
 import time
 import unittest
-from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-import numpy as np
-
-import alfred.core.sight as sight_module
-from alfred.core.sight import Sight
+from alfred.bus.local import LocalBus
+from alfred.core.alfred import Alfred
 
 
-class MemoryState:
-    def __init__(self):
-        self.values = {}
-
-    def setting(self, key, default=""):
-        return self.values.get(key, default)
-
-    def set_setting(self, key, value):
-        self.values[key] = value
+PANEL_EYES_KEYS = {
+    "enabled", "open", "live", "available", "looking", "frame_ago_s",
+    "frame_s", "reason", "glance_s", "model", "watching", "last", "glances",
+}
+PANEL_LAST_KEYS = {"question", "text"}
 
 
-class LiveSightTests(unittest.IsolatedAsyncioTestCase):
+def make_cfg(tmp):
+    return {
+        "core": {
+            "state_db": str(Path(tmp) / "state.db"),
+            "ollama_url": "http://127.0.0.1:9",
+        },
+        "worker": {"id": "on-request-sight"},
+        "bus": {"kind": "local"},
+        "sight": {"enabled": True, "model": "test-vision"},
+        "presence": {"enabled": False},
+    }
+
+
+class OnRequestSightTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.to_png = Mock(return_value=b"encoded-frame")
-        self.mss_patch = patch.object(
-            sight_module,
-            "mss",
-            SimpleNamespace(tools=SimpleNamespace(to_png=self.to_png)),
-        )
-        self.mss_patch.start()
-        self.addCleanup(self.mss_patch.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.core = Alfred(LocalBus(), make_cfg(self.tmp.name))
+        self.sight = self.core.sight
+        self.sight.set_open(True)
 
-    def make_sight(self, busy=None):
-        sight = Sight(
-            {
-                "sight": {
-                    "enabled": True,
-                    "glance_s": 7,
-                    "frame_s": 0.1,
-                    "change_threshold": 0.02,
-                    "refresh_s": 120,
-                },
-                "core": {"vision_model": "test-vision"},
-            },
-            MemoryState(),
-            busy or (lambda: False),
-        )
-        sight.live = True
-        sight.available = True
-        sight.reason = ""
-        sight._checked_at = time.time()
-        return sight
+    def tearDown(self):
+        self.core.state.db.close()
+        self.tmp.cleanup()
 
-    async def wait_for_description(self, sight):
-        task = sight._description_task
-        self.assertIsNotNone(task)
-        await task
+    async def test_run_returns_without_grabbing_or_describing(self):
+        self.sight._grab = AsyncMock()
+        with patch(
+            "alfred.core.sight.llm.complete", new_callable=AsyncMock
+        ) as complete:
+            await self.sight.run()
 
-    async def test_unchanged_screen_does_not_describe_or_encode_across_ticks(self):
-        sight = self.make_sight()
-        thumb = np.zeros((3, 4), dtype=np.uint8)
-        sight._described_thumb = thumb.copy()
-        sight._described_at = time.monotonic()
-        sight._grab = AsyncMock(return_value=((b"same-rgb", (4, 3)), thumb))
+        self.sight._grab.assert_not_awaited()
+        complete.assert_not_awaited()
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock) as complete:
-            for _ in range(5):
-                await sight._live_tick()
-            complete.assert_not_awaited()
-            self.to_png.assert_not_called()
+    async def test_each_glance_captures_a_fresh_frame(self):
+        self.sight._grab = AsyncMock(side_effect=[
+            (b"first-frame", None), (b"second-frame", None),
+        ])
+        with patch(
+            "alfred.core.sight.llm.complete", new_callable=AsyncMock,
+            side_effect=["first description", "second description"],
+        ) as complete:
+            first = await self.sight.glance("What is open?")
+            second = await self.sight.glance("What changed?")
 
-    async def test_changed_screen_is_described_once_while_call_is_in_flight(self):
-        sight = self.make_sight()
-        sight._described_thumb = np.zeros((3, 4), dtype=np.uint8)
-        sight._described_at = time.monotonic()
-        changed = np.full((3, 4), 32, dtype=np.uint8)
-        sight._grab = AsyncMock(return_value=((b"changed-rgb", (4, 3)), changed))
-        started = asyncio.Event()
-        release = asyncio.Event()
-
-        async def wait_for_release(*_args, **_kwargs):
-            started.set()
-            await release.wait()
-            return "a changed screen"
-
-        with patch("alfred.core.sight.llm.complete", new=AsyncMock(
-                side_effect=wait_for_release)) as complete:
-            await sight._live_tick()
-            await asyncio.wait_for(started.wait(), timeout=1)
-            await sight._live_tick()
-            await sight._live_tick()
-            self.assertEqual(complete.await_count, 1)
-            self.to_png.assert_called_once_with(b"changed-rgb", (4, 3))
-            release.set()
-            await self.wait_for_description(sight)
-            await sight._live_tick()
-            self.assertEqual(complete.await_count, 1)
-
-    async def test_refresh_forces_description_when_thumbnail_is_unchanged(self):
-        sight = self.make_sight()
-        thumb = np.zeros((3, 4), dtype=np.uint8)
-        sight._described_thumb = thumb.copy()
-        sight._described_at = time.monotonic() - sight.refresh_s - 1
-        sight._grab = AsyncMock(return_value=((b"same-rgb", (4, 3)), thumb))
-
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
-                   return_value="refreshed") as complete:
-            await sight._live_tick()
-            await self.wait_for_description(sight)
-            complete.assert_awaited_once()
-
-    async def test_busy_defers_description_until_next_tick(self):
-        state = {"busy": True}
-        sight = self.make_sight(lambda: state["busy"])
-        sight._described_thumb = np.zeros((3, 4), dtype=np.uint8)
-        sight._described_at = time.monotonic()
-        changed = np.full((3, 4), 64, dtype=np.uint8)
-        sight._grab = AsyncMock(return_value=((b"changed-rgb", (4, 3)), changed))
-
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
-                   return_value="changed") as complete:
-            await sight._live_tick()
-            complete.assert_not_awaited()
-            state["busy"] = False
-            await sight._live_tick()
-            await self.wait_for_description(sight)
-            complete.assert_awaited_once()
-
-    async def test_glance_reuses_a_fresh_live_frame(self):
-        sight = self.make_sight()
-        sight._frame = (b"fresh-rgb", (4, 3))
-        sight._frame_at = time.monotonic()
-        sight._grab = AsyncMock()
-
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
-                   return_value="the answer") as complete:
-            answer = await sight.glance("What is open?")
-
-        self.assertEqual(answer, "the answer")
-        sight._grab.assert_not_awaited()
+        self.assertEqual(first, "first description")
+        self.assertEqual(second, "second description")
+        self.assertEqual(self.sight._grab.await_count, 2)
         self.assertEqual(
-            base64.b64decode(complete.await_args.kwargs["images"][0]),
-            b"encoded-frame",
+            [
+                base64.b64decode(call.kwargs["images"][0])
+                for call in complete.await_args_list
+            ],
+            [b"first-frame", b"second-frame"],
         )
-        self.to_png.assert_called_once_with(b"fresh-rgb", (4, 3))
 
-    async def test_look_away_clears_frames_and_stops_grabbing(self):
-        sight = self.make_sight()
-        sight._frame = (b"rgb-frame", (2, 2))
-        sight._frame_at = time.monotonic()
-        sight._thumb = np.ones((2, 2), dtype=np.uint8)
-        sight._described_thumb = sight._thumb.copy()
-        sight.glances.append({"at": time.time(), "text": "note"})
-        sight.last = sight.glances[-1]
-        sight._grab = AsyncMock()
+    async def test_screen_question_checks_model_and_uses_one_fresh_look(self):
+        self.sight._grab = AsyncMock(return_value=(b"screen-frame", None))
+        self.sight._tags = Mock(return_value=["test-vision:latest"])
 
-        sight.set_open(False)
-        await sight._live_tick()
+        async def complete(prompt, _cfg, **kwargs):
+            if kwargs.get("images"):
+                return "A blue terminal with a visible error."
+            return "I can see the blue terminal and its error."
 
-        self.assertIsNone(sight._frame)
-        self.assertIsNone(sight._frame_at)
-        self.assertIsNone(sight._thumb)
-        self.assertIsNone(sight._described_thumb)
-        self.assertFalse(sight.glances)
-        self.assertIsNone(sight.last)
-        sight._grab.assert_not_awaited()
+        with patch(
+            "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+            side_effect=complete,
+        ) as llm_complete:
+            reply = await self.core.converse("Can you see my screen?")
 
-    async def test_missing_mss_uses_capture_and_fallback_glance_cadence(self):
-        with patch.object(sight_module, "mss", None):
-            sight = Sight(
-                {"sight": {"enabled": True, "glance_s": 7}},
-                MemoryState(), lambda: False,
-            )
-        self.assertFalse(sight.live)
+        self.assertEqual(reply, "I can see the blue terminal and its error.")
+        self.sight._tags.assert_called_once()
+        self.sight._grab.assert_awaited_once()
+        self.assertEqual(llm_complete.await_count, 2)
+        speech_prompt = llm_complete.await_args_list[1].args[0]
+        self.assertIn("[eyes] OK (one fresh look", speech_prompt)
+        self.assertIn("A blue terminal with a visible error", speech_prompt)
 
-        async def fake_capture(path):
-            path.write_bytes(b"fallback-frame")
-            return True, ""
+    def test_screen_questions_require_look_intent(self):
+        asks = (
+            "can you see my screen?",
+            "what's on my screen",
+            "look at the screen",
+            "is there an error on my screen",
+            "read the screen",
+            "what am I looking at",
+        )
+        not_asks = (
+            "how much is a replacement laptop screen",
+            "screen protector prices",
+            "my screen is cracked, where can I get it fixed",
+            "screen time tips",
+        )
 
-        with patch("alfred.core.sight.capture", new=AsyncMock(
-                side_effect=fake_capture)) as capture:
-            frame, thumb = await sight._grab()
-        self.assertEqual(frame, b"fallback-frame")
-        self.assertIsNone(thumb)
-        capture.assert_awaited_once()
-        self.assertEqual(await sight._png(frame), b"fallback-frame")
-        self.to_png.assert_not_called()
+        for message in asks:
+            with self.subTest(message=message):
+                self.assertTrue(
+                    self.sight.asks_about_screen(message), message)
+        for message in not_asks:
+            with self.subTest(message=message):
+                self.assertFalse(
+                    self.sight.asks_about_screen(message), message)
 
-        sleeps = []
-
-        async def stop_after_sleep(delay):
-            sleeps.append(delay)
-            raise asyncio.CancelledError
+    async def test_replacement_screen_prices_do_not_trigger_a_look(self):
+        message = "replacement laptop screen prices"
+        self.sight.enabled = False
+        self.sight._grab = AsyncMock()
+        self.assertFalse(self.core._asks_about_own_screen(message))
 
         with (
-            patch.object(sight, "check", new=AsyncMock(return_value=True)),
-            patch.object(sight, "glance", new=AsyncMock(return_value="note")),
-            patch.object(sight_module.asyncio, "sleep", new=stop_after_sleep),
+            patch.object(self.core, "_might_need_work", return_value=True),
+            patch.object(
+                self.core, "_network_capabilities",
+                new_callable=AsyncMock, return_value=[],
+            ),
+            patch.object(
+                self.core, "_offline_hands",
+                new_callable=AsyncMock, return_value={},
+            ),
+            patch.object(
+                self.core, "_machine_context",
+                new_callable=AsyncMock, return_value=("", []),
+            ),
+            patch(
+                "alfred.core.alfred.planner.plan",
+                new_callable=AsyncMock, return_value=[],
+            ) as plan,
+            patch(
+                "alfred.core.alfred.llm.complete",
+                new_callable=AsyncMock, return_value="A replacement costs $100.",
+            ) as complete,
         ):
-            with self.assertRaises(asyncio.CancelledError):
-                await sight.run()
-        self.assertEqual(sleeps, [7])
+            await self.core.converse(message)
 
-    async def test_thumbnail_change_triggers_description_for_same_raw_frame(self):
-        sight = self.make_sight()
-        sight._described_thumb = np.zeros((3, 4), dtype=np.uint8)
-        sight._described_at = time.monotonic()
-        sight._grab = AsyncMock(return_value=(
-            (b"identical-rgb-bytes", (4, 3)),
-            np.full((3, 4), 16, dtype=np.uint8),
-        ))
+        plan.assert_awaited_once()
+        self.sight._grab.assert_not_awaited()
+        self.assertTrue(complete.await_args_list)
+        for call in complete.await_args_list:
+            self.assertNotIn("[eyes]", call.args[0])
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
-                   return_value="change note") as complete:
-            await sight._live_tick()
-            await self.wait_for_description(sight)
+    async def test_look_away_screen_question_does_not_capture(self):
+        self.sight._grab = AsyncMock()
+        self.sight._tags = Mock(return_value=["test-vision:latest"])
 
-        self.assertEqual(
-            base64.b64decode(complete.await_args.kwargs["images"][0]),
-            b"encoded-frame",
-        )
-        complete.assert_awaited_once()
+        await self.core.converse("look away")
+        self.assertFalse(self.sight.open)
 
-    async def test_description_encodes_a_raw_frame_once(self):
-        sight = self.make_sight()
-        thumb = np.full((3, 4), 32, dtype=np.uint8)
-        sight._grab = AsyncMock(return_value=((b"raw-rgb", (40, 30)), thumb))
+        with patch(
+            "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+            return_value="I am looking away from the screen.",
+        ) as complete:
+            reply = await self.core.converse("Can you see my screen?")
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
-                   return_value="a change") as complete:
-            await sight._live_tick()
-            await self.wait_for_description(sight)
+        self.assertEqual(reply, "I am looking away from the screen.")
+        self.sight._grab.assert_not_awaited()
+        self.sight._tags.assert_not_called()
+        self.assertIn(
+            "[eyes] LOOKING AWAY", complete.await_args.args[0])
 
-        self.to_png.assert_called_once_with(b"raw-rgb", (40, 30))
-        self.assertEqual(
-            base64.b64decode(complete.await_args.kwargs["images"][0]),
-            b"encoded-frame",
-        )
+    async def test_missing_model_is_reported_without_grabbing(self):
+        self.sight._grab = AsyncMock()
+        self.sight._tags = Mock(return_value=[])
 
-    async def test_mss_grab_keeps_raw_frame_and_small_grayscale_thumbnail(self):
-        sight = self.make_sight()
+        with patch(
+            "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+            return_value="I cannot see the screen right now.",
+        ) as complete:
+            reply = await self.core.converse("Can you see my screen?")
 
-        class RawFrame:
-            rgb = b"rgb-frame"
-            size = (32, 32)
+        self.assertEqual(reply, "I cannot see the screen right now.")
+        self.sight._tags.assert_called_once()
+        self.sight._grab.assert_not_awaited()
+        self.assertIn("vision model not pulled", complete.await_args.args[0])
 
-            def __array__(self, dtype=None, copy=None):
-                pixels = np.full((32, 32, 4), 127, dtype=np.uint8)
-                return pixels.astype(dtype) if dtype is not None else pixels
-
-        raw = RawFrame()
-        capture = Mock()
-        capture.monitors = [{"left": 0, "top": 0, "width": 32, "height": 32}]
-        capture.grab.return_value = raw
-        capture.close = Mock()
-        to_png = Mock(return_value=b"png-frame")
-        fake_mss = SimpleNamespace(
-            MSS=Mock(return_value=capture),
-            tools=SimpleNamespace(to_png=to_png),
-        )
-        sight.live = True
-
-        with (
-            patch.object(sight_module, "mss", fake_mss),
-            patch("alfred.core.sight.capture", new_callable=AsyncMock) as fallback,
-        ):
-            frame, thumb = await sight._grab()
-            self.assertEqual(await sight._png(frame), b"png-frame")
-
-        self.assertEqual(frame, (raw.rgb, raw.size))
-        self.assertEqual(thumb.shape, (2, 2))
-        self.assertTrue(np.all(np.abs(thumb.astype(int) - 127) <= 1))
-        to_png.assert_called_once_with(raw.rgb, raw.size)
-        capture.grab.assert_called_once_with(capture.monitors[0])
-        capture.close.assert_called_once()
-        fallback.assert_not_awaited()
-
-        legacy_capture = Mock()
-        legacy_capture.monitors = capture.monitors
-        legacy_capture.grab.return_value = raw
-        legacy_capture.close = Mock()
-        to_png.reset_mock()
-        legacy = SimpleNamespace(
-            mss=Mock(return_value=legacy_capture),
-            tools=SimpleNamespace(to_png=to_png),
-        )
-        with patch.object(sight_module, "mss", legacy):
-            old_frame, old_thumb = await sight._grab()
-        self.assertEqual(old_frame, (raw.rgb, raw.size))
-        self.assertEqual(old_thumb.shape, (2, 2))
-        to_png.assert_not_called()
-        legacy_capture.close.assert_called_once()
-
-    async def test_live_briefing_and_status_report_frame_age(self):
-        sight = self.make_sight()
-        sight._frame_at = time.monotonic() - 3
-        sight.glances.append({
-            "at": time.time() - 4,
-            "text": "The owner is editing a note.",
+    async def test_briefing_only_says_looks_happen_on_request(self):
+        self.sight.available = True
+        self.sight.glances.append({
+            "at": time.time(), "text": "A change note from an old frame.",
             "question": None,
         })
 
-        status = sight.status()
-        briefing = sight.briefing()
+        briefing = self.sight.briefing()
 
-        self.assertTrue(status["live"])
-        self.assertEqual(status["frame_s"], 0.1)
-        self.assertEqual(status["frame_ago_s"], 3)
-        self.assertIn("watching the screen live", briefing)
-        self.assertIn("notes below are what changed", briefing)
-        self.assertIn("last frame is from 3s ago", briefing)
-        self.assertIn("Frames never leave this machine", briefing)
-        self.assertIn("no permission to act", briefing)
+        self.assertIn("only when he asks", briefing)
+        self.assertIn("fresh look", briefing)
+        self.assertNotIn("A change note", briefing)
+        self.assertNotIn("change notes", briefing)
+
+    async def test_describe_camera_still_works_when_screen_sight_is_disabled(self):
+        self.sight.enabled = False
+        self.sight.check = AsyncMock(return_value=True)
+
+        with patch(
+            "alfred.core.sight.llm.complete", new_callable=AsyncMock,
+            return_value="one person",
+        ) as complete:
+            result = await self.sight.describe_camera(b"camera-frame", "Who is there?")
+
+        self.assertEqual(result, "one person")
+        self.sight.check.assert_awaited_once()
+        self.assertEqual(
+            complete.await_args.kwargs["images"],
+            [base64.b64encode(b"camera-frame").decode()],
+        )
+
+    async def test_status_keeps_server_and_panel_keys(self):
+        self.sight.available = True
+        self.sight.last = {
+            "at": time.time(), "text": "An on-request look.",
+            "question": None,
+        }
+
+        status = self.sight.status()
+
+        self.assertTrue(PANEL_EYES_KEYS <= status.keys())
+        self.assertTrue(PANEL_LAST_KEYS <= status["last"].keys())
+        self.assertFalse(status["live"])
 
 
 if __name__ == "__main__":
