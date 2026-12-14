@@ -69,7 +69,12 @@ _ON = re.compile(
     r"(alfred[,:]?\s*)?(please\s+)?(eyes on|open your eyes|you can look( again| now)?|"
     r"look again|start (looking|watching)( (at )?my screen)?)(,? please)?[.!]*"
 )
-_ABOUT_SCREEN = re.compile(r"\b(my |the |this )?screen\b|\bwhat am i (doing|looking at)\b")
+_ABOUT_SCREEN = re.compile(
+    r"\b(on|at) (my|the|this) screen\b|"
+    r"\b(see|read|check|describe|look at|glance at) "
+    r"(my|the|this) screen\b|"
+    r"\bwhat am i (doing|looking at)\b"
+)
 
 Frame = bytes | tuple[bytes, tuple[int, int]]
 

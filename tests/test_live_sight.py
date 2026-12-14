@@ -95,6 +95,68 @@ class OnRequestSightTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[eyes] OK (one fresh look", speech_prompt)
         self.assertIn("A blue terminal with a visible error", speech_prompt)
 
+    def test_screen_questions_require_look_intent(self):
+        asks = (
+            "can you see my screen?",
+            "what's on my screen",
+            "look at the screen",
+            "is there an error on my screen",
+            "read the screen",
+            "what am I looking at",
+        )
+        not_asks = (
+            "how much is a replacement laptop screen",
+            "screen protector prices",
+            "my screen is cracked, where can I get it fixed",
+            "screen time tips",
+        )
+
+        for message in asks:
+            with self.subTest(message=message):
+                self.assertTrue(
+                    self.sight.asks_about_screen(message), message)
+        for message in not_asks:
+            with self.subTest(message=message):
+                self.assertFalse(
+                    self.sight.asks_about_screen(message), message)
+
+    async def test_replacement_screen_prices_do_not_trigger_a_look(self):
+        message = "replacement laptop screen prices"
+        self.sight.enabled = False
+        self.sight._grab = AsyncMock()
+        self.assertFalse(self.core._asks_about_own_screen(message))
+
+        with (
+            patch.object(self.core, "_might_need_work", return_value=True),
+            patch.object(
+                self.core, "_network_capabilities",
+                new_callable=AsyncMock, return_value=[],
+            ),
+            patch.object(
+                self.core, "_offline_hands",
+                new_callable=AsyncMock, return_value={},
+            ),
+            patch.object(
+                self.core, "_machine_context",
+                new_callable=AsyncMock, return_value=("", []),
+            ),
+            patch(
+                "alfred.core.alfred.planner.plan",
+                new_callable=AsyncMock, return_value=[],
+            ) as plan,
+            patch(
+                "alfred.core.alfred.llm.complete",
+                new_callable=AsyncMock, return_value="A replacement costs $100.",
+            ) as complete,
+        ):
+            await self.core.converse(message)
+
+        plan.assert_awaited_once()
+        self.sight._grab.assert_not_awaited()
+        self.assertTrue(complete.await_args_list)
+        for call in complete.await_args_list:
+            self.assertNotIn("[eyes]", call.args[0])
+
     async def test_look_away_screen_question_does_not_capture(self):
         self.sight._grab = AsyncMock()
         self.sight._tags = Mock(return_value=["test-vision:latest"])
