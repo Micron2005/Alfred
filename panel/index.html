@@ -967,6 +967,12 @@
   function renderInterrupt() {
     $("interruptmode").textContent = interrupt ? "Talk over him: on" : "Talk over him: off";
     $("interruptmode").classList.toggle("on", interrupt);
+    const vp = status && status.voice && status.voice.voiceprint;
+    let about = "While he speaks, the microphone listens: talk over him and he stops. His own voice from the speakers doesn't count.";
+    if (vp && vp.available) about += vp.ready
+      ? " He knows your voice, so only you can talk over him."
+      : ` Learning your voice from your voice messages: ${vp.samples} of ${vp.needed}. Until then anyone's voice can.`;
+    $("interruptmode").title = about;
   }
   $("interruptmode").onclick = () => {
     interrupt = !interrupt; localStorage.setItem("alfred.interrupt", interrupt ? "on" : "off");
@@ -1052,14 +1058,20 @@
   }
   async function heardOver(chunks, rate) {
     const q = voice;
-    let text = "";
+    let text = "", who = {};
     try {
       setMode("thinking");
-      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": "audio/wav"}, body: wavOf(chunks, rate)});
+      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": "audio/wav", "X-Alfred-Voice": "interrupt"}, body: wavOf(chunks, rate)});
       const d = await res.json().catch(() => ({}));
       text = (d.text || "").trim();
+      who = d.speaker || {};
     } catch (e) {}
     try {
+      if (who.speaker === "alfred" || (who.ready && who.speaker === "someone else")) {
+        // His own voice back from the speakers, or not the owner's: carry on.
+        if (q && voice === q) q.resume(); else setMode(busy ? "thinking" : "idle");
+        return;
+      }
       if (DISMISS.test(text)) {
         // "Never mind": he drops it, says nothing more about it.
         if (chatAbort) { interruptedReply = true; chatAbort.abort(); }
@@ -1167,11 +1179,21 @@
     if (cancelled || (auto && !heardSpeech)) { if (mode !== "stopped") setMode("idle"); return; }
     setMode("thinking");
     try {
-      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
+      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm", "X-Alfred-Voice": auto ? "handsfree" : "message"}, body: blob});
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setMode("idle"); note("I can't hear yet. " + (d.hint || d.error || "")); setHandsFree(false); return; }
       const text = (d.text || "").trim();
       if (!text) { setMode("idle"); note("Sorry, I didn't catch that."); if (handsFree) startListening(true); return; }
+      const who = d.speaker || {};
+      if (auto && who.ready && who.speaker === "someone else") {
+        // Hands-free and not his voice: not taken as his message.
+        setMode("idle"); note(`Someone else said “${text}”. I didn't take that as you.`);
+        if (handsFree) startListening(true); return;
+      }
+      if (auto && who.to_someone_else) {
+        setMode("idle"); note(`“${text}” · you sounded like you were talking to someone. Say “Alfred” when it's for me.`);
+        if (handsFree) startListening(true); return;
+      }
       if (busy) {
         setMode("idle");
         if (handsFree && HANDS_FREE_END.test(text)) {
@@ -2217,7 +2239,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       status = await api("/api/status");
       renderNodes(status.nodes); renderActions(status.pending_actions);
       renderCat(status.cat);
-      renderCompanion(status.companion);
+      renderCompanion(status.companion); renderInterrupt();
       if (page === "workshop" || projOpen) loadWorkshop();
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
       const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);

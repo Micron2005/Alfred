@@ -63,6 +63,24 @@ conversation. For local voice support, install `faster-whisper` and `piper-tts`
 with `pip install faster-whisper piper-tts`. Speech recognition and synthesis
 stay on this machine.
 
+He speaks each sentence as he writes it. With `kokoro-onnx` and its model
+files in `~/.alfred/voices/kokoro`, his voice is Kokoro's George (`[voice]
+kokoro_voice` picks another); Piper otherwise.
+
+While he speaks, the microphone listens: talk over him and he pauses. "Never
+mind", "stop" or "that's enough" drop it; anything else he answers instead;
+his own voice coming back from the speakers doesn't count. "Talk over him:
+on/off" on his page.
+
+**Knowing your voice.** With `sherpa-onnx` and WeSpeaker's CAM++ model in
+`~/.alfred/voices/voiceprint`, he learns your voice from the voice messages
+you send, about a dozen, and keeps improving. Then only your voice can talk
+over him, and hands-free he won't take someone else's voice as yours, or
+answer you while you're plainly talking with someone else, unless you say
+"Alfred". "Do you know my voice?" says how far he's got; "forget my voice"
+sets the samples aside. A voice is never a permission. It stays on this
+machine.
+
 ## Shared memories and watching together
 
 Say “we just watched …” to save something you watched, or attach a video and

@@ -37,6 +37,7 @@ from alfred.core import enrollment, planner, scheduler
 from alfred.core.cat import CatDesk
 from alfred.core.companion import Companion
 from alfred.core.initiative import Initiative
+from alfred.core.voiceprint import Voiceprint
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
@@ -345,6 +346,7 @@ class Alfred:
         self.hands = Hands(self.local_worker_id)
         self.initiative = Initiative(
             self.state, cfg, offer=self.companion.offer)
+        self.voiceprint = Voiceprint(self.state)
 
     def _approved_folders(self) -> list[str]:
         try:
@@ -1172,7 +1174,8 @@ class Alfred:
             if cat_reply is not None:
                 self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
-            initiative_reply = self._initiative_command(message, project_id)
+            initiative_reply = (self._voiceprint_command(message)
+                                or self._initiative_command(message, project_id))
             if initiative_reply is not None:
                 self._remember(message, initiative_reply, [], project_id, via=via)
                 return initiative_reply
@@ -2822,6 +2825,28 @@ class Alfred:
         re.IGNORECASE)
     _UNFOLLOW_RE = re.compile(
         r"stop following\s+(?:the\s+)?(.+?)(?:\s+project)?", re.IGNORECASE)
+
+    _FORGET_VOICE_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+)?(?:forget|delete|erase|stop\s+learning)\s+my\s+voice\b", re.I)
+    _KNOW_VOICE_RE = re.compile(
+        r"\b(?:do|how\s+well\s+do|can)\s+you\s+(?:know|recogni[sz]e|tell)\s+my\s+voice\b", re.I)
+
+    def _voiceprint_command(self, message: str) -> str | None:
+        if self._FORGET_VOICE_RE.search(message):
+            count = self.voiceprint.forget()
+            return (f"Done. I've set aside the {count} samples of your voice and won't use them; "
+                    "I'll start learning it again from scratch the next time you talk to me.")
+        if self._KNOW_VOICE_RE.search(message):
+            status = self.voiceprint.status()
+            if not status["available"]:
+                return "I can't learn voices on this machine yet: the voiceprint model isn't installed."
+            if status["ready"]:
+                return (f"Yes. I know it from {status['samples']} of your voice messages, and I keep "
+                        "learning. Only you can talk over me; someone else's voice, or my own from the "
+                        "speakers, doesn't stop me.")
+            return (f"Not yet: I've learned from {status['samples']} of the {status['needed']} voice "
+                    "messages I need. Until then, anyone's voice can talk over me.")
+        return None
 
     def _initiative_command(self, message: str, project_id: str | None) -> str | None:
         """The owner's controls over Alfred's own initiative. Plain code: a

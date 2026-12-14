@@ -473,7 +473,45 @@ class Bridge:
                 "tts_hint": TTS_HINT,
             }
             self._voice_status_at = now
-            return dict(self._voice_status_cache)
+            status = dict(self._voice_status_cache)
+        try:
+            status["voiceprint"] = self.alfred.voiceprint.status()
+        except Exception:
+            pass
+        return status
+
+    def hear_voice(self, audio: bytes, fmt: str, purpose: str, text: str) -> dict | None:
+        """Who spoke this clip, the owner or someone else, and (hands-free)
+        whether he was plainly talking to someone else. None when voice
+        recognition isn't installed. Never a permission."""
+        import re as _re
+        from alfred.core import voiceprint as vp
+        if not vp.available() or purpose not in ("message", "handsfree", "interrupt"):
+            return None
+        try:
+            verdict = self.alfred.voiceprint.hear(vp.decode(audio, fmt), purpose)
+        except Exception as exc:
+            log.warning("couldn't judge the voice: %s", exc)
+            return None
+        verdict["ready"] = self.alfred.voiceprint.status()["ready"]
+        if (purpose == "handsfree" and verdict["speaker"] == "owner"
+                and not _re.search(r"\balfred\b", text or "", _re.I)
+                and self.alfred.voiceprint.someone_else_lately()):
+            # He and someone else have been talking; this wasn't to Alfred.
+            verdict["to_someone_else"] = True
+        return verdict
+
+    def know_my_own_voice(self) -> None:
+        """Hear his own voice once, so his echo from the speakers is known."""
+        from alfred.core import voiceprint as vp
+        if not vp.available():
+            return
+        try:
+            from alfred.voice import synth_wav
+            wav = synth_wav("Good evening, sir. I've had a look at the bracket, and I'd not print it just yet.")
+            self.alfred.voiceprint.know_my_own_voice(vp.decode(wav, "wav"))
+        except Exception as exc:
+            log.warning("couldn't learn my own voice: %s", exc)
 
     def transcribe(self, audio: bytes, fmt: str) -> str:
         """Household first: if any node offers speech.transcribe (the Pi,
@@ -1245,8 +1283,21 @@ def make_handler(bridge: Bridge):
                         fmt = "mp4"
                     else:
                         fmt = "webm"
-                    text = bridge.transcribe(self.rfile.read(length), fmt)
-                    self._json(200, {"text": text})
+                    audio = self.rfile.read(length)
+                    text = bridge.transcribe(audio, fmt)
+                    body = {"text": text}
+                    purpose = (self.headers.get("X-Alfred-Voice") or "message").lower()
+                    # Knowing who spoke is extra: it never stops the words
+                    # getting through.
+                    hear = getattr(bridge, "hear_voice", None)
+                    try:
+                        heard = hear(audio, fmt, purpose, text) if hear else None
+                    except Exception as exc:
+                        log.warning("couldn't judge the voice: %s", exc)
+                        heard = None
+                    if heard:
+                        body["speaker"] = heard
+                    self._json(200, body)
                 except ImportError:
                     self._json(503, {"error": "no ears anywhere in the household",
                         "hint": STT_HINT})
@@ -1486,6 +1537,10 @@ async def main(
 
     alfred = Alfred(bus, cfg)
     bridge = Bridge(alfred, asyncio.get_running_loop())
+    # His own voice, heard once, so his echo from the speakers never counts
+    # as the owner talking over him. Silent: nothing is played.
+    threading.Thread(target=bridge.know_my_own_voice, daemon=True,
+                     name="own-voice").start()
     bridge.join_url = join_url
     bridge.join_token = load_token(cfg)
     bridge.bus_open = hosting.bus_open
