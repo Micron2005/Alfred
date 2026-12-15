@@ -49,10 +49,22 @@ VOCABULARY = (
 )
 
 
+_EXTRA_WORDS: list[str] = []
+
+
+def set_hearing_words(words) -> None:
+    """Words the owner approved from Alfred's nightly review, on top of the
+    built-in ones."""
+    _EXTRA_WORDS[:] = [str(w) for w in (words or []) if str(w).strip()][-40:]
+
+
 def whisper_options() -> dict:
     """How Alfred asks Whisper to listen: English, five guesses, his words."""
+    vocabulary = VOCABULARY
+    if _EXTRA_WORDS:
+        vocabulary = VOCABULARY.rstrip(".") + ", " + ", ".join(_EXTRA_WORDS) + "."
     return {"language": "en", "beam_size": BEAM_SIZE, "vad_filter": True,
-            "initial_prompt": VOCABULARY}
+            "initial_prompt": vocabulary}
 
 
 def piper_command() -> list[str] | None:

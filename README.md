@@ -81,6 +81,18 @@ answer you while you're plainly talking with someone else, unless you say
 sets the samples aside. A voice is never a permission. It stays on this
 machine.
 
+**Looking back over the day.** Once a day (from 3 a.m., or whenever he's
+been quiet a quarter of an hour on a new day) he reads back what happened:
+times you cut him off or corrected him, changes you declined, guesses he
+made about you. He proposes up to three fixes, each an approval card: a word
+to listen for, a guess to forget, or a one-line note to himself about how he
+talks. Nothing changes until you approve it, and the reason on each card is
+counted from the day, not his impression of it. He can't propose anything
+about his permissions, approvals, hands, folders or code, and he can't write
+his own code or `~/.alfred` even inside a folder you approved. "Review your
+day" starts one now; "what notes have you made?" lists them; "forget your
+notes" drops them.
+
 ## Shared memories and watching together
 
 Say “we just watched …” to save something you watched, or attach a video and

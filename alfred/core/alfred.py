@@ -38,6 +38,8 @@ from alfred.core.cat import CatDesk
 from alfred.core.companion import Companion
 from alfred.core.initiative import Initiative
 from alfred.core.voiceprint import Voiceprint
+from alfred.core import self_review as review
+from alfred.core.self_review import SelfReview
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
@@ -347,6 +349,7 @@ class Alfred:
         self.initiative = Initiative(
             self.state, cfg, offer=self.companion.offer)
         self.voiceprint = Voiceprint(self.state)
+        self.self_review = SelfReview(self.state, cfg)
 
     def _approved_folders(self) -> list[str]:
         try:
@@ -1138,7 +1141,7 @@ class Alfred:
         # (memory recalled for it) and what changes by the second (the
         # screen's "last frame is from 3s ago") goes last.
         for part in (
-            self._owner_briefing(), *talk_briefings,
+            self._owner_briefing(), self.self_review.briefing(), *talk_briefings,
             self.hands.briefing(), self.presence.briefing(),
             memory_briefing, self.sight.briefing(),
         ):
@@ -1175,6 +1178,7 @@ class Alfred:
                 self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
             initiative_reply = (self._voiceprint_command(message)
+                                or self._review_command(message)
                                 or self._initiative_command(message, project_id))
             if initiative_reply is not None:
                 self._remember(message, initiative_reply, [], project_id, via=via)
@@ -2608,6 +2612,13 @@ class Alfred:
         if row is None:
             return f"pending change #{action_id} is not awaiting approval"
         task = Task.from_json(row["task_json"])
+        if task.capability == review.CAPABILITY:
+            # One of his own suggestions from looking back over the day. It
+            # never goes to a worker: the review applies it from a fixed list
+            # of kinds, and nothing else.
+            ok, outcome = self.self_review.apply(task.inputs)
+            self.state.settle_action(action_id, ok, outcome)
+            return outcome
         task.inputs["_approved"] = True           # the mark this path and a grant set
         # The owner's approval is taken atomically once, which is the very
         # guarantee the key exists to provide.
@@ -2830,6 +2841,58 @@ class Alfred:
         r"^\s*(?:alfred[,:]?\s*)?(?:please\s+)?(?:forget|delete|erase|stop\s+learning)\s+my\s+voice\b", re.I)
     _KNOW_VOICE_RE = re.compile(
         r"\b(?:do|how\s+well\s+do|can)\s+you\s+(?:know|recogni[sz]e|tell)\s+my\s+voice\b", re.I)
+
+    _REVIEW_NOW_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+|can you\s+|could you\s+)?"
+        r"(?:review|look back (?:over|on|at))\s+(?:your|the|to)?\s*(?:day|today|yesterday)\b", re.I)
+    _NOTES_RE = re.compile(
+        r"\bwhat\s+(?:notes|lessons)\s+have\s+you\s+(?:made|kept|learned)\b"
+        r"|\bwhat\s+have\s+you\s+learned\s+about\s+yourself\b", re.I)
+    _FORGET_NOTES_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+)?(?:forget|drop|clear)\s+(?:all\s+)?"
+        r"your\s+(?:notes|lessons)\b", re.I)
+
+    def _review_command(self, message: str) -> str | None:
+        if self._FORGET_NOTES_RE.search(message):
+            count = self.self_review.forget_lessons()
+            return (f"Done. I've dropped the {count} notes I'd kept for myself."
+                    if count else "I wasn't keeping any notes for myself.")
+        if self._NOTES_RE.search(message):
+            lessons = self.self_review.lessons()
+            if not lessons:
+                return "None yet. When I look back over a day, anything I'd change comes to you for your OK first."
+            return "The notes I keep, each one with your OK:\n" + "\n".join(f"- {x}" for x in lessons)
+        if self._REVIEW_NOW_RE.search(message):
+            if self.self_review.running:
+                return "I'm already looking back over the day; my suggestions will come to you as cards."
+            self._review_in_background()
+            return ("Very good. I'll look back over the day once we've stopped talking; anything I'd "
+                    "change comes to you as a card, and nothing changes without your OK.")
+        return None
+
+    def _review_in_background(self) -> None:
+        async def _run():
+            try:
+                await self._wait_for_a_pause()
+                await self.self_review.review()
+            except Exception:
+                log.exception("self-review failed")
+        task = asyncio.ensure_future(_run())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    REVIEW_CHECK_S = 300
+
+    async def self_review_loop(self) -> None:
+        """Once a day, while nobody is talking, he looks back over the day
+        and leaves his suggestions for your OK. Silent: nothing is said."""
+        while True:
+            try:
+                if not self._talking and self.self_review.due():
+                    await self.self_review.review()
+            except Exception:
+                log.exception("self-review loop failed")
+            await asyncio.sleep(self.REVIEW_CHECK_S)
 
     def _voiceprint_command(self, message: str) -> str | None:
         if self._FORGET_VOICE_RE.search(message):

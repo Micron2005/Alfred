@@ -77,7 +77,7 @@ from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
 from alfred.core.alfred import REPLY_SINK
-from alfred.voice import kokoro_ready, piper_command, set_speaking_voice
+from alfred.voice import kokoro_ready, piper_command, set_hearing_words, set_speaking_voice
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
@@ -1539,6 +1539,9 @@ async def main(
         raise SystemExit(1)
 
     alfred = Alfred(bus, cfg)
+    # Words you approved from his nightly review, for his ears from now on.
+    alfred.self_review.on_words = set_hearing_words
+    set_hearing_words(alfred.self_review.words())
     bridge = Bridge(alfred, asyncio.get_running_loop())
     # His own voice, heard once, so his echo from the speakers never counts
     # as the owner talking over him. Silent: nothing is played.
@@ -1572,6 +1575,7 @@ async def main(
         asyncio.create_task(alfred.companion_loop()),
         asyncio.create_task(alfred.initiative_loop()),
         asyncio.create_task(alfred.keep_warm_loop()),
+        asyncio.create_task(alfred.self_review_loop()),
     ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))

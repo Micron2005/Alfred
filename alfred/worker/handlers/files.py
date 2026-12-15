@@ -43,6 +43,33 @@ def is_protected_path(path: Path) -> bool:
     )
 
 
+# Alfred's own code and his own folder (~/.alfred: settings, memory, the
+# key to his message bus) are never his to write, even inside a folder the
+# owner approved: whatever keeps him in check must sit outside his reach.
+# He may still read his code; the owner changes it, not him.
+CODE_ROOT = Path(__file__).resolve().parents[3]
+
+
+def is_his_own(path: Path) -> bool:
+    """True for anything a write to would change Alfred himself."""
+    try:
+        resolved = path.resolve()
+        home = Path.home().resolve()
+    except (OSError, RuntimeError):
+        return True
+    own = [home / ".alfred"]
+    if CODE_ROOT != home and CODE_ROOT.parent != CODE_ROOT:
+        own.append(CODE_ROOT)
+    return any(_inside(resolved, root) for root in own)
+
+
+def _refuse_his_own(path: Path) -> None:
+    if is_his_own(path):
+        raise ValueError(
+            f"{path} is part of Alfred himself; he doesn't change his own code "
+            "or settings. Edit it yourself if it needs changing.")
+
+
 def _inside(path: Path, folder: Path) -> bool:
     try:
         path.relative_to(folder)
@@ -327,6 +354,8 @@ async def files_local(task: Task, _cfg: dict) -> TaskResult:
             return ok(
                 task, content.decode("utf-8", errors="replace"),
                 data={"path": str(path)})
+        if action in ("create", "append"):
+            _refuse_his_own(path)
         if action == "create":
             content = _text_value(task, "content")
             if content is None:
@@ -408,6 +437,9 @@ async def files_change(task: Task, _cfg: dict) -> TaskResult:
                     f"{symlink} is a symlink; Alfred won't delete or rename links",
                 )
         path = _resolve_inside(raw_path, folders)
+        _refuse_his_own(path)
+        if action == "rename" and isinstance(inputs.get("to"), str):
+            _refuse_his_own(_resolve_inside(inputs["to"], folders))
         if action == "replace":
             old, new = inputs.get("old"), inputs.get("new")
             if not isinstance(old, str) or not isinstance(new, str):
