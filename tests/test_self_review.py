@@ -298,5 +298,64 @@ class HisOwnFilesTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), before)
 
 
+class CodeTestGateTests(unittest.TestCase):
+    """code.test runs a shell command, so anything but the plain test of
+    code he just wrote waits for the owner's Approve."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.artifacts = Path(self.tmp.name) / "artifacts"
+        (self.artifacts / "task_1").mkdir(parents=True)
+        self.cfg = {"core": {"artifact_dir": str(self.artifacts)}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def task(self, **inputs):
+        return Task(capability="code.test", prompt="run the tests", inputs=inputs)
+
+    def test_which_runs_need_the_owner(self):
+        from alfred.core.alfred import needs_owner
+        plain = (self.task(), self.task(command="python  -m pytest -q"),
+                 self.task(workdir=str(self.artifacts / "task_1")))
+        for task in plain:
+            self.assertFalse(needs_owner(task, self.cfg), task.inputs)
+        gated = (self.task(command="python -c \"import os; os.remove('x')\""),
+                 self.task(command="del /s C:\\Users"),
+                 self.task(workdir=str(Path.home())),
+                 self.task(workdir=str(self.artifacts / ".." / "elsewhere")))
+        for task in gated:
+            self.assertTrue(needs_owner(task, self.cfg), task.inputs)
+
+    def test_the_core_parks_a_custom_command(self):
+        from alfred.core.alfred import Alfred
+        state = State(str(Path(self.tmp.name) / "state.db"))
+        try:
+            core = Alfred.__new__(Alfred)
+            core.state, core.cfg, core.local_worker_id = state, self.cfg, "zenbook"
+
+            async def never(task):
+                raise AssertionError("dispatched without approval")
+            core._dispatch_now = never
+            result = asyncio.run(core._dispatch(self.task(command="rm -rf ~")))
+            self.assertEqual(result.status, "pending")
+            card = state.pending_actions()[0]["description"]
+            self.assertEqual(card, "Run `rm -rf ~` in the folder of the code he just wrote")
+        finally:
+            state.db.close()
+
+    def test_the_worker_refuses_one_that_skipped_approval(self):
+        from alfred.worker.handlers.code import code_test
+        marker = Path(self.tmp.name) / "ran.txt"
+        command = f'python -c "open(r\'{marker}\', \'w\').write(\'x\')"'
+        result = asyncio.run(code_test(
+            self.task(command=command, workdir=self.tmp.name), self.cfg))
+        self.assertEqual(result.status, "rejected")
+        self.assertFalse(marker.exists())
+        approved = asyncio.run(code_test(
+            self.task(command=command, workdir=self.tmp.name, _approved=True), self.cfg))
+        self.assertTrue(marker.exists(), approved.error)
+
+
 if __name__ == "__main__":
     unittest.main()

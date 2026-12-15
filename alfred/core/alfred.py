@@ -166,6 +166,20 @@ _AGAIN = re.compile(
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
 GATED = frozenset({"os.apply", "ui.act", "files.change"})
+
+
+def needs_owner(task: Task, cfg: dict | None = None) -> bool:
+    """Whether this task waits for the owner's Approve. Always for the
+    GATED capabilities; for code.test, unless it's the default test of code
+    he has just written in his own scratch folder."""
+    if task.capability in GATED:
+        return True
+    if task.capability == "code.test":
+        from alfred.worker.handlers.code import needs_owner_ok
+
+        artifact_dir = ((cfg or {}).get("core") or {}).get("artifact_dir")
+        return needs_owner_ok(task.inputs, artifact_dir) is not None
+    return False
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -190,6 +204,9 @@ def describe_gated(task: Task) -> str:
     if task.capability == "files.change":
         from alfred.worker.handlers.files import describe_action
         return describe_action(action, task.inputs)
+    if task.capability == "code.test":
+        from alfred.worker.handlers.code import describe_test
+        return describe_test(task.inputs)
     if task.capability == "ui.act":
         from alfred.worker.handlers.hands import describe_action
     else:
@@ -382,7 +399,7 @@ class Alfred:
             if task.capability == "files.change"
             else bool(task.inputs.get("_approved"))
         )
-        if task.capability in GATED and not approved:
+        if needs_owner(task, self.cfg) and not approved:
             if task.capability == "files.change":
                 from alfred.worker.handlers.files import _resolve_inside
 
@@ -2044,7 +2061,7 @@ class Alfred:
                     r"pending change #(\d+)", result.summary or "")
                 if pending:
                     change = pending.group(1)
-                elif task.capability in GATED:
+                elif needs_owner(task, self.cfg):
                     actions = [
                         action for action in self.state.pending_actions()
                         if action["project_id"] == pid
@@ -2062,7 +2079,7 @@ class Alfred:
                         f"pending_step:{change}",
                         json.dumps({
                             "step": next_steps[0]["id"],
-                            "only": task.capability in GATED and all(
+                            "only": needs_owner(task, self.cfg) and all(
                                 other_label in {"verified", "done, unverified"}
                                 for other_task, _, other_label in records
                                 if other_task.id != task.id

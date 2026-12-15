@@ -20,6 +20,44 @@ from alfred.contracts import Task, TaskResult
 from alfred.worker.handlers import fail, handler, ok, refuse
 
 
+DEFAULT_TEST = "python -m pytest -q"
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def needs_owner_ok(inputs: dict, artifact_dir: str | None) -> str | None:
+    """Why this code.test needs the owner's OK, or None when it's the plain
+    case: the default test run on code he has just written in his own
+    scratch folder. Any other command, or any other folder, can change
+    anything on the machine, so it waits for Approve like an OS change."""
+    command = " ".join(str(inputs.get("command") or DEFAULT_TEST).split())
+    if command != DEFAULT_TEST:
+        return f"run `{command}`"
+    workdir = inputs.get("workdir")
+    if workdir:
+        try:
+            root = Path(str(artifact_dir or "")).expanduser().resolve()
+            folder = Path(str(workdir)).expanduser().resolve()
+        except (OSError, RuntimeError):
+            return f"run the tests in {workdir}"
+        if not artifact_dir or not _inside(folder, root):
+            return f"run the tests in {workdir}"
+    return None
+
+
+def describe_test(inputs: dict) -> str:
+    """The sentence on the approval card."""
+    command = " ".join(str(inputs.get("command") or DEFAULT_TEST).split())
+    where = inputs.get("workdir") or "the folder of the code he just wrote"
+    return f"Run `{command[:200]}` in {where}"
+
+
 def _artifact_path(cfg: dict, task: Task, name: str) -> Path:
     directory = Path(cfg["core"]["artifact_dir"]) / task.id
     directory.mkdir(parents=True, exist_ok=True)
@@ -58,6 +96,13 @@ async def code_test(task: Task, cfg: dict) -> TaskResult:
     This is the handler that makes Alfred's "verify results" step real rather
     than one language model vouching for another.
     """
+    reason = needs_owner_ok(task.inputs, (cfg.get("core") or {}).get("artifact_dir"))
+    if reason and not task.inputs.get("_approved"):
+        return refuse(
+            task,
+            f"code.test would {reason} without the owner's approval; this task "
+            "should have been parked as a pending change, not dispatched",
+        )
     workdir = task.inputs.get("workdir")
     # The usual case: testing what an upstream code.write just produced. Its
     # artifacts arrive as file URIs, and the planner cannot know that path in
@@ -70,7 +115,7 @@ async def code_test(task: Task, cfg: dict) -> TaskResult:
     if not workdir or not Path(workdir).is_dir():
         return refuse(task, f"workdir not found: {workdir!r}")
 
-    command = task.inputs.get("command", "python -m pytest -q")
+    command = task.inputs.get("command") or DEFAULT_TEST
     feed = str(task.inputs.get("stdin") or "")
     proc = await asyncio.create_subprocess_shell(
         command,

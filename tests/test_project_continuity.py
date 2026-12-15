@@ -227,6 +227,9 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             inputs={
                 "workdir": str(self.project_root),
                 "command": "python -m unittest -q",
+                # A project's own test command waits for the owner's OK
+                # (see CodeTestGateTests); these tests start after it.
+                "_approved": True,
             },
         )
         network = patch.object(
@@ -343,7 +346,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             prompt="Run the project tests",
             project_id=pid,
             inputs={"workdir": str(self.project_root),
-                    "command": "python -m unittest -q"},
+                    "command": "python -m unittest -q",
+                    "_approved": True},   # the owner already said yes to this run
         )
         result = TaskResult(
             task_id=task.id, worker_id="test", summary="test suite passed",
@@ -625,7 +629,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             project_id=pid,
             depends_on=[change.id],
             inputs={"workdir": str(self.project_root),
-                    "command": "python -m unittest -q"},
+                    "command": "python -m unittest -q",
+                    "_approved": True},   # the owner already said yes to this run
         )
         tasks = [change, test]
 
@@ -688,7 +693,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             prompt="Run the project tests",
             project_id=pid,
             inputs={"workdir": str(self.project_root),
-                    "command": "python -m unittest -q"},
+                    "command": "python -m unittest -q",
+                    "_approved": True},   # the owner already said yes to this run
         )
         test_result = TaskResult(
             task_id=test.id, worker_id="test", summary="test suite passed",
@@ -750,7 +756,8 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             project_id=pid,
             depends_on=[change.id],
             inputs={"workdir": str(self.project_root),
-                    "command": "python -m unittest -q"},
+                    "command": "python -m unittest -q",
+                    "_approved": True},   # the owner already said yes to this run
         )
 
         with (
