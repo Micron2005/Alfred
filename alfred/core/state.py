@@ -1013,11 +1013,13 @@ class State:
 
     # ---- context assembly -----------------------------------------------
 
-    def briefing(self, project_id: str) -> str:
+    def briefing(self, project_id: str, recent_work: bool = True) -> str:
         """The compact project view injected into Alfred's prompt each turn.
 
         Structured, not retrieved. Small on purpose — his context window is
-        the scarcest resource in the system.
+        the scarcest resource in the system. `recent_work=False` leaves out
+        the list of past jobs: for "hello" or "thanks" it only slows him down
+        and tempts him to bring up old jobs.
         """
         proj = self.project(project_id)
         if not proj:
@@ -1035,7 +1037,7 @@ class State:
         rows = self.db.execute(
             "SELECT capability, status, summary, error FROM tasks WHERE project_id=? "
             "ORDER BY created_at DESC LIMIT 8", (project_id,)).fetchall()
-        if rows:
+        if rows and recent_work:
             parts.append(
                 "Recent work (already reported to the owner at the time; context "
                 "only, do not bring it up unless asked):\n" + "\n".join(

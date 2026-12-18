@@ -62,6 +62,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import queue
 import threading
 import time
 import webbrowser
@@ -75,6 +76,8 @@ from alfred.bus.discovery import beacon
 from alfred.bus.nats_bus import BusUnreachable, host_port
 from alfred.config import load
 from alfred.contracts import Assignment
+from alfred.core.alfred import REPLY_SINK
+from alfred.voice import kokoro_ready, piper_command, set_hearing_words, set_speaking_voice
 from alfred.core.cat import CatError
 from alfred.core import hands as hands_core
 from alfred.core.alfred import Alfred
@@ -415,13 +418,23 @@ class Bridge:
 
     def chat(self, message: str, project_id: str | None,
              attachments: list[str] | None = None, *,
-             via: str = "text") -> str:
+             via: str = "text", on_sentence=None) -> str:
+        """`on_sentence`, when given, gets each sentence of a conversational
+        reply as it is written (from a worker thread); returning False stops
+        him there, as when the owner talks over him."""
         async def _serialized() -> str:
             async with self._talk_lock:  # one Alfred, one conversation at a time
-                return await self.alfred.converse(
-                    message, project_id or self.default_project,
-                    attachments=attachments, via=via,
-                )
+                token = None
+                if on_sentence is not None:
+                    token = REPLY_SINK.set(_SentenceSink(on_sentence, asyncio.current_task()))
+                try:
+                    return await self.alfred.converse(
+                        message, project_id or self.default_project,
+                        attachments=attachments, via=via,
+                    )
+                finally:
+                    if token is not None:
+                        REPLY_SINK.reset(token)
 
         future = asyncio.run_coroutine_threadsafe(_serialized(), self.loop)
         reply = future.result(timeout=CHAT_TIMEOUT_S)
@@ -444,7 +457,7 @@ class Bridge:
         with self._voice_status_lock:
             if (self._voice_status_cache is not None
                     and now - self._voice_status_at < 30):
-                return dict(self._voice_status_cache)
+                return self._with_voiceprint(dict(self._voice_status_cache))
             advertised = self.speech_available()
             self._voice_status_cache = {
                 "stt": (
@@ -453,13 +466,55 @@ class Bridge:
                 ),
                 "tts": (
                     "speech.synthesize" in advertised
-                    or shutil.which("piper") is not None
+                    or piper_command() is not None
+                    or kokoro_ready()
                 ),
                 "stt_hint": STT_HINT,
                 "tts_hint": TTS_HINT,
             }
             self._voice_status_at = now
-            return dict(self._voice_status_cache)
+            return self._with_voiceprint(dict(self._voice_status_cache))
+
+    def _with_voiceprint(self, status: dict) -> dict:
+        """How far he has got learning the owner's voice (always fresh)."""
+        try:
+            status["voiceprint"] = self.alfred.voiceprint.status()
+        except Exception:
+            pass
+        return status
+
+    def hear_voice(self, audio: bytes, fmt: str, purpose: str, text: str) -> dict | None:
+        """Who spoke this clip, the owner or someone else, and (hands-free)
+        whether he was plainly talking to someone else. None when voice
+        recognition isn't installed. Never a permission."""
+        import re as _re
+        from alfred.core import voiceprint as vp
+        if not vp.available() or purpose not in ("message", "handsfree", "interrupt"):
+            return None
+        try:
+            verdict = self.alfred.voiceprint.hear(vp.decode(audio, fmt), purpose)
+        except Exception as exc:
+            log.warning("couldn't judge the voice: %s", exc)
+            return None
+        verdict["ready"] = self.alfred.voiceprint.status()["ready"]
+        if (purpose == "handsfree" and verdict["speaker"] == "owner"
+                and not _re.search(r"\balfred\b", text or "", _re.I)
+                and self.alfred.voiceprint.someone_else_lately()):
+            # He and someone else have been talking; this wasn't to Alfred.
+            verdict["to_someone_else"] = True
+        return verdict
+
+    def know_my_own_voice(self) -> None:
+        """Hear his own voice once, so his echo from the speakers is known."""
+        from alfred.core import voiceprint as vp
+        if not vp.available():
+            return
+        try:
+            from alfred.voice import synth_wav
+            wav = synth_wav("Good evening, sir. I've had a look at the bracket, and I'd not print it just yet.")
+            self.alfred.voiceprint.know_my_own_voice(vp.decode(wav, "wav"))
+        except Exception as exc:
+            log.warning("couldn't learn my own voice: %s", exc)
 
     def transcribe(self, audio: bytes, fmt: str) -> str:
         """Household first: if any node offers speech.transcribe (the Pi,
@@ -1231,8 +1286,21 @@ def make_handler(bridge: Bridge):
                         fmt = "mp4"
                     else:
                         fmt = "webm"
-                    text = bridge.transcribe(self.rfile.read(length), fmt)
-                    self._json(200, {"text": text})
+                    audio = self.rfile.read(length)
+                    text = bridge.transcribe(audio, fmt)
+                    body = {"text": text}
+                    purpose = (self.headers.get("X-Alfred-Voice") or "message").lower()
+                    # Knowing who spoke is extra: it never stops the words
+                    # getting through.
+                    hear = getattr(bridge, "hear_voice", None)
+                    try:
+                        heard = hear(audio, fmt, purpose, text) if hear else None
+                    except Exception as exc:
+                        log.warning("couldn't judge the voice: %s", exc)
+                        heard = None
+                    if heard:
+                        body["speaker"] = heard
+                    self._json(200, body)
                 except ImportError:
                     self._json(503, {"error": "no ears anywhere in the household",
                         "hint": STT_HINT})
@@ -1364,25 +1432,82 @@ def make_handler(bridge: Bridge):
                     except ValueError:
                         pass  # only inbox files may be attached
                 via = "voice" if payload.get("via") == "voice" else "text"
+                if payload.get("stream"):
+                    self._chat_streamed(message, payload.get("project_id"),
+                                        attachments or None, via)
+                    return
                 reply = bridge.chat(message, payload.get("project_id"),
                                     attachments or None, via=via)
-                evidence = bridge.take_camera_evidence()
-                if via == "voice":
-                    reply, spoken = split_spoken(reply)
-                else:
-                    spoken = speakable(reply)
-                body = {"reply": reply, "spoken": spoken}
-                if evidence:
-                    body["evidence"] = evidence
-                self._json(200, body)
+                self._json(200, self._chat_body(reply, via))
             except Exception as exc:
                 log.exception("chat failed")
                 self._json(500, {"error": str(exc)})
+
+        def _chat_body(self, reply: str, via: str) -> dict:
+            evidence = bridge.take_camera_evidence()
+            if via == "voice":
+                reply, spoken = split_spoken(reply)
+            else:
+                spoken = speakable(reply)
+            body = {"reply": reply, "spoken": spoken}
+            if evidence:
+                body["evidence"] = evidence
+            return body
+
+        def _chat_streamed(self, message, project_id, attachments, via) -> None:
+            """One JSON object per line: {"sentence": ...} as each is written,
+            then {"done": true, "reply": ..., "spoken": ...}. If the page goes
+            away (he was talked over), he stops writing there."""
+            lines: queue.Queue = queue.Queue()
+            gone = threading.Event()
+
+            def on_sentence(text: str) -> bool:
+                if gone.is_set():
+                    return False
+                lines.put({"sentence": text})
+                return True
+
+            def run() -> None:
+                try:
+                    reply = bridge.chat(message, project_id, attachments,
+                                        via=via, on_sentence=on_sentence)
+                    lines.put(dict(self._chat_body(reply, via), done=True))
+                except Exception as exc:
+                    log.exception("chat failed")
+                    lines.put({"error": str(exc), "done": True})
+
+            threading.Thread(target=run, daemon=True, name="chat-stream").start()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while True:
+                item = lines.get()
+                try:
+                    self.wfile.write((json.dumps(item) + "\n").encode())
+                    self.wfile.flush()
+                except OSError:
+                    gone.set()      # talked over: stop him, let the turn finish
+                    return
+                if item.get("done"):
+                    return
 
         def log_message(self, fmt: str, *args) -> None:
             log.debug("http: " + fmt, *args)
 
     return Handler
+
+
+class _SentenceSink:
+    """Where one streamed reply's sentences go; `owner` is the conversation
+    task, so work it starts in the background never streams into it."""
+
+    def __init__(self, emit, owner):
+        self.emit = emit
+        self.owner = owner
+
+    def __call__(self, text: str):
+        return self.emit(text)
 
 
 async def main(
@@ -1396,6 +1521,12 @@ async def main(
     )
 
     cfg = load(args.config)
+    set_speaking_voice(cfg.get("voice"))
+    if kokoro_ready():
+        # Load the voice now, so his first spoken sentence doesn't wait for it.
+        from alfred.voice import synth_wav
+        threading.Thread(target=synth_wav, args=("Ready.",), daemon=True,
+                         name="voice-warm").start()
     checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
     log.info("%s", doctor.report(checks))
     for failure in doctor.blocking(checks):
@@ -1408,7 +1539,14 @@ async def main(
         raise SystemExit(1)
 
     alfred = Alfred(bus, cfg)
+    # Words you approved from his nightly review, for his ears from now on.
+    alfred.self_review.on_words = set_hearing_words
+    set_hearing_words(alfred.self_review.words())
     bridge = Bridge(alfred, asyncio.get_running_loop())
+    # His own voice, heard once, so his echo from the speakers never counts
+    # as the owner talking over him. Silent: nothing is played.
+    threading.Thread(target=bridge.know_my_own_voice, daemon=True,
+                     name="own-voice").start()
     bridge.join_url = join_url
     bridge.join_token = load_token(cfg)
     bridge.bus_open = hosting.bus_open
@@ -1435,6 +1573,9 @@ async def main(
         asyncio.create_task(alfred.supervise()),
         asyncio.create_task(alfred.sight.run()),
         asyncio.create_task(alfred.companion_loop()),
+        asyncio.create_task(alfred.initiative_loop()),
+        asyncio.create_task(alfred.keep_warm_loop()),
+        asyncio.create_task(alfred.self_review_loop()),
     ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))

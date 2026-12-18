@@ -50,7 +50,7 @@ PROTECTED_PACKAGES = {
     "systemd", "sudo", "openssh-server", "network-manager",
     "python3", "linux-image-generic", "grub-efi-amd64", "grub-pc",
 }
-PROTECTED_PATHS = (".ssh", ".alfred/state.db", ".gnupg")
+PROTECTED_PATHS = (".ssh", ".alfred/state.db", ".alfred/bus_token", ".gnupg")
 
 
 def _deny_reason(action: str, args: dict) -> str | None:

@@ -34,12 +34,64 @@ files, decisions, completed work, problems and next steps. Add a next step with
 “next step: …”; Alfred records verified outcomes and keeps unfinished work
 across restarts.
 
+## Alfred's own initiative
+
+Say "keep an eye on the Omnitrix" and Alfred follows that project's folder.
+When a file there changes, a job you approved finishes, or you say something
+about the project, he decides for himself whether it's worth doing anything.
+Usually it isn't. When it is, he might mention it, pull two revisions up side
+by side, make a separate study copy in the project's `studies` folder (your
+file is never changed), or ask you the one question that matters. Remarks
+follow the quiet/normal/company setting and are tagged "on his own".
+
+- "stop" stops anything of his that's still waiting. Each job waits 20 s
+  before it starts, so there's time to say it.
+- "leave the Omnitrix alone": no studies, no side-by-sides, nothing touched.
+  "You can work on the Omnitrix again" lifts it.
+- "why'd you do that?": what happened, what mattered, what he did, what he
+  was unsure of, and where the result is.
+
+He never gives himself permission. Anything he reads grants nothing.
+Contacting people is a mock for now: it saves an unsent draft, and nobody
+is reached. `python initiative_scenarios.py --config <your settings>` checks
+his judgment with fictional projects and people against the real model.
+
 ## Talking to Alfred
 
 Use the talk button on his page to speak; typed and spoken turns share one
 conversation. For local voice support, install `faster-whisper` and `piper-tts`
 with `pip install faster-whisper piper-tts`. Speech recognition and synthesis
 stay on this machine.
+
+He speaks each sentence as he writes it. With `kokoro-onnx` and its model
+files in `~/.alfred/voices/kokoro`, his voice is Kokoro's George (`[voice]
+kokoro_voice` picks another); Piper otherwise.
+
+While he speaks, the microphone listens: talk over him and he pauses. "Never
+mind", "stop" or "that's enough" drop it; anything else he answers instead;
+his own voice coming back from the speakers doesn't count. "Talk over him:
+on/off" on his page.
+
+**Knowing your voice.** With `sherpa-onnx` and WeSpeaker's CAM++ model in
+`~/.alfred/voices/voiceprint`, he learns your voice from the voice messages
+you send, about a dozen, and keeps improving. Then only your voice can talk
+over him, and hands-free he won't take someone else's voice as yours, or
+answer you while you're plainly talking with someone else, unless you say
+"Alfred". "Do you know my voice?" says how far he's got; "forget my voice"
+sets the samples aside. A voice is never a permission. It stays on this
+machine.
+
+**Looking back over the day.** Once a day (from 3 a.m., or whenever he's
+been quiet a quarter of an hour on a new day) he reads back what happened:
+times you cut him off or corrected him, changes you declined, guesses he
+made about you. He proposes up to three fixes, each an approval card: a word
+to listen for, a guess to forget, or a one-line note to himself about how he
+talks. Nothing changes until you approve it, and the reason on each card is
+counted from the day, not his impression of it. He can't propose anything
+about his permissions, approvals, hands, folders or code, and he can't write
+his own code or `~/.alfred` even inside a folder you approved. "Review your
+day" starts one now; "what notes have you made?" lists them; "forget your
+notes" drops them.
 
 ## Shared memories and watching together
 

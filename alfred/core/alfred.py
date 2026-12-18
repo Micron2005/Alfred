@@ -14,6 +14,7 @@ Alfred would only ever discover a finished job because you happened to ask.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import base64
 import json
 import logging
@@ -35,13 +36,17 @@ from alfred.contracts import (
 from alfred.core import enrollment, planner, scheduler
 from alfred.core.cat import CatDesk
 from alfred.core.companion import Companion
+from alfred.core.initiative import Initiative
+from alfred.core.voiceprint import Voiceprint
+from alfred.core import self_review as review
+from alfred.core.self_review import SelfReview
 from alfred.core.hands import Hands
 from alfred.core.memory import Memory
 from alfred.core.presence import Presence
 from alfred.core.sight import Sight
 from alfred.core.state import State
 from alfred.probe import node_id as local_node_id
-from alfred.speech_text import split_spoken
+from alfred.speech_text import SentenceFeed, split_spoken
 from alfred.worker.handlers import registered_capabilities
 from alfred.worker.handlers.screen import VISION_SYSTEM
 
@@ -60,6 +65,33 @@ _WATCH_TOGETHER = re.compile(
 )
 _TOLD_WATCH = re.compile(
     r"(?:we|i)\s+(?:just\s+)?watched\s+(.+)", re.IGNORECASE)
+# Words that ask for something done, or name something he can act on. A
+# message with none of these is conversation and skips the planner.
+_WORK_CUE_RE = re.compile(
+    r"(?:https?://|www\.|[\\/][\w.-]+[\\/]|\b\w+\.(?:py|js|ts|html|css|json|toml|md|txt|"
+    r"csv|xlsx?|docx?|pdf|pptx?|stl|step|stp|scad|f3d|ino|cpp|c|h|png|jpe?g|mp[34]|wav)\b)"
+    r"|\b(?:can|could|would|will)\s+you\b|\bplease\b|\b(?:i\s+(?:need|want)|i'd\s+like)\s+(?:you|to)\b"
+    r"|\b(?:open|close|launch|start|stop|pause|resume|play|put\s+on|skip|watch|listen|"
+    r"find|search|look\s+(?:up|for|at|into|through)|google|research|check|inspect|scan|read|"
+    r"write|draft|make|build|create|design|generate|model|code|program|script|test|run|fix|debug|"
+    r"change|edit|update|rename|move|copy|delete|remove|save|export|import|print|measure|"
+    r"calculate|compute|convert|summari[sz]e|translate|compare|send|email|mail|text|message|"
+    r"call|schedule|remind|set|turn|switch|type|click|scroll|download|upload|install|show|"
+    r"tell\s+me\s+(?:about|what|how|when|where|who|which)|what's\s+on|"
+    r"take\s+a\s+(?:screenshot|photo|picture|look))(?:s|es|e?d|ing)?\b"
+    r"|\b(?:file|folder|document|doc|docs|email|inbox|video|youtube|song|music|playlist|"
+    r"website|site|page|link|screen|window|app|browser|notepad|cad|part|sketch|drawing|"
+    r"sensor|temperature|mqtt|esp32|arduino|pi|printer|repo|branch|commit|pdf|spreadsheet|"
+    r"slides|weather|forecast|news|price|calendar|meeting|reminder|timer|alarm|log)s?\b"
+    # Answers to what he just offered or asked: "yes", "do it", "shorter".
+    r"|^(?:yes|yeah|yep|yup|sure|ok|okay|alright|go\s+ahead|go\s+on|do\s+it|do\s+that|"
+    r"again|shorter|longer|simpler|another|more|less|redo|retry|try\s+again|instead|"
+    r"the\s+(?:first|second|third|other|last|next)(?:\s+one)?|that\s+one|this\s+one)\b"
+    r"|\bdo\s+(?:it|that|this|the|both|all)\b"
+    r"|\bwhat\s+(?:should|could|can|do)\s+(?:i|we)\s+do\b|\bnext\s+steps?\b"
+)
+
+
 _RESEARCH_RE = re.compile(
     r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
@@ -134,6 +166,20 @@ _AGAIN = re.compile(
 # Capabilities that change the owner's machine or touch his screen: parked
 # for approval, never dispatched on Alfred's say-so.
 GATED = frozenset({"os.apply", "ui.act", "files.change"})
+
+
+def needs_owner(task: Task, cfg: dict | None = None) -> bool:
+    """Whether this task waits for the owner's Approve. Always for the
+    GATED capabilities; for code.test, unless it's the default test of code
+    he has just written in his own scratch folder."""
+    if task.capability in GATED:
+        return True
+    if task.capability == "code.test":
+        from alfred.worker.handlers.code import needs_owner_ok
+
+        artifact_dir = ((cfg or {}).get("core") or {}).get("artifact_dir")
+        return needs_owner_ok(task.inputs, artifact_dir) is not None
+    return False
 VOICE_STYLE = ("He said this out loud, and your reply will be spoken to him by a voice. "
                "Talk the way you would face to face: natural spoken sentences, usually "
                "one to three. No lists, headings, code, links, file paths or symbols; "
@@ -158,6 +204,9 @@ def describe_gated(task: Task) -> str:
     if task.capability == "files.change":
         from alfred.worker.handlers.files import describe_action
         return describe_action(action, task.inputs)
+    if task.capability == "code.test":
+        from alfred.worker.handlers.code import describe_test
+        return describe_test(task.inputs)
     if task.capability == "ui.act":
         from alfred.worker.handlers.hands import describe_action
     else:
@@ -215,6 +264,67 @@ def _draft_recipient(message: str) -> str:
     return to_match.group(1) if to_match else ""
 
 
+_NUMBER = r"-?\d+(?:\.\d+)?"
+_OPERATORS = {
+    "+": "+", "plus": "+", "-": "-", "minus": "-",
+    "*": "*", "x": "*", "×": "*", "times": "*", "multiplied by": "*",
+    "/": "/", "÷": "/", "divided by": "/", "over": "/",
+}
+_SUM_RE = re.compile(
+    r"^(?:alfred[,\s]+)?(?:what(?:'s|\s+is)|how\s+much\s+is|calculate|work\s+out)?\s*"
+    rf"({_NUMBER})\s*(multiplied by|divided by|plus|minus|times|over|[-+*x×/÷])\s*({_NUMBER})"
+    r"\s*[?.!]*$",
+    re.IGNORECASE,
+)
+
+
+# While a reply streams to the owner's page, this holds where each sentence
+# goes (set by the server for that one conversation turn; .owner is the task
+# it belongs to, so background work that inherits it never streams).
+REPLY_SINK: contextvars.ContextVar = contextvars.ContextVar("reply_sink", default=None)
+# Kept on a reply he was talked over in, so the next turn knows he was cut off.
+INTERRUPTED_MARK = "[you cut me off here]"
+
+
+def unquote_reply(reply: str) -> str:
+    """The model sometimes wraps its whole answer in quote marks, as if
+    writing a line of dialogue; the panel showed them and the voice read
+    them. Remove one pair that wraps the whole reply and nothing else."""
+    text = (reply or "").strip()
+    for left, right in (('"', '"'), ("“", "”")):
+        inner = text[1:-1]
+        if (len(text) > 2 and text.startswith(left) and text.endswith(right)
+                and left not in inner and right not in inner):
+            return inner.strip()
+    return text
+
+
+def simple_arithmetic(message: str) -> str | None:
+    """A finding for "what's 12 times 7?": two numbers and one operator,
+    worked out exactly here. Anything more involved goes to the planner."""
+    match = _SUM_RE.match(message.strip())
+    if not match:
+        return None
+    from decimal import Decimal, DivisionByZero, InvalidOperation
+
+    left, word, right = match.groups()
+    op = _OPERATORS[word.casefold()]
+    a, b = Decimal(left), Decimal(right)
+    try:
+        value = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else None}[op]
+    except (DivisionByZero, InvalidOperation):
+        value = None
+    if value is None:
+        return None
+    if value == value.to_integral_value():
+        shown = str(value.quantize(Decimal(1)))
+    else:
+        shown = format(value.normalize(), "f")
+    symbol = {"+": "+", "-": "−", "*": "×", "/": "÷"}[op]
+    return (f"[sum] OK (worked out exactly just now): "
+            f"{left} {symbol} {right} = {shown}")
+
+
 class Alfred:
     def __init__(self, bus: Bus, cfg: dict) -> None:
         self.bus = bus
@@ -253,6 +363,10 @@ class Alfred:
         self.presence = Presence(cfg, self.state)
         self._camera_evidence: dict | None = None
         self.hands = Hands(self.local_worker_id)
+        self.initiative = Initiative(
+            self.state, cfg, offer=self.companion.offer)
+        self.voiceprint = Voiceprint(self.state)
+        self.self_review = SelfReview(self.state, cfg)
 
     def _approved_folders(self) -> list[str]:
         try:
@@ -285,7 +399,7 @@ class Alfred:
             if task.capability == "files.change"
             else bool(task.inputs.get("_approved"))
         )
-        if task.capability in GATED and not approved:
+        if needs_owner(task, self.cfg) and not approved:
             if task.capability == "files.change":
                 from alfred.worker.handlers.files import _resolve_inside
 
@@ -868,15 +982,43 @@ class Alfred:
     })
 
     def _might_need_work(self, message: str) -> bool:
+        """Only a message that asks for something done goes to the planner.
+        Asking the model "is this a job?" cost about 40 s on the Zenbook's
+        processor for "how are you doing today?"; plain conversation goes
+        straight to his reply. A word for an action, a thing he can act on
+        (a file, a video, a window, a machine) or a polite request is enough
+        to send it on, so a real request is rarely mistaken for chat."""
+        said = message.casefold().strip()
+        if said.rstrip(".!?") in self._CHAT_ONLY:
+            return self._named_machine(message) is not None
         return (
             self._named_machine(message) is not None
-            or message.casefold().strip().rstrip(".!?") not in self._CHAT_ONLY
+            or _WORK_CUE_RE.search(said) is not None
         )
 
-    def _recent_conversation(self, project_id: str | None) -> str:
+    # A pause this long ends a conversation: coming back the next day and
+    # saying "hello" starts a new one instead of rereading yesterday's. Without
+    # it, an old topic (YouTube, 1.5 days old) opened every greeting, and each
+    # reply about it kept it among the last six turns, so it never faded.
+    CONVERSATION_GAP_S = 2 * 60 * 60
+    SMALL_TALK_TURNS = 2
+
+    def _recent_conversation(self, project_id: str | None, *,
+                             small_talk: bool = False) -> str:
+        turns = self.state.recent_turns_at(project_id, limit=6)
+        kept: list[tuple[str, str]] = []
+        newer = time.time()
+        for role, text, at, _via in reversed(turns):
+            if newer - float(at or 0) > self.CONVERSATION_GAP_S:
+                break
+            kept.append((role, text))
+            newer = float(at or 0)
+        kept.reverse()
+        if small_talk:
+            kept = kept[-self.SMALL_TALK_TURNS:]
         return "\n".join(
             f"{role}: {text if len(text) <= 400 else text[:250] + ' … ' + text[-147:]}"
-            for role, text in self.state.recent_turns(project_id, limit=6)
+            for role, text in kept
         )
 
     async def _asleep_reply(
@@ -1035,10 +1177,11 @@ class Alfred:
     def _conversation_briefing(
         self, project_id: str | None, base: str | None = None, *,
         message: str = "", include_pending: bool = True,
-        for_planner: bool = False,
+        for_planner: bool = False, small_talk: bool = False,
     ) -> tuple[str, list[dict]]:
         briefing = base if base is not None else (
-            self.state.briefing(project_id) if project_id else "")
+            self.state.briefing(project_id, recent_work=not small_talk)
+            if project_id else "")
         memory_briefing = (
             self.memory.procedures_briefing(message, project_id)
             if for_planner else self.memory.briefing(message, project_id)
@@ -1051,10 +1194,14 @@ class Alfred:
                 self.memory.followups_briefing(),
             )
         )
+        # What stays the same from one message to the next goes first, so
+        # Ollama can reuse its reading of it; what depends on this message
+        # (memory recalled for it) and what changes by the second (the
+        # screen's "last frame is from 3s ago") goes last.
         for part in (
-            self._owner_briefing(), memory_briefing, *talk_briefings,
-            self.sight.briefing(),
-            self.presence.briefing(), self.hands.briefing(),
+            self._owner_briefing(), self.self_review.briefing(), *talk_briefings,
+            self.hands.briefing(), self.presence.briefing(),
+            memory_briefing, self.sight.briefing(),
         ):
             if part:
                 briefing = (briefing + "\n\n" + part) if briefing else part
@@ -1089,6 +1236,12 @@ class Alfred:
             if cat_reply is not None:
                 self._remember(message, cat_reply, [], project_id, via=via)
                 return cat_reply
+            initiative_reply = (self._voiceprint_command(message)
+                                or self._review_command(message)
+                                or self._initiative_command(message, project_id))
+            if initiative_reply is not None:
+                self._remember(message, initiative_reply, [], project_id, via=via)
+                return initiative_reply
             companion_reply = self.companion.command(message)
             if companion_reply is not None:
                 self._remember(message, companion_reply, [], project_id, via=via)
@@ -1262,9 +1415,19 @@ class Alfred:
             remember_reply(reply)
             return reply
 
-        recent = self._recent_conversation(project_id)
+        sum_finding = None if attachments else simple_arithmetic(message)
+        small_talk = not attachments and (
+            sum_finding is not None or not self._might_need_work(message))
+        recent = self._recent_conversation(project_id, small_talk=small_talk)
+        if not small_talk and self.initiative.following(project_id):
+            # Something said about a project he follows: weighed later, in
+            # the background, once the conversation pauses. Never in the way
+            # of this reply.
+            self.initiative.trigger(
+                "conversation", f'He said: "{message[:600]}"',
+                project_id=project_id, key=f"conversation:{uuid.uuid4().hex}")
         briefing, pending = self._conversation_briefing(
-            project_id, message=message)
+            project_id, message=message, small_talk=small_talk)
 
         offline: dict[str, str] = {}
         machine_adverts: list[WorkerAdvert] = []
@@ -1283,6 +1446,13 @@ class Alfred:
             # own screen never goes through the planner or a worker.
             reply = await self._speak_via(
                 message, briefing, recent, [await self._fresh_look(message)], via)
+            remember_reply(reply)
+            return reply
+        elif sum_finding is not None:
+            # "What's 12 times 7?" needs no planner, worker or file: the
+            # planner alone took 36 s on the Zenbook's processor.
+            reply = await self._speak_via(
+                message, briefing, recent, [sum_finding], via)
             remember_reply(reply)
             return reply
         elif self._might_need_work(message):
@@ -1937,7 +2107,7 @@ class Alfred:
                     r"pending change #(\d+)", result.summary or "")
                 if pending:
                     change = pending.group(1)
-                elif task.capability in GATED:
+                elif needs_owner(task, self.cfg):
                     actions = [
                         action for action in self.state.pending_actions()
                         if action["project_id"] == pid
@@ -1955,7 +2125,7 @@ class Alfred:
                         f"pending_step:{change}",
                         json.dumps({
                             "step": next_steps[0]["id"],
-                            "only": task.capability in GATED and all(
+                            "only": needs_owner(task, self.cfg) and all(
                                 other_label in {"verified", "done, unverified"}
                                 for other_task, _, other_label in records
                                 if other_task.id != task.id
@@ -2220,7 +2390,20 @@ class Alfred:
             )
         if via == "voice":
             prompt += "\n\n" + VOICE_STYLE
-        return await llm.complete(prompt, self.cfg, system=self.persona, timeout=600)
+        sink = REPLY_SINK.get()
+        if sink is None or getattr(sink, "owner", None) is not asyncio.current_task():
+            return unquote_reply(await llm.complete(
+                prompt, self.cfg, system=self.persona, timeout=600))
+        # Someone is listening as he speaks: hand each sentence over as it is
+        # written. If the owner talks over him, the model is stopped there and
+        # the reply is remembered as cut off.
+        feed = SentenceFeed(sink)
+        text, finished = await llm.stream(
+            prompt, self.cfg, feed.feed, system=self.persona, timeout=600)
+        if finished:
+            feed.close()
+            return unquote_reply(text)
+        return unquote_reply(text).rstrip() + " " + INTERRUPTED_MARK
 
     def _remember(self, message: str, reply: str, delivered: list[dict],
                   project_id: str | None, via: str = "text") -> None:
@@ -2235,9 +2418,26 @@ class Alfred:
         if self.state.count_turns("User") % 20 == 0:
             self._learn_style_in_background()
 
+    # Noting facts from a message took about 19 s on the Zenbook's processor;
+    # started right after the reply, a quick next message waited behind it.
+    LEARN_AFTER_QUIET_S = 15
+
+    async def _wait_for_a_pause(self) -> None:
+        """Until he isn't talking and the owner has been quiet a moment, so
+        background model work never sits in front of a reply."""
+        while True:
+            last = self.state.db.execute(
+                "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+            ).fetchone()
+            quiet = time.time() - float((last["at"] if last else 0) or 0)
+            if not self._talking and quiet >= self.LEARN_AFTER_QUIET_S:
+                return
+            await asyncio.sleep(1)
+
     def _learn_in_background(self, message: str) -> None:
         async def _run():
             try:
+                await self._wait_for_a_pause()
                 await self._learn_from(message)
             except Exception:
                 pass  # a missed fact is fine; never disturb the reply
@@ -2475,6 +2675,13 @@ class Alfred:
         if row is None:
             return f"pending change #{action_id} is not awaiting approval"
         task = Task.from_json(row["task_json"])
+        if task.capability == review.CAPABILITY:
+            # One of his own suggestions from looking back over the day. It
+            # never goes to a worker: the review applies it from a fixed list
+            # of kinds, and nothing else.
+            ok, outcome = self.self_review.apply(task.inputs)
+            self.state.settle_action(action_id, ok, outcome)
+            return outcome
         task.inputs["_approved"] = True           # the mark this path and a grant set
         # The owner's approval is taken atomically once, which is the very
         # guarantee the key exists to provide.
@@ -2610,6 +2817,213 @@ class Alfred:
                 log.exception("supervisor tick failed")
             await asyncio.sleep(tick)
 
+    WARM_EVERY_S = 240
+
+    def _reply_opening(self) -> str:
+        """The start of the prompt his next conversational reply will have:
+        the briefing and recent conversation, up to the owner's words. Read
+        ahead of time, the first "hello" after a pause pays only for itself.
+        Must match how _speak lays the prompt out."""
+        last = self.state.db.execute(
+            "SELECT project_id FROM conversation WHERE role='User' "
+            "ORDER BY at DESC, id DESC LIMIT 1").fetchone()
+        project_id = self.active_project or (last["project_id"] if last else None)
+        briefing, _ = self._conversation_briefing(
+            project_id, message="hello", small_talk=True)
+        recent = self._recent_conversation(project_id, small_talk=True)
+        return f"{briefing}\n\nRecent conversation:\n{recent}\n\nUser: "
+
+    async def keep_warm_loop(self) -> None:
+        """Keep his model loaded and his persona in Ollama's prompt cache, so
+        a "hello" after a quiet spell reads only the new part of the prompt
+        instead of the whole persona again. Runs at startup, then only while
+        nobody is talking, so it never delays a reply."""
+        first = True
+        while True:
+            try:
+                last = self.state.db.execute(
+                    "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+                ).fetchone()
+                idle = time.time() - float((last["at"] if last else 0) or 0)
+                if first or (not self._talking and idle >= 60):
+                    took = await llm.warm(self.cfg, self.persona,
+                                          prompt=self._reply_opening())
+                    if first or took > 5:
+                        log.info("model warm (persona and briefing cached) in %.1fs", took)
+                    first = False
+            except Exception as exc:
+                log.warning("couldn't warm the model: %s", exc)
+            await asyncio.sleep(self.WARM_EVERY_S)
+
+    INITIATIVE_IDLE_S = 20      # the conversation has paused this long
+    INITIATIVE_SCAN_S = 60
+
+    async def initiative_loop(self, tick: float = 5.0) -> None:
+        """Noticing (a folder listing), deliberating and running his own jobs.
+        Deliberation waits until nobody is mid-conversation, so it never
+        holds up a reply; the jobs never call the model at all."""
+        last_scan = 0.0
+        while True:
+            try:
+                now = time.time()
+                if now - last_scan >= self.INITIATIVE_SCAN_S:
+                    last_scan = now
+                    self.initiative.scan()
+                self.initiative.run_due_jobs()
+                self.initiative.retry_held()
+                last = self.state.db.execute(
+                    "SELECT MAX(at) AS at FROM conversation WHERE role='User'"
+                ).fetchone()
+                quiet_for = now - float((last["at"] if last else 0) or 0)
+                if not self._talking and quiet_for >= self.INITIATIVE_IDLE_S:
+                    await self.initiative.deliberate_pending(limit=1)
+            except Exception:
+                log.exception("initiative loop failed")
+            await asyncio.sleep(tick)
+
+    _STOP_RE = re.compile(
+        r"(?:stop|stop that|stop it|cancel that|cancel it|never mind|don'?t do that)",
+        re.IGNORECASE)
+    _WHY_RE = re.compile(
+        r"(?:why(?:'d| did) you (?:do|say|make|pull up) (?:that|this|it)"
+        r"|what made you (?:do|say) (?:that|this|it)|why that)",
+        re.IGNORECASE)
+    _LEAVE_RE = re.compile(
+        r"(?:leave|don'?t touch|hands off|stay out of)\s+(?:the\s+)?(.+?)"
+        r"(?:\s+(?:project|alone))*", re.IGNORECASE)
+    _MAY_TOUCH_RE = re.compile(
+        r"you can (?:work on|touch)\s+(?:the\s+)?(.+?)(?:\s+project)?\s+again",
+        re.IGNORECASE)
+    _FOLLOW_RE = re.compile(
+        r"(?:keep an eye on|follow)\s+(?:the\s+)?(.+?)(?:\s+project)?",
+        re.IGNORECASE)
+    _UNFOLLOW_RE = re.compile(
+        r"stop following\s+(?:the\s+)?(.+?)(?:\s+project)?", re.IGNORECASE)
+
+    _FORGET_VOICE_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+)?(?:forget|delete|erase|stop\s+learning)\s+my\s+voice\b", re.I)
+    _KNOW_VOICE_RE = re.compile(
+        r"\b(?:do|how\s+well\s+do|can)\s+you\s+(?:know|recogni[sz]e|tell)\s+my\s+voice\b", re.I)
+
+    _REVIEW_NOW_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+|can you\s+|could you\s+)?"
+        r"(?:review|look back (?:over|on|at))\s+(?:your|the|to)?\s*(?:day|today|yesterday)\b", re.I)
+    _NOTES_RE = re.compile(
+        r"\bwhat\s+(?:notes|lessons)\s+have\s+you\s+(?:made|kept|learned)\b"
+        r"|\bwhat\s+have\s+you\s+learned\s+about\s+yourself\b", re.I)
+    _FORGET_NOTES_RE = re.compile(
+        r"^\s*(?:alfred[,:]?\s*)?(?:please\s+)?(?:forget|drop|clear)\s+(?:all\s+)?"
+        r"your\s+(?:notes|lessons)\b", re.I)
+
+    def _review_command(self, message: str) -> str | None:
+        if self._FORGET_NOTES_RE.search(message):
+            count = self.self_review.forget_lessons()
+            return (f"Done. I've dropped the {count} notes I'd kept for myself."
+                    if count else "I wasn't keeping any notes for myself.")
+        if self._NOTES_RE.search(message):
+            lessons = self.self_review.lessons()
+            if not lessons:
+                return "None yet. When I look back over a day, anything I'd change comes to you for your OK first."
+            return "The notes I keep, each one with your OK:\n" + "\n".join(f"- {x}" for x in lessons)
+        if self._REVIEW_NOW_RE.search(message):
+            if self.self_review.running:
+                return "I'm already looking back over the day; my suggestions will come to you as cards."
+            self._review_in_background()
+            return ("Very good. I'll look back over the day once we've stopped talking; anything I'd "
+                    "change comes to you as a card, and nothing changes without your OK.")
+        return None
+
+    def _review_in_background(self) -> None:
+        async def _run():
+            try:
+                await self._wait_for_a_pause()
+                await self.self_review.review()
+            except Exception:
+                log.exception("self-review failed")
+        task = asyncio.ensure_future(_run())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    REVIEW_CHECK_S = 300
+
+    async def self_review_loop(self) -> None:
+        """Once a day, while nobody is talking, he looks back over the day
+        and leaves his suggestions for your OK. Silent: nothing is said."""
+        while True:
+            try:
+                if not self._talking and self.self_review.due():
+                    await self.self_review.review()
+            except Exception:
+                log.exception("self-review loop failed")
+            await asyncio.sleep(self.REVIEW_CHECK_S)
+
+    def _voiceprint_command(self, message: str) -> str | None:
+        if self._FORGET_VOICE_RE.search(message):
+            count = self.voiceprint.forget()
+            return (f"Done. I've set aside the {count} samples of your voice and won't use them; "
+                    "I'll start learning it again from scratch the next time you talk to me.")
+        if self._KNOW_VOICE_RE.search(message):
+            status = self.voiceprint.status()
+            if not status["available"]:
+                return "I can't learn voices on this machine yet: the voiceprint model isn't installed."
+            if status["ready"]:
+                return (f"Yes. I know it from {status['samples']} of your voice messages, and I keep "
+                        "learning. Only you can talk over me; someone else's voice, or my own from the "
+                        "speakers, doesn't stop me.")
+            return (f"Not yet: I've learned from {status['samples']} of the {status['needed']} voice "
+                    "messages I need. Until then, anyone's voice can talk over me.")
+        return None
+
+    def _initiative_command(self, message: str, project_id: str | None) -> str | None:
+        """The owner's controls over Alfred's own initiative. Plain code: a
+        stop, a hands-off or a "why" never waits on the model."""
+        text = re.sub(r"^\s*alfred\s*,?\s*", "", message.strip(), flags=re.IGNORECASE)
+        text = text.strip().rstrip(".!?").strip()
+        if self._WHY_RE.fullmatch(text):
+            return self.initiative.explain()
+        if self._STOP_RE.fullmatch(text):
+            stopped = self.initiative.stop()
+            if not stopped:
+                return None
+            return (f"Stopped. {'That' if stopped == 1 else 'Those'} won't run, "
+                    "and I won't start it again on my own.")
+        for pattern, action in (
+            (self._UNFOLLOW_RE, "unfollow"), (self._MAY_TOUCH_RE, "may_touch"),
+            (self._LEAVE_RE, "leave"), (self._FOLLOW_RE, "follow"),
+        ):
+            match = pattern.fullmatch(text)
+            if not match:
+                continue
+            name = match.group(1).strip()
+            if name.casefold() in {"it", "this", "that"}:
+                project = self.state.project(project_id) if project_id else None
+            else:
+                project = self.state.find_project(name)
+            if not project:
+                return None
+            pid, label = project["id"], project["name"]
+            if action == "leave":
+                stopped = self.initiative.leave_alone(pid, said=message)
+                extra = (f" I've stopped {stopped} thing{'s' if stopped != 1 else ''} "
+                         "I had waiting for it.") if stopped else ""
+                return (f"Understood. I won't touch {label}: no studies, no "
+                        f"changes, nothing pulled up. I may still mention "
+                        f"something if it matters.{extra}")
+            if action == "may_touch":
+                self.initiative.may_touch(pid)
+                return f"All right, {label} is open to me again."
+            if action == "unfollow":
+                self.initiative.unfollow(pid)
+                return f"I'll stop following {label}."
+            if not project.get("root"):
+                return (f"{label} has no folder I can look at, so there's "
+                        "nothing for me to follow yet.")
+            self.initiative.follow(pid)
+            return (f"I'll keep an eye on {label}'s folder. When something "
+                    "changes I'll decide whether it's worth your time; "
+                    "usually it won't be.")
+        return None
+
     async def companion_loop(self) -> None:
         while True:
             try:
@@ -2698,6 +3112,11 @@ class Alfred:
                 "task_finished", project_id=row["project_id"],
                 detail=f"{row['capability']} {row['status']}",
             )
+            if self.initiative.following(row["project_id"]):
+                self.initiative.trigger(
+                    "job_finished",
+                    f"{row['capability']} finished: {row['status']}",
+                    project_id=row["project_id"], key=f"job_finished:{row['id']}")
 
         # A machine that shows up should not have to wait for you to think
         # to ask. Noticed here, mentioned on your next turn.

@@ -35,7 +35,7 @@ ollama_url = "http://[::1]:11434"
 vision_model = "llama3.2-vision"   # installed; llava:7b is not (on Windows)
 
 # --- speed tuning for an 8GB card, all local ---
-keep_alive  = "30m"    # hold the model in VRAM between messages ("-1" = forever)
+keep_alive  = "-1"     # keep the model loaded ("30m" lets it unload after 30 idle minutes)
 num_ctx     = 4096     # context window; smaller is faster and ample for chat
 num_predict = 1024     # cap reply length; raise for long technical answers
 

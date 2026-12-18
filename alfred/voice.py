@@ -17,6 +17,7 @@ than one you summon deliberately. Recording stops on trailing silence.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import shutil
 import subprocess
@@ -36,6 +37,45 @@ log = logging.getLogger("alfred.voice")
 SAMPLE_RATE = 16000  # what whisper expects
 FRAME_MS = 30
 DEFAULT_VOICE = "en_GB-alan-medium"
+
+# Whisper's first guess mishears words it rarely meets ("on shape", "pie",
+# "Creoleity"). Weighing five guesses and priming it with the words the
+# owner actually uses fixed every one of those in a test on the Zenbook, at
+# no extra time. Add names here as they come up.
+BEAM_SIZE = 5
+VOCABULARY = (
+    "Alfred, Zenbook, Onshape, FreeCAD, Creality, K1 Max, PETG, Pi, projector, "
+    "workshop, CAD, STL, slicing, bracket, YouTube, Devin, Claude, Vultrix, MicronOS."
+)
+
+
+_EXTRA_WORDS: list[str] = []
+
+
+def set_hearing_words(words) -> None:
+    """Words the owner approved from Alfred's nightly review, on top of the
+    built-in ones."""
+    _EXTRA_WORDS[:] = [str(w) for w in (words or []) if str(w).strip()][-40:]
+
+
+def whisper_options() -> dict:
+    """How Alfred asks Whisper to listen: English, five guesses, his words."""
+    vocabulary = VOCABULARY
+    if _EXTRA_WORDS:
+        vocabulary = VOCABULARY.rstrip(".") + ", " + ", ".join(_EXTRA_WORDS) + "."
+    return {"language": "en", "beam_size": BEAM_SIZE, "vad_filter": True,
+            "initial_prompt": vocabulary}
+
+
+def piper_command() -> list[str] | None:
+    """How to run Piper: its CLI when it is on PATH, otherwise through this
+    Python (a `pip install --user` puts the CLI in a Scripts folder that is
+    often not on PATH on Windows). None when piper-tts is not installed."""
+    if shutil.which("piper"):
+        return ["piper"]
+    if importlib.util.find_spec("piper") is not None:
+        return [sys.executable, "-m", "piper"]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +149,7 @@ class Ears:
 
     def transcribe(self, audio: np.ndarray) -> str:
         model = self._load()
-        segments, _info = model.transcribe(
-            audio, language="en", beam_size=1, vad_filter=True
-        )
+        segments, _info = model.transcribe(audio, **whisper_options())
         return " ".join(s.text.strip() for s in segments).strip()
 
 
@@ -161,9 +199,12 @@ class Mouth:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             wav = tmp.name
         try:
+            command = piper_command()
+            if command is None:
+                raise FileNotFoundError("piper")
             subprocess.run(
-                ["piper", "--data-dir", str(self.data_dir),
-                 "--model", self.voice, "--output_file", wav],
+                command + ["--data-dir", str(self.data_dir),
+                           "--model", self.voice, "--output_file", wav],
                 input=text.encode(), check=True, capture_output=True,
             )
             subprocess.run(self._player + [wav], check=False)
@@ -199,13 +240,70 @@ def transcribe_file(path: str, model_size: str = "base.en") -> str:
 
     if _EARS_MODEL is None:
         _EARS_MODEL = WhisperModel(model_size, device="cpu", compute_type="int8")
-    segments, _info = _EARS_MODEL.transcribe(str(path), vad_filter=True, beam_size=1)
+    segments, _info = _EARS_MODEL.transcribe(str(path), **whisper_options())
     return " ".join(seg.text.strip() for seg in segments).strip()
 
 
+# Kokoro: a smoother, more natural voice than Piper, still local. On the
+# Zenbook's processor it makes speech about 3.5x faster than it plays and a
+# first sentence in about 0.7 s. Used when kokoro-onnx and its model files
+# (~/.alfred/voices/kokoro) are present; Piper otherwise.
+KOKORO_DIR = Path("~/.alfred/voices/kokoro").expanduser()
+KOKORO_MODEL = "kokoro-v1.0.onnx"
+KOKORO_VOICES = "voices-v1.0.bin"
+KOKORO_VOICE = "bm_george"
+_kokoro = None
+_kokoro_lock = None
+
+
+def set_speaking_voice(settings: dict | None) -> None:
+    """[voice] kokoro_voice = "bm_george" | "bm_lewis" | "bm_daniel" | "bm_fable"."""
+    global KOKORO_VOICE
+    chosen = str((settings or {}).get("kokoro_voice") or "").strip()
+    if chosen:
+        KOKORO_VOICE = chosen
+
+
+def kokoro_ready() -> bool:
+    return ((KOKORO_DIR / KOKORO_MODEL).is_file() and (KOKORO_DIR / KOKORO_VOICES).is_file()
+            and importlib.util.find_spec("kokoro_onnx") is not None)
+
+
+def _kokoro_wav(text: str) -> bytes:
+    import io
+    import threading
+    import wave
+
+    import numpy as np
+    global _kokoro, _kokoro_lock
+    if _kokoro_lock is None:
+        _kokoro_lock = threading.Lock()
+    with _kokoro_lock:
+        if _kokoro is None:
+            from kokoro_onnx import Kokoro
+            _kokoro = Kokoro(str(KOKORO_DIR / KOKORO_MODEL), str(KOKORO_DIR / KOKORO_VOICES))
+        samples, rate = _kokoro.create(text, voice=KOKORO_VOICE, speed=1.0, lang="en-gb")
+    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
+
 def synth_wav(text: str, voice: str = DEFAULT_VOICE) -> bytes:
-    """Text to wav bytes via Piper. Raises RuntimeError when piper is absent."""
-    if shutil.which("piper") is None:
+    """Text to wav bytes: Kokoro when it's installed, else Piper. Raises
+    RuntimeError when neither is available."""
+    spoken = speakable(text)
+    if kokoro_ready():
+        try:
+            return _kokoro_wav(spoken)
+        except Exception as exc:          # fall back to Piper rather than go silent
+            log.warning("kokoro failed, using piper: %s", exc)
+    command = piper_command()
+    if command is None:
         raise RuntimeError("piper not installed (pip install piper-tts)")
     data_dir = Path("~/.alfred/voices").expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -218,7 +316,7 @@ def synth_wav(text: str, voice: str = DEFAULT_VOICE) -> bytes:
         wav = tmp.name
     try:
         subprocess.run(
-            ["piper", "--data-dir", str(data_dir), "--model", voice, "--output_file", wav],
+            command + ["--data-dir", str(data_dir), "--model", voice, "--output_file", wav],
             input=speakable(text).encode(), check=True, capture_output=True,
         )
         return Path(wav).read_bytes()

@@ -6,18 +6,15 @@
 <title>Alfred</title>
 <style>
   :root {
-    --bg: #1a1b1d; --bg2: #202124; --card: #252629; --line: #323438; --line2: #42454a; --field: #1c1d1f;
-    --text: #ece6d8; --dim: #a7a194; --faint: #77736a; --you: #2d2c29; --on-accent: #1a1b1d;
-    --brass: #b59a63; --brass-dim: #7d6b47; --cyan: #8fb3a9; --red: #c8695e; --amber: #c9a24a; --green: #8daa82;
+    --c: 181,154,99;
+    --bg: #0e0e0e; --bg2: #111112; --card: #151516; --line: #2a2b2e; --line2: #3a3b3f; --field: #18181a;
+    --text: #ece6d8; --body: #d8d1c2; --dim: #a7a194; --faint: #8e897f; --you: #1d1c1a; --on-accent: #1a1b1d;
+    --brass: #b59a63; --brass-dim: #7d6b47; --cyan: #8fb3a9; --red: #d17a70; --amber: #c9a24a; --green: #9aa88f;
+    --track: .16em; --ease: cubic-bezier(.2,.8,.2,1);
     --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
     --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
     --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
     font-family: var(--sans); font-size: 15px;
-  }
-  body.light {
-    --bg: #f3efe6; --bg2: #f8f5ee; --card: #fffdf8; --line: #e3dccd; --line2: #d3cab6; --field: #f7f3ea;
-    --text: #24231f; --dim: #5f5a50; --faint: #8f897c; --you: #ece5d4; --on-accent: #fffdf8;
-    --brass: #8a7040; --brass-dim: #bba57a; --cyan: #4f7d74; --red: #a8473d; --amber: #9a7420; --green: #4f7a4a;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -34,7 +31,6 @@
          padding: 8px 10px; color: var(--dim); text-align: left; font-size: 14px; }
   .nav:hover { background: var(--card); color: var(--text); }
   .nav.on { background: var(--card); color: var(--text); font-weight: 600; }
-  body.light .nav:hover, body.light .nav.on { background: #ece6d8; }
   .nav svg { width: 18px; height: 18px; flex: none; }
   .nbadge { margin-left: auto; background: var(--brass); color: var(--on-accent); border-radius: 999px; font-size: 11px; font-weight: 700;
             padding: 1px 7px; display: none; }
@@ -102,7 +98,7 @@
   #page-settings input[type="time"] { width: auto; flex: 0 0 auto; display: inline-block; }
   #page-settings label.hint { display: inline-flex; align-items: center; gap: 6px; flex: 1; }
   #companion-test { width: auto; margin: 0; }
-  .remark-tags { display: flex; gap: 5px; margin-top: 4px; color: var(--brass-dim); font-size: 10.5px; }
+  .remark-tags { display: flex; gap: 5px; margin-top: 4px; color: var(--faint); font-size: 11px; }
   .msg.you { align-self: flex-end; align-items: flex-end; }
   .msg.you .body { background: var(--you); border: 1px solid var(--line2); padding: 9px 14px; border-radius: 16px 16px 4px 16px; }
   .msg.sys { align-self: center; max-width: 92%; }
@@ -163,16 +159,6 @@
   .sec h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .sec h3 .count { color: var(--amber); }
   .sec h3 button { margin-left: auto; }
-  .cat-card { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
-  .cat-question, .cat-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0; }
-  .cat-context { display: flex; align-items: flex-start; gap: 7px; margin: 6px 0; }
-  .cat-context input { width: auto; margin-top: 2px; }
-  .cat-request { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto;
-                 padding: 8px; border-radius: 8px; background: var(--bg); color: var(--dim); }
-  .cat-reply, .cat-decision { width: 100%; margin: 7px 0; }
-  .cat-error { color: var(--red); font-size: 12px; margin-top: 6px; }
-  .cat-sources { display: grid; gap: 4px; overflow-wrap: anywhere; margin: 6px 0; }
-  .cat-sources a { color: var(--brass); }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .btn { background: transparent; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 11px; font-size: 13px; color: var(--text); }
   .btn:hover:not(:disabled) { border-color: var(--brass-dim); }
@@ -314,17 +300,191 @@
     #talk { min-width: 0; flex: 1; } #talkrow { flex-wrap: wrap; }
     #hint { display: none; }
   }
+
+  /* ---- the look: a gentleman's study with one living presence ---- */
+  /* His words read like a note from him; yours sit in a quiet bubble. */
+  .msg.alfred .body { font-family: var(--serif); font-size: 16.5px; line-height: 1.62; letter-spacing: .1px; }
+  .msg.alfred .body .sent { animation: arrive .5s ease-out both; }
+  .msg { animation: arrive .3s ease-out both; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+  .msg.you .body { background: var(--you); border-color: var(--line); }
+  #mood { font-family: var(--serif); font-style: italic; font-size: 13.5px; letter-spacing: .2px; }
+  /* Approvals stand out: an amber edge, and how long they've waited. */
+  .approval { border-left: 3px solid var(--amber); }
+  .approval .age { color: var(--faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+  .approval.stale { opacity: .72; }
+  /* A quieter talk button: brass outline, glowing while it listens. */
+  #talk { height: 44px; min-width: 0; padding: 0 20px; background: transparent; color: var(--brass); border-color: var(--brass-dim); }
+  #talk:hover:not(:disabled) { filter: none; border-color: var(--brass); background: rgba(181,154,99,.08); }
+  #talk.rec { background: rgba(181,154,99,.12); color: var(--text); border-color: var(--brass); box-shadow: 0 0 18px rgba(181,154,99,.35); }
+  /* One Voice menu instead of a row of switches. */
+  #voicewrap { position: relative; }
+  #voicemenu { display: none; position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 30; width: 300px; max-width: calc(100vw - 28px); background: var(--card);
+               border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+  #voicemenu.on { display: grid; gap: 9px; }
+  #voicemenu h4 { margin: 0 0 2px; font-family: var(--serif); font-weight: 500; font-size: 15px; color: var(--text); }
+  .vrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--dim); }
+  .vnote { font-size: 12px; color: var(--faint); border-top: 1px solid var(--line); padding-top: 8px; line-height: 1.45; }
+  #voicebtn.on { color: var(--brass); border-color: var(--brass-dim); }
+
+  /* ================================================================
+     The new look: his study (brass, serif, dark) with a living core.
+     Later rules here override the older ones above.
+     ================================================================ */
+  body { background: radial-gradient(ellipse at 58% 30%, #17150f 0%, #0d0d0e 48%, #070708 100%); }
+  :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 8px; }
+  .cap { font-size: 11.5px; letter-spacing: var(--track); text-transform: uppercase; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  #main { position: relative; }
+
+  /* the rail: opens and closes with a click, and remembers */
+  #side { width: 252px; background: rgba(17,17,18,.86); transition: width .35s var(--ease); overflow-x: hidden; gap: 4px; }
+  #railbtn { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; border-radius: 12px;
+             padding: 8px 12px; margin-bottom: 12px; color: var(--text); font-family: var(--serif); font-size: 18px;
+             text-align: left; white-space: nowrap; }
+  #railbtn:hover { background: rgba(255,255,255,.03); }
+  #railbtn .logo { width: 24px; height: 24px; flex: none; color: var(--brass); }
+  .nav { position: relative; height: 42px; padding: 0 13px; gap: 15px; border-radius: 12px; color: var(--faint);
+         white-space: nowrap; transition: color .2s, background .2s; }
+  .nav:hover { background: rgba(255,255,255,.03); color: var(--text); }
+  .nav.on { background: rgba(var(--c),.08); color: var(--brass); font-weight: 400; }
+  .nav svg { width: 20px; height: 20px; }
+  .nbadge { background: var(--amber); }
+  #sidenav2 { border-top-color: var(--line); }
+  .chip { border-radius: 10px; white-space: nowrap; overflow: hidden; }
+  .chip.live { border-color: rgba(var(--c),.5); }
+  @media (min-width: 641px) {
+    body.rail-closed #side { width: 72px; }
+    body.rail-closed #side .label, body.rail-closed #railbtn span,
+    body.rail-closed #mictext, body.rail-closed #camtext, body.rail-closed #eyestext,
+    body.rail-closed #rctext, body.rail-closed #clocktext { display: none; }
+    body.rail-closed .nbadge { position: absolute; left: 31px; top: 5px; padding: 0 5px; font-size: 10.5px; }
+    body.rail-closed .chip { justify-content: center; padding: 8px 0; }
+    body.rail-closed #stopall { font-size: 0; padding: 8px 0; }
+    body.rail-closed #stopall::before { content: "■"; font-size: 12px; }
+  }
+
+  /* page heads: serif titles; on Talk only the project chip shows */
+  #pagehead { border-bottom: 0; padding: 22px clamp(20px, 4vw, 48px) 4px; }
+  #pagehead h1 { font-size: 26px; font-weight: 400; letter-spacing: .08em; color: #f1ece1; }
+  body[data-page="talk"] #pagehead { position: absolute; top: 0; right: 0; z-index: 6; padding: 12px 16px; }
+  body[data-page="talk"] #pagehead h1 { display: none; }
+  .pagebody { padding: 18px clamp(20px, 4vw, 48px) 40px; scrollbar-color: var(--line2) transparent; }
+  .pagebody > * { max-width: 920px; margin-left: 0; }
+  .sec { border-radius: 16px; padding: 16px 20px; transition: border-color .25s; }
+  .sec:hover { border-color: rgba(var(--c),.3); }
+  .btn { border-radius: 16px; padding: 5px 14px; min-height: 32px; transition: border-color .2s, box-shadow .2s; }
+  .btn:hover:not(:disabled) { border-color: rgba(var(--c),.7); box-shadow: 0 0 14px rgba(var(--c),.15); }
+  .btn.primary { background: rgba(var(--c),.1); color: var(--brass); border-color: var(--brass); font-weight: 500; }
+  .btn.danger { border-color: rgba(209,122,112,.6); }
+  .wtabs .pill, .memtabs .pill { padding: 5px 14px; font-size: 13.5px; border-radius: 16px; }
+  .wtabs .pill.on, .memtabs .pill.on { background: rgba(var(--c),.08); border-color: rgba(var(--c),.6); }
+
+  /* Talk: the core, his name, how he is, the last few lines */
+  #stage { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 22px; }
+  #presence { position: relative; display: block; flex: 1 1 auto; min-height: 140px; width: 100%; padding: 0;
+              transition: flex-basis .5s var(--ease), min-height .5s var(--ease); }
+  #orb { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #mirror { position: absolute; left: 50%; top: 50%; margin: 0; transform: translate(-50%, -50%) scaleX(-1); }
+  #name { flex: none; font-family: var(--serif); font-size: 26px; letter-spacing: .5em; margin-left: .5em; color: #f1ece1; }
+  #statusline { position: relative; flex: none; display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--brass); }
+  #statusline .sdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  #statusline[data-mode="listening"] .sdot, #statusline[data-mode="thinking"] .sdot,
+  #statusline[data-mode="speaking"] .sdot { animation: blink .7s ease-in-out infinite alternate; }
+  #statusline[data-mode="offline"] { color: var(--red); }
+  #statusline[data-mode="stopped"] { color: var(--dim); }
+  #statusline .sep { color: var(--line2); }
+  @keyframes blink { to { opacity: .25; } }
+  #mood { height: auto; min-width: 0; font-family: var(--sans); font-style: normal; font-size: 14px; letter-spacing: 0; color: inherit; }
+  #modebtn { display: flex; align-items: center; gap: 6px; background: none; border: 1px solid transparent; border-radius: 14px;
+             padding: 2px 10px; color: var(--dim); font-size: 14px; }
+  #modebtn:hover, #modebtn[aria-expanded="true"] { border-color: var(--line2); color: var(--text); }
+  #modebtn svg { width: 12px; height: 12px; }
+  #voicemenu { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(100% + 10px); width: 310px;
+               max-height: calc(100vh - 140px); overflow-y: auto; background: #18181a; border-radius: 16px; padding: 14px;
+               box-shadow: 0 18px 50px rgba(0,0,0,.6); color: var(--text); }
+  #voicemenu.on { display: block; animation: fadein .25s ease-out both; }
+  @keyframes fadein { from { opacity: 0; } }
+  #voicemenu h4 { margin: 2px 4px 8px; font-family: var(--sans); font-weight: 400; font-size: 11.5px; color: var(--faint); }
+  #voicemenu hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+  #voicemenu .vrow { padding: 6px 4px; font-size: 14px; color: var(--text); }
+  #voicemenu .vnote { margin-top: 6px; }
+  #quietpill { margin: 8px 4px 0; }
+  .opt { display: flex; gap: 10px; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 12px;
+         padding: 8px 10px; color: var(--text); }
+  .opt:hover { background: rgba(255,255,255,.03); }
+  .opt.on { border-color: rgba(var(--c),.5); }
+  .opt b { display: block; font-weight: 400; } .opt small { color: var(--faint); font-size: 12.5px; }
+  .opt i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line2); flex: none; margin-top: 4px; }
+  .opt.on i { border-color: var(--brass); background: var(--brass); box-shadow: inset 0 0 0 3px #18181a; }
+  #earlier { flex: none; display: flex; align-items: center; gap: 6px; background: none; border: 1px solid var(--line); border-radius: 14px;
+             padding: 3px 12px; color: var(--faint); font-size: 12.5px; }
+  #earlier:hover { color: var(--text); border-color: var(--line2); }
+  #earlier svg { width: 12px; height: 12px; transition: transform .3s; }
+  #log { flex: none; width: min(760px, 100%); max-height: 18vh; overflow: hidden; padding: 4px 4px 2px;
+         -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 45%); mask-image: linear-gradient(to bottom, transparent 0%, #000 45%); }
+  #log .inner { max-width: none; }
+  .msg.alfred .body { color: var(--body); }
+  .msg .meta { color: var(--faint); }
+  #page-talk.history #presence { flex: 0 0 96px; min-height: 96px; }
+  #page-talk.history #name { font-size: 18px; }
+  #page-talk.history #earlier svg { transform: rotate(180deg); }
+  #page-talk.history #log { flex: 1 1 auto; max-height: none; overflow-y: auto; -webkit-mask-image: none; mask-image: none;
+                             scrollbar-color: var(--line2) transparent; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
+  /* pinned above the bar: what's waiting for your OK, then pictures */
+  #composer { padding: 8px 22px 14px; gap: 8px; }
+  #tray { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 8px; }
+  #asks { display: flex; flex-direction: column; gap: 8px; }
+  #asks:empty { display: none; }
+  #tray.fold #asks .approval:nth-child(n+2) { display: none; }
+  #asks .approval { width: 100%; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+                    padding: 10px 12px 10px 18px; border-radius: 22px; border: 1px solid rgba(201,162,74,.5);
+                    background: rgba(201,162,74,.06); animation: rise .4s var(--ease) both; }
+  #asks .approval .lab { width: 100%; margin: 0; color: var(--amber); font-weight: 400; letter-spacing: var(--track); }
+  #asks .approval p { flex: 1 1 240px; margin: 0; }
+  #needs { display: none; align-self: flex-end; margin: 0; background: none; border: 0; border-radius: 8px; padding: 0 8px;
+           color: var(--amber); font-size: 12.5px; }
+  #needs.on { display: inline-block; }
+  #attachrow { margin-bottom: 0; }
+  .att img { width: 52px; height: 52px; border-radius: 12px; border-color: rgba(var(--c),.3); }
+  .att button { width: 22px; height: 22px; top: -8px; right: -8px; background: #232325; color: var(--dim); }
+
+  /* the bar: attach, write, send, hold to talk, stop him */
+  #bar { min-height: 58px; gap: 0; padding: 0; border-radius: 29px; background: rgba(255,255,255,.035);
+         border: 1px solid rgba(var(--c),.42); box-shadow: inset 0 0 24px rgba(var(--c),.07); transition: box-shadow .4s, border-color .4s; }
+  #bar:focus-within { border-color: rgba(var(--c),.6); box-shadow: 0 0 26px rgba(var(--c),.16), inset 0 0 24px rgba(var(--c),.07); }
+  body.offline #bar { border-color: rgba(209,122,112,.45); }
+  #bar .round, #bar #talk, #hushbtn { flex: none; width: 56px; height: 56px; min-width: 0; padding: 0; border: 0; border-radius: 28px;
+         background: none; color: #d9d6d1; display: grid; place-items: center; box-shadow: none; }
+  #bar .round:hover:not(:disabled), #bar #talk:hover:not(:disabled), #hushbtn:hover { color: var(--brass); background: none; }
+  #bar .round svg, #bar #talk svg { width: 21px; height: 21px; }
+  #bar #talk.rec { color: var(--brass); background: rgba(var(--c),.12); box-shadow: 0 0 18px rgba(var(--c),.35); }
+  #bar #talk.off { color: var(--faint); }
+  #bar #talk .lvl { display: none; }
+  #bar .vsep { flex: none; align-self: center; width: 1px; height: 28px; background: rgba(255,255,255,.12); }
+  #hushsq { width: 15px; height: 15px; border-radius: 3px; background: var(--brass); display: block; }
+  #textwrap { align-self: center; }
+  #text, #spellmarks { font-size: 16.5px; padding: 16px 4px; }
+  #hint { margin: 0; color: var(--faint); font-size: 12.5px; text-align: center; }
+  @media (max-height: 780px) { #hint { display: none; } #log { max-height: 13vh; } }
+  @media (max-height: 640px) { #page-talk:not(.history) #log, #page-talk:not(.history) #earlier { display: none; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
 </style>
 </head>
 <body data-page="talk">
 
 <div id="app">
 <nav id="side">
-  <div id="brand"><svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M8.6 10.2v1.2M15.4 10.2v1.2M9.2 15.4q2.8 1.6 5.6 0"/></svg><span>Alfred</span></div>
-  <button class="nav on" data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg><span class="label">Talk</span><span class="nbadge" id="badge"></span></button>
-  <button class="nav" data-page="workshop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 20V9l7-5 7 5v11M9 20v-6h6v6"/></svg><span class="label">Workshop</span><span class="nbadge" id="catbadge"></span></button>
-  <button class="nav" data-page="devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="label">Devices &amp; Permissions</span><span class="nbadge" id="machbadge"></span></button>
-  <div id="sidenav2"><button class="nav" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="label">Settings</span></button></div>
+  <button id="railbtn" type="button" aria-expanded="true" aria-controls="side" title="Show or hide the page names"><svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="6.6" stroke-width=".8" opacity=".45"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg><span>Alfred</span></button>
+  <button class="nav on" data-page="talk" title="Talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg><span class="label">Talk</span><span class="nbadge" id="badge"></span></button>
+  <button class="nav" data-page="workshop" title="Workshop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 20V9l7-5 7 5v11M9 20v-6h6v6"/></svg><span class="label">Workshop</span></button>
+  <button class="nav" data-page="devices" title="Devices and permissions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="label">Devices &amp; Permissions</span><span class="nbadge" id="machbadge"></span></button>
+  <div id="sidenav2"><button class="nav" data-page="settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="label">Settings</span></button></div>
   <div id="sidefoot">
     <button class="chip" id="micchip" title="Microphone. Click to stop listening."><span class="eye"></span><span id="mictext">mic off</span></button>
     <button id="camchip" class="chip" title="Whether Alfred can see you through your camera. Click to switch it on or off."><span class="eye"></span><span id="camtext"></span></button>
@@ -340,28 +500,41 @@
   <div id="talkwrap">
   <div id="convo">
 <div id="stage">
-  <div id="presence"><video id="mirror" muted playsinline></video><canvas id="orb" width="200" height="200" aria-hidden="true"></canvas><div id="mood" aria-live="polite">Ready</div></div>
-  <div id="log"><div class="inner" id="logi"></div></div>
+  <div id="presence"><video id="mirror" muted playsinline></video><canvas id="orb" aria-hidden="true"></canvas></div>
+  <div id="name" aria-hidden="true">A.L.F.R.E.D.</div>
+  <div id="statusline" data-mode="idle"><span class="sdot" aria-hidden="true"></span><span id="mood" aria-live="polite">Ready</span><span class="sep" aria-hidden="true">·</span>
+    <button type="button" id="modebtn" aria-haspopup="true" aria-expanded="false" aria-controls="voicemenu" title="How he talks and listens"><span id="modename">Normal</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg><span class="sr">: change how he talks</span></button>
+    <div id="voicemenu" role="dialog" aria-label="How Alfred talks">
+      <h4 class="cap">Mode</h4>
+      <button type="button" class="opt" data-companion-mode="quiet"><i></i><span><b>Quiet</b><small>Only when you ask.</small></span></button>
+      <button type="button" class="opt" data-companion-mode="normal"><i></i><span><b>Normal</b><small>Speaks up when it's worth it.</small></span></button>
+      <button type="button" class="opt" data-companion-mode="company"><i></i><span><b>Keep me company</b><small>Brings things up now and then.</small></span></button>
+      <button type="button" class="pill" id="quietpill"></button>
+      <hr>
+      <h4 class="cap">Voice</h4>
+      <div class="vrow"><span>Spoken replies</span><button type="button" class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button></div>
+      <div class="vrow"><span>Back and forth, no button</span><button type="button" class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">off</button></div>
+      <div class="vnote" id="voicenote"></div>
+    </div>
+  </div>
+  <button type="button" id="earlier" aria-controls="log" aria-expanded="false"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7.5l3-3 3 3"/></svg><span id="earliertxt">Earlier</span></button>
+  <div id="log" tabindex="0" aria-label="Conversation"><div class="inner" id="logi"></div></div>
 </div>
 <div id="composer">
-  <button id="needs"></button>
+  <div id="tray" class="fold"><div id="asks" aria-label="Waiting for your OK"></div><button type="button" id="needs" aria-expanded="false"></button></div>
   <div id="spellpop" aria-live="polite"></div>
   <div id="attachrow"></div>
   <form id="bar">
-    <button type="button" class="round" id="attach" title="Attach a picture (you can also paste or drop one)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.3a1.7 1.7 0 0 1-2.4-2.4L14.6 7.7"/></svg></button>
+    <button type="button" class="round" id="attach" aria-label="Attach a picture" title="Attach a picture (you can also paste or drop one)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
     <input type="file" id="filepick" accept="image/*" multiple hidden>
-    <div id="textwrap"><div id="spellmarks" aria-hidden="true"></div><textarea id="text" rows="1" placeholder="Talk to Alfred…" spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea></div>
-    <button type="submit" class="round" id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <div id="textwrap"><div id="spellmarks" aria-hidden="true"></div><textarea id="text" rows="1" placeholder="Talk to Alfred…" aria-label="Message to Alfred" spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea></div>
+    <button type="submit" class="round" id="send" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <span class="vsep" aria-hidden="true"></span>
+    <button type="button" id="talk" aria-label="Hold to talk (or hold Space)" title="Hold to talk, release to send. A quick tap listens until you pause. You can also hold Space."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talklabel" class="sr">Hold to talk</span><span class="lvl"><i id="talklvl"></i></span></button>
+    <span class="vsep" aria-hidden="true"></span>
+    <button type="button" id="hushbtn" aria-label="Stop him (Esc)" title="Stop him · Esc"><span id="hushsq" aria-hidden="true"></span></button>
   </form>
-  <div id="talkrow">
-    <button type="button" id="talk" title="Hold to talk, release to send. A quick tap listens until you pause. You can also hold Space."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talklabel">Hold to talk</span><span class="lvl"><i id="talklvl"></i></span></button>
-    <div id="toggles">
-      <button class="pill" id="voicemode" title="When Alfred speaks his replies aloud"></button>
-      <button class="pill" id="handsfree" title="Keep talking back and forth without pressing anything">Hands-free</button>
-      <button class="pill" id="quietpill"></button>
-      <span id="hint">Hold Space to talk · Esc stops him</span>
-    </div>
-  </div>
+  <div id="hint">Hold Space to talk · Esc to stop him</div>
 </div>
   <div id="drop">Drop a picture for Alfred</div>
   </div>
@@ -369,13 +542,10 @@
   </div>
   </section>
   <section class="page" id="page-workshop"><div class="pagebody">
-    <div class="wtabs"><button class="pill on" data-wtab="projects">Projects</button><button class="pill" data-wtab="tasks">Tasks</button><button class="pill" data-wtab="notes">Notes</button><button class="pill" data-wtab="cat">Ask C.A.T.</button><button class="pill" data-wtab="memory">Memory</button></div>
+    <div class="wtabs"><button class="pill on" data-wtab="projects">Projects</button><button class="pill" data-wtab="tasks">Tasks</button><button class="pill" data-wtab="notes">Notes</button><button class="pill" data-wtab="memory">Memory</button></div>
     <div class="wpane on" data-pane="projects"><div class="sec"><h3>Projects</h3><div id="projlist"><div class="empty">…</div></div></div></div>
     <div class="wpane" data-pane="tasks"><div class="sec"><h3>Tasks</h3><div class="hint">What he has sent to your machines, newest first.</div><div id="tasklist"><div class="empty">…</div></div></div></div>
     <div class="wpane" data-pane="notes"><div class="sec"><h3>Notes from Alfred</h3><div id="notices"><div class="empty">None.</div></div></div></div>
-    <div class="wpane" data-pane="cat"><div class="sec"><h3>Ask C.A.T.</h3>
-      <div class="hint">Copy a request to C.A.T., then paste her reply here. Only context you approve is shared.</div>
-      <div id="catlist"><div class="empty">No requests yet.</div></div></div></div>
     <div class="wpane" data-pane="memory"><div class="sec">
       <h3>Memory</h3>
       <div class="hint">What he remembers about you and what you've been through together. Fix anything that's wrong.</div>
@@ -434,8 +604,6 @@
     <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
   </div></section>
   <section class="page" id="page-settings"><div class="pagebody">
-    <div class="sec"><h3>Look</h3>
-      <div class="row"><span class="hint" style="flex:1">Graphite or ivory.</span><button class="btn" id="themebtn">Switch to ivory</button></div></div>
     <div class="sec"><h3>Conversation</h3>
       <div class="row" id="companion-modes">
         <button class="pill" data-companion-mode="quiet">Quiet</button>
@@ -484,14 +652,17 @@
     api("/api/companion/activity", {method: "POST", body: activity}).catch(() => {});
   }
 
-  // ---- presence: one orb that shows idle, listening, thinking, speaking ----
+  // ---- presence: his core, five strands of light that show how he is ----
   const orb = $("orb"), g = orb.getContext("2d");
-  let mode = "idle", level = 0, levelSource = null, stoppedTimer = null;
-  const MOODS = {idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", stopped: "Stopped"};
+  let mode = "idle", level = 0, levelSource = null, stoppedTimer = null, offline = false;
+  const MOODS = {idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking",
+                 stopped: "Stopped", paused: "Paused · go on, I'm listening"};
   function setMode(m) {
     mode = m;
+    const dark = m === "idle" && offline;
+    $("statusline").dataset.mode = dark ? "offline" : m;
     if (m === "speaking") $("mood").innerHTML = 'Speaking · <button id="hush">stop</button>';
-    else $("mood").textContent = MOODS[m] || "Ready";
+    else $("mood").textContent = dark ? "Offline" : (MOODS[m] || "Ready");
     const hush = $("hush"); if (hush) hush.onclick = () => stopSpeaking(true);
   }
   function showStopped() {
@@ -501,42 +672,76 @@
       if (mode === "stopped") setMode("idle");
     }, 1800);
   }
-  let ink = "#ece6d8", brass = "#b59a63", blinkAt = 2500;
-  function readColors() {
-    const cs = getComputedStyle(document.body);
-    ink = cs.getPropertyValue("--text").trim() || ink; brass = cs.getPropertyValue("--brass").trim() || brass;
+  localStorage.removeItem("alfred.theme");   // his page is dark only
+  const rgbOf = (hex, fallback) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : fallback;
+  };
+  const BRASS = rgbOf(getComputedStyle(document.body).getPropertyValue("--brass"), [181, 154, 99]);
+  const GREY = [120, 117, 110];
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const sph = (lat, lon) => [Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon)];
+  const turnX = (v, a) => [v[0], v[1] * Math.cos(a) - v[2] * Math.sin(a), v[1] * Math.sin(a) + v[2] * Math.cos(a)];
+  const turnZ = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a), v[2]];
+  const RIB = Array.from({length: 5}, (_, k) => ({tilt: k * .63, roll: k * 1.26, wave: 2 + (k % 3), amp: .22 + (k % 2) * .12,
+                                                 sp: .25 + k * .06, ph: Math.random() * 6}));
+  const C = BRASS.slice(), rotX = -.28;
+  let W = 0, H = 0, R = 0, CX = 0, CY = 0, SC = 1, t = 0, energy = .08, fade = 0, rotY = 0, beats = [], lastBeat = 0;
+  function fit() {
+    const d = devicePixelRatio || 1; W = orb.clientWidth; H = orb.clientHeight;
+    orb.width = Math.max(1, Math.round(W * d)); orb.height = Math.max(1, Math.round(H * d)); g.setTransform(d, 0, 0, d, 0, 0);
   }
-  function draw(t) {
-    const W = orb.width, c = W / 2, R = W * 0.4;
+  function proj([x, y, z]) {
+    const cy = Math.cos(rotY), sy = Math.sin(rotY), cx = Math.cos(rotX), sx = Math.sin(rotX);
+    let X = x * cy - z * sy, Z = x * sy + z * cy; const Y = y * cx - Z * sx; Z = y * sx + Z * cx;
+    const s = 3.2 / (3.2 + Z); return [CX + X * R * s, CY - Y * R * s, Z];
+  }
+  const depth = (z) => .35 + .65 * (1 - (z + 1) / 2);
+  const clamp01 = (a) => Math.max(0, Math.min(1, a * fade));
+  const col = (a) => `rgba(${C[0] | 0},${C[1] | 0},${C[2] | 0},${clamp01(a)})`;
+  const hot = (a) => `rgba(255,236,205,${clamp01(a)})`;
+  function bead(p, r, a, white) {
+    a *= .55 + .45 * SC; g.fillStyle = white ? hot(a * .8) : col(a);
+    g.beginPath(); g.arc(p[0], p[1], r * (.6 + .4 * SC), 0, 6.283); g.fill();
+  }
+  function draw() {
+    requestAnimationFrame(draw);
+    // Nothing on screen to draw: rest.
+    if (document.hidden || document.body.dataset.page !== "talk" || !orb.clientWidth || !orb.clientHeight) return;
     let target = 0;
     if (levelSource) target = Math.min(1, levelSource() * 6);
     level += (target - level) * 0.25;
-    g.clearRect(0, 0, W, W); g.lineCap = "round";
-    g.strokeStyle = brass; g.globalAlpha = mode === "stopped" ? 0.28 : mode === "idle" ? 0.6 : 0.95;
-    g.lineWidth = W * (0.018 + (mode === "listening" ? level * 0.035 : 0));
-    g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.stroke();
-    g.globalAlpha = 1;
-    if (mode === "thinking") {
-      const a = t / 650; g.lineWidth = W * 0.032;
-      g.beginPath(); g.arc(c, c, R, a, a + 0.75); g.stroke();
+    const slow = calm.matches; t += slow ? 1 / 240 : 1 / 60;
+    const face = mode === "paused" ? "listening" : mode;   // talked over: all ears
+    const dark = offline && mode === "idle";
+    const want = dark ? 0 : ({speaking: .45 + .55 * level, thinking: .35, listening: .2 + .5 * level, stopped: .03}[face] ?? .08);
+    energy += (want - energy) * .12; fade = Math.min(1, fade + .03);
+    const tint = dark ? GREY : BRASS; for (let i = 0; i < 3; i++) C[i] += (tint[i] - C[i]) * .06;
+    if (orb.clientWidth !== W || orb.clientHeight !== H) fit();
+    CX = W / 2; CY = H / 2; R = Math.min(W, H) * .34 * (1 + energy * .13 + Math.sin(t * .8) * .01);
+    const still = dark || face === "stopped";
+    rotY += (still ? .0008 : .003 + energy * .005 + (face === "thinking" ? .008 : 0)) * (slow ? .3 : 1);
+    g.clearRect(0, 0, W, H); g.globalCompositeOperation = "lighter";
+    SC = Math.max(.45, Math.min(1, R / 170)); g.shadowColor = col(.6); g.shadowBlur = (6 + energy * 14) * SC;
+    const dim = dark ? .45 : face === "stopped" ? .55 : 1;
+    for (const r of RIB) {
+      const run = t * r.sp * (1 + energy * 1.6) * (still ? .25 : 1);
+      for (let i = 0; i < 110; i++) {
+        const u = i / 110 * 6.283, lat = Math.sin(u * r.wave + r.ph + run * .7) * r.amp;
+        const q = proj(turnZ(turnX(sph(lat, u + run), r.tilt), r.roll)), d = depth(q[2]);
+        const head = slow || still ? 1 : ((i / 110 - (run * .15) % 1) + 1) % 1;   // a run of light along each strand
+        bead(q, .9 + d * 1.2 + energy * .5, ((.35 + .5 * Math.max(0, 1 - head * 6)) * d + energy * .2) * dim, d > .85 && head < .08);
+      }
     }
-    if (t > blinkAt + 160) blinkAt = t + 2500 + Math.random() * 4500;
-    const blinking = t > blinkAt && (mode === "idle" || mode === "stopped" || mode === "listening");
-    const lx = mode === "thinking" ? R * 0.1 : 0, ly = mode === "thinking" ? -R * 0.1 : 0;
-    const eh = R * (mode === "listening" ? 0.19 : 0.15) * (blinking ? 0.12 : 1), ew = R * 0.075;
-    g.fillStyle = ink;
-    for (const dx of [-0.34, 0.34]) {
-      g.beginPath(); g.ellipse(c + R * dx + lx, c - R * 0.14 + ly, ew, eh, 0, 0, Math.PI * 2); g.fill();
+    if (face === "listening") bead(proj([0, 0, -1.05]), 3 + energy * 6, .9, true);   // a point of light turned towards you
+    if (!slow && face === "speaking" && level > .45 && t - lastBeat > .28) { beats.push(t); lastBeat = t; }
+    for (const b of beats) {
+      const k = (t - b) / 1.2; if (k > 1) continue;
+      g.strokeStyle = col(.45 * (1 - k)); g.lineWidth = 2 * (1 - k) + .5;
+      g.beginPath(); g.arc(CX, CY, R * (1.05 + k * .5), 0, 6.283); g.stroke();
     }
-    const my = c + R * 0.36;
-    g.strokeStyle = ink; g.lineWidth = W * 0.022;
-    if (mode === "speaking") {
-      g.beginPath(); g.ellipse(c, my, R * 0.19, Math.max(R * 0.03, R * (0.04 + level * 0.3)), 0, 0, Math.PI * 2); g.stroke();
-    } else {
-      const w = R * (mode === "listening" ? 0.18 : 0.26), bend = mode === "thinking" ? 0 : R * 0.09;
-      g.beginPath(); g.moveTo(c - w + lx / 2, my); g.quadraticCurveTo(c + lx / 2, my + bend, c + w + lx / 2, my); g.stroke();
-    }
-    requestAnimationFrame(draw);
+    beats = beats.filter((b) => t - b < 1.2);
+    g.shadowBlur = 0; g.globalCompositeOperation = "source-over";
   }
   requestAnimationFrame(draw);
 
@@ -620,19 +825,60 @@
     const pending = thinkingBubble(); setMode("thinking");
     const controller = new AbortController();
     chatAbort = controller;
-    let spoken = null, stopped = false;
+    let spoken = null, stopped = false, shown = "", streamed = null;
+    const wantVoice = shouldSpeak(via);
+    interruptedReply = false;
     try {
-      const r = await api("/api/chat", {
-        method: "POST", body: {message: text, via, attachments: att.map((a) => a.path)},
+      const res = await fetch("/api/chat", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({message: text, via, attachments: att.map((a) => a.path), stream: true}),
         signal: controller.signal,
       });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || res.statusText); }
+      // One line per event: each sentence as he writes it, then the reply.
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let buffer = "", final = null;
+      while (!final) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        let cut;
+        while ((cut = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line);
+          if (ev.sentence) {
+            shown += (shown ? " " : "") + ev.sentence;
+            const body = pending.querySelector(".body");
+            if (!body.dataset.streaming) {
+              body.classList.remove("dots"); body.textContent = ""; body.dataset.streaming = "1";
+              pending.className = "msg alfred"; if (!pending.dataset.at) pending.dataset.at = Date.now() / 1000;
+            }
+            const piece = document.createElement("span"); piece.className = "sent";
+            piece.textContent = (body.childNodes.length ? " " : "") + ev.sentence;
+            body.appendChild(piece); $("log").scrollTop = $("log").scrollHeight;
+            if (wantVoice) {
+              // Stopped with the button, or talked over: later sentences stay quiet.
+              if (!streamed) streamed = startVoice();
+              if (voice === streamed) streamed.push(ev.sentence);
+            }
+          } else if (ev.done) { final = ev; }
+        }
+      }
+      if (!final) throw new Error("the reply was cut short");
+      if (final.error) throw new Error(final.error);
       pending.querySelector(".body").classList.remove("dots");
-      setBubble(pending, "alfred", r.reply);
-      if (r.evidence) showEvidence(pending, r.evidence);
-      if (shouldSpeak(via)) spoken = r.spoken || r.reply;
+      setBubble(pending, "alfred", final.reply);
+      if (final.evidence) showEvidence(pending, final.evidence);
+      if (wantVoice) {
+        if (streamed && voice === streamed) streamed.close();
+        else if (!streamed) spoken = final.spoken || final.reply;
+      }
     } catch (err) {
       pending.querySelector(".body").classList.remove("dots");
-      if (err.name === "AbortError") {
+      if (err.name === "AbortError" && interruptedReply) {
+        setBubble(pending, "alfred", shown ? shown + " —" : "(cut off)");
+      } else if (err.name === "AbortError") {
         stopped = true;
         setBubble(pending, "alfred", "Stopped. He may still finish that in the background.");
       } else {
@@ -641,12 +887,13 @@
     } finally {
       if (chatAbort === controller) chatAbort = null;
       busy = false; $("send").disabled = false;
-      if (stopped) showStopped(); else setMode("idle");
+      if (stopped) showStopped(); else if (!speaking && !overheardPending) setMode("idle");
       refresh();
     }
-    if (stopped) return;
+    if (stopped || interruptedReply) return;
     if (spoken) await speak(spoken);
-    if (handsFree && via === "voice") startListening(true);
+    else if (streamed) await streamed.done;
+    if (handsFree && via === "voice" && !overheardPending && !speaking) startListening(true);
   }
   $("bar").onsubmit = (e) => {
     e.preventDefault();
@@ -783,7 +1030,27 @@
   const VOICE_LABEL = {auto: "Voice replies: when I talk", always: "Voice replies: always", off: "Voice replies: off"};
   let voiceMode = localStorage.getItem("alfred.voiceMode") || "auto";
   const shouldSpeak = (via) => voiceMode === "always" || (voiceMode === "auto" && via === "voice");
-  function renderVoiceMode() { $("voicemode").textContent = VOICE_LABEL[voiceMode]; $("voicemode").classList.toggle("on", voiceMode !== "off"); }
+  const VOICE_SHORT = {auto: "when I talk", always: "always", off: "off"};
+  function renderVoiceMode() {
+    $("voicemode").textContent = VOICE_SHORT[voiceMode]; $("voicemode").title = VOICE_LABEL[voiceMode];
+    $("voicemode").classList.toggle("on", voiceMode !== "off"); renderVoiceBtn();
+  }
+  function renderVoiceBtn() {
+    let free = false;
+    try { free = handsFree; } catch (e) { /* set up further down the page; not yet */ }
+    $("modebtn").title = "How he talks and listens · voice " + (free ? "hands-free"
+      : voiceMode === "off" ? "replies off" : voiceMode === "always" ? "replies always" : "replies when you talk");
+  }
+  const closeMenu = () => { $("voicemenu").classList.remove("on"); $("modebtn").setAttribute("aria-expanded", "false"); };
+  $("modebtn").onclick = (e) => {
+    e.stopPropagation();
+    const open = !$("voicemenu").classList.contains("on");
+    // Open upward, never past the top of the window.
+    if (open) $("voicemenu").style.maxHeight = Math.max(160, $("statusline").getBoundingClientRect().top - 20) + "px";
+    $("voicemenu").classList.toggle("on", open); $("modebtn").setAttribute("aria-expanded", String(open));
+  };
+  $("voicemenu").onclick = (e) => e.stopPropagation();
+  document.addEventListener("click", closeMenu);
   $("voicemode").onclick = () => {
     voiceMode = VOICE_MODES[(VOICE_MODES.indexOf(voiceMode) + 1) % 3];
     localStorage.setItem("alfred.voiceMode", voiceMode); renderVoiceMode();
@@ -792,12 +1059,16 @@
   renderVoiceMode();
 
   let speaking = false, currentAudio = null, endSpeech = null, warnedNoVoice = false, ttsAbort = null;
+  let voice = null;            // what he is saying now: the sentences waiting, the one playing
+  let outLevel = () => 0;      // how loud his voice is this moment
+  let overhear = null, overheardPending = false, interruptedReply = false;
   function stopSpeaking(user = false) {
     const wasSpeaking = speaking || !!ttsAbort;
     if (ttsAbort) { ttsAbort.abort(); ttsAbort = null; }
     if (currentAudio) { currentAudio.pause(); currentAudio.src = ""; currentAudio = null; }
     if (window.speechSynthesis) speechSynthesis.cancel();
-    levelSource = null;
+    levelSource = null; outLevel = () => 0; voice = null;
+    if (overhear && !overhear.taken) stopOverhearing();
     if (speaking) {
       speaking = false;
       if (!user || !wasSpeaking) setMode(busy ? "thinking" : "idle");
@@ -810,43 +1081,263 @@
     const vs = speechSynthesis.getVoices().filter((v) => v.localService && v.lang.startsWith("en"));
     return vs.find((v) => /GB/.test(v.lang) && /male|george|ryan|daniel|alan/i.test(v.name)) || vs.find((v) => /GB/.test(v.lang)) || vs[0] || null;
   }
-  async function speak(text) {
+  function speechChunks(text) {
+    const sentences = text.match(/[\s\S]+?(?:[.!?…]+["'’”)\]]*(?=\s|$)|$)\s*/g) || [text];
+    const chunks = [];
+    let current = "";
+    for (const sentence of sentences) {
+      if (!chunks.length && !current) { chunks.push(sentence.trim()); continue; }
+      if (current && (current + sentence).length > 220) { chunks.push(current.trim()); current = ""; }
+      current += sentence;
+    }
+    if (current.trim()) chunks.push(current.trim());
+    const parts = chunks.filter(Boolean);
+    return parts.length ? parts : [text];
+  }
+  // Speaking is a queue: sentences join it as he writes them, each is made
+  // into sound while the one before plays, and talking over him pauses it.
+  function startVoice() {
     stopSpeaking();
-    if (!text) return;
     const controller = new AbortController();
     ttsAbort = controller;
     speaking = true; setMode("speaking");
-    const done = new Promise((resolve) => { endSpeech = resolve; });
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({text}), signal: controller.signal,
-      });
-      if (!speaking || ttsAbort !== controller) return;
-      if (!res.ok) throw new Error("no server voice");
-      const blob = await res.blob();
-      if (ttsAbort !== controller) return;
-      ttsAbort = null;
-      if (!speaking) return;
-      const audio = new Audio(URL.createObjectURL(blob));
-      currentAudio = audio;
-      try { const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination); levelSource = () => rmsOf(an); } catch (e) {}
-      audio.onended = () => { if (currentAudio === audio) stopSpeaking(); };
-      await audio.play();
-    } catch (e) {
-      if (ttsAbort === controller) ttsAbort = null;
-      if (!speaking || e.name === "AbortError") return;
-      const v = localVoice();
-      if (!v) {
-        if (!warnedNoVoice) { warnedNoVoice = true; note("I can't speak out loud on this machine yet. See Settings → Voice."); }
-        stopSpeaking(); return;
+    const q = {parts: [], closed: false, paused: false, wake: null, current: null, all: "", local: false};
+    voice = q;
+    q.done = new Promise((resolve) => { endSpeech = resolve; });
+    const live = () => speaking && voice === q && ttsAbort === controller;
+    const make = (text) => fetch("/api/tts", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text}), signal: controller.signal,
+    }).then((res) => { if (!res.ok) throw new Error("no server voice"); return res.blob(); });
+    const ahead = () => { for (const part of q.parts.slice(0, 2)) if (!part.blob) { part.blob = make(part.text); part.blob.catch(() => {}); } };
+    const poke = () => { if (q.wake) { const w = q.wake; q.wake = null; w(); } };
+    q.push = (text) => {
+      if (!text) return;
+      q.all += " " + text;
+      for (const t of speechChunks(text)) q.parts.push({text: t});
+      ahead(); poke();
+    };
+    q.close = () => { q.closed = true; poke(); };
+    q.pause = () => {
+      q.paused = true;
+      if (q.current) { q.parts.unshift({text: q.current.text, blob: q.current.blob}); q.current = null; }
+      if (currentAudio) { const a = currentAudio; currentAudio = null; a.pause(); a.dispatchEvent(new Event("ended")); }
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      levelSource = null; outLevel = () => 0;
+    };
+    q.resume = () => { if (voice !== q || !speaking) return; q.paused = false; setMode("speaking"); poke(); };
+    (async () => {
+      let spoke = false;
+      while (live()) {
+        if (q.paused || !q.parts.length) {
+          if (!q.paused && q.closed) break;
+          await new Promise((resolve) => { q.wake = resolve; });
+          continue;
+        }
+        const part = q.parts.shift(); q.current = part; ahead();
+        let blob = null;
+        try { blob = await (part.blob || make(part.text)); }
+        catch (e) {
+          if (!live() || e.name === "AbortError") return;
+          // No server voice: the browser's own, without listening over it
+          // (its loudness can't be measured, so he'd hear himself).
+          q.local = true; stopOverhearing();
+          const ok = await sayLocally(part.text);
+          if (!ok) break;
+          if (q.current === part) q.current = null;
+          spoke = true; continue;
+        }
+        if (!live() || q.current !== part) continue;          // paused meanwhile
+        const audio = new Audio(URL.createObjectURL(blob));
+        currentAudio = audio;
+        try {
+          const ac = ctx(), an = ac.createAnalyser(); an.fftSize = 1024;
+          ac.createMediaElementSource(audio).connect(an); an.connect(ac.destination);
+          levelSource = outLevel = () => rmsOf(an);
+        } catch (e) {}
+        const played = new Promise((resolve) => { audio.onended = resolve; audio.onerror = resolve; audio.play().catch(resolve); });
+        if (!q.paused) setMode("speaking");
+        spoke = true;
+        if (!q.local) listenWhileSpeaking();
+        await Promise.race([played, q.done]);
+        if (q.current === part) q.current = null;
       }
+      if (live()) { ttsAbort = null; stopSpeaking(); }
+    })();
+    return q;
+  }
+  function sayLocally(text) {
+    const v = localVoice();
+    if (!v) {
+      if (!warnedNoVoice) { warnedNoVoice = true; note("I can't speak out loud on this machine yet. See Settings → Voice."); }
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(text); u.voice = v; u.rate = 1.02;
       levelSource = () => 0.06 + 0.05 * Math.abs(Math.sin(Date.now() / 120));
-      u.onend = u.onerror = () => stopSpeaking();
+      u.onend = u.onerror = () => resolve(true);
       speechSynthesis.speak(u);
+    });
+  }
+  async function speak(text) {
+    if (!text) { stopSpeaking(); return; }
+    const q = startVoice();
+    q.push(text); q.close();
+    await q.done;
+  }
+
+  // ---- talking over him ----
+  // While he speaks the microphone listens. His own voice reaches it too,
+  // through the speakers, so a sound only counts as the owner when it is
+  // clearly louder than the echo of what he is saying at that moment (the
+  // browser's echo cancellation takes most of it out first). Then he pauses
+  // and listens; what was said decides what happens next.
+  const DISMISS = /^\s*(?:(?:oh|ok(?:ay)?|no|nah|alright|alfred|sorry|actually|hey|wait)[\s,!.]+)*(?:never\s*mind|forget\s+(?:it|that|about\s+it)|that(?:['’]?s|\s+is|\s+will\s+do)\s*(?:enough|fine|all|ok(?:ay)?|alright|it)?|stop(?:\s+(?:talking|there|it|now|please))?|enough|quiet|shush|hush|shut\s+up|skip\s+it|not\s+now|leave\s+it|(?:i\s+)?got\s+it|thanks?(?:\s+you)?|cancel(?:\s+that)?)(?:[\s,.!]+(?:alfred|sir|thanks|thank\s+you|please|then))*[\s.!]*$/i;
+  // Talking over him always stops him: it is not a setting.
+  localStorage.removeItem("alfred.interrupt");
+  function renderInterrupt() {
+    const vp = status && status.voice && status.voice.voiceprint;
+    let line = "Talk over him and he stops. Say “never mind” and he drops it; ask something else and he answers that.";
+    if (vp && vp.available) {
+      line += vp.ready
+        ? " He knows your voice: only you can stop him."
+        : ` Learning your voice: ${vp.samples} of ${vp.needed} messages. Until then anyone can stop him.`;
     }
-    await done;
+    if ($("voicenote")) $("voicenote").textContent = line;
+  }
+  renderInterrupt();
+  function stopOverhearing() {
+    const o = overhear; overhear = null;
+    if (!o) return;
+    clearInterval(o.timer);
+    try { o.src.disconnect(); o.proc.disconnect(); } catch (e) {}
+    o.stream.getTracks().forEach((t) => t.stop());
+  }
+  async function listenWhileSpeaking() {
+    if (overhear || recording || overheardPending || !navigator.mediaDevices) return;
+    if (status && status.voice && !status.voice.stt) return;
+    // Only when the microphone is already allowed: never a prompt mid-sentence.
+    try { const perm = await navigator.permissions.query({name: "microphone"}); if (perm.state !== "granted") return; } catch (e) {}
+    const placeholder = {taken: null, timer: null, stream: {getTracks: () => []}, src: null, proc: null};
+    if (overhear) return;
+    overhear = placeholder;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+    catch (e) { if (overhear === placeholder) overhear = null; return; }
+    if (overhear !== placeholder || !speaking) { stream.getTracks().forEach((t) => t.stop()); if (overhear === placeholder) overhear = null; return; }
+    const ac = ctx(), src = ac.createMediaStreamSource(stream), an = ac.createAnalyser();
+    an.fftSize = 1024; src.connect(an);
+    const proc = ac.createScriptProcessor(4096, 1, 1);
+    const rate = ac.sampleRate, keep = Math.round(rate * 0.6);   // the start of what he said
+    const o = {stream, src, proc, taken: null, timer: null};
+    let ring = [], ringLen = 0;
+    proc.onaudioprocess = (ev) => {
+      const data = new Float32Array(ev.inputBuffer.getChannelData(0));
+      if (o.taken) { o.taken.push(data); return; }
+      ring.push(data); ringLen += data.length;
+      while (ring.length > 1 && ringLen - ring[0].length > keep) ringLen -= ring.shift().length;
+    };
+    src.connect(proc); proc.connect(ac.destination);
+    overhear = o;
+    const started = Date.now(), recentHim = [];
+    let floor = Infinity, echo = 0, loud = 0, heardAt = 0, quietSince = 0;
+    o.timer = setInterval(() => {
+      const m = rmsOf(an), now = Date.now();
+      if (o.taken) {                      // he's paused: wait for the owner to finish
+        if (m > Math.max(0.018, floor * 3)) quietSince = 0; else if (!quietSince) quietSince = now;
+        if ((quietSince && now - quietSince > 800) || now - heardAt > 15000) finish();
+        return;
+      }
+      const him = outLevel();
+      recentHim.push(him); if (recentHim.length > 6) recentHim.shift();   // the echo lags a little
+      const loudestHim = Math.max(...recentHim);
+      if (now - started < 800) {          // first, learn the room and how much of him comes back
+        floor = Math.min(floor, m);
+        if (loudestHim > 0.02) echo = Math.max(echo, m / loudestHim);
+        return;
+      }
+      const threshold = Math.max(0.03, floor * 4, loudestHim * echo * 2.2 + 0.012);
+      if (m > threshold) {
+        if (++loud >= 6) begin();         // about 300 ms of someone else's voice
+      } else {
+        loud = 0;
+        if (loudestHim > 0.02) echo = Math.max(echo * 0.995, m / loudestHim);
+      }
+    }, 50);
+    function begin() {
+      o.taken = ring.slice(); ring = []; heardAt = Date.now(); quietSince = 0;
+      overheardPending = true;
+      if (voice) voice.pause();
+      setMode("paused");
+      reportCompanionActivity({speaking: true});
+    }
+    function finish() {
+      const pcm = o.taken; o.taken = null; stopOverhearing();
+      reportCompanionActivity({speaking: false});
+      heardOver(pcm, rate);
+    }
+  }
+  function soundsLikeHim(text, said) {
+    const words = (t) => (t || "").toLowerCase().match(/[a-z0-9']+/g) || [];
+    const his = new Set(words(said)), heard = words(text);
+    if (!heard.length) return true;
+    return heard.length >= 2 && heard.filter((w) => his.has(w)).length / heard.length >= 0.7;
+  }
+  async function heardOver(chunks, rate) {
+    const q = voice;
+    let text = "", who = {};
+    try {
+      setMode("thinking");
+      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": "audio/wav", "X-Alfred-Voice": "interrupt"}, body: wavOf(chunks, rate)});
+      const d = await res.json().catch(() => ({}));
+      text = (d.text || "").trim();
+      who = d.speaker || {};
+    } catch (e) {}
+    try {
+      if (who.speaker === "alfred" || (who.ready && who.speaker === "someone else")) {
+        // His own voice back from the speakers, or not the owner's: carry on.
+        if (q && voice === q) q.resume(); else setMode(busy ? "thinking" : "idle");
+        return;
+      }
+      if (DISMISS.test(text)) {
+        // "Never mind": he drops it, says nothing more about it.
+        if (chatAbort) { interruptedReply = true; chatAbort.abort(); }
+        stopSpeaking(true);
+        note(`“${text}” · stopped.`);
+        if (handsFree) startListening(true);
+        return;
+      }
+      if (!text || (q && soundsLikeHim(text, q.all))) {
+        // It was his own voice, or nothing he could make out: carry on.
+        if (q && voice === q) q.resume(); else setMode(busy ? "thinking" : "idle");
+        return;
+      }
+      // Anything else: he stops and answers that instead.
+      if (chatAbort) { interruptedReply = true; chatAbort.abort(); }
+      stopSpeaking();
+      for (let i = 0; i < 100 && busy; i++) await new Promise((r) => setTimeout(r, 50));
+      await send(text, "voice");
+    } finally {
+      overheardPending = false;
+    }
+  }
+  function wavOf(chunks, rate) {
+    let total = 0; for (const c of chunks) total += c.length;
+    const all = new Float32Array(total); let at = 0; for (const c of chunks) { all.set(c, at); at += c.length; }
+    const target = 16000, step = rate / target, n = Math.floor(total / step);
+    const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const put = (pos, str) => { for (let i = 0; i < str.length; i++) v.setUint8(pos + i, str.charCodeAt(i)); };
+    put(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); put(8, "WAVE"); put(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, target, true); v.setUint32(28, target * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    put(36, "data"); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const from = Math.floor(i * step), to = Math.max(from + 1, Math.floor((i + 1) * step));
+      let sum = 0; for (let k = from; k < to && k < total; k++) sum += all[k];
+      const sample = Math.max(-1, Math.min(1, sum / (to - from)));
+      v.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+    return new Blob([buf], {type: "audio/wav"});
   }
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
 
@@ -892,7 +1383,7 @@
       if (v > thresh) { heardSpeech = true; quietSince = 0; }
       else if (heardSpeech && !quietSince) quietSince = now;
       $("talklvl").style.width = Math.min(100, v * 700) + "%";
-      if (!holding && heardSpeech && quietSince && now - quietSince > 1300) finishListening();
+      if (!holding && heardSpeech && quietSince && now - quietSince > 800) finishListening();
       else if (!holding && !heardSpeech && now - started > (auto ? 8000 : 15000)) cancelListening(true);
       else if (now - started > 45000) finishListening();
     }, 60);
@@ -915,11 +1406,21 @@
     if (cancelled || (auto && !heardSpeech)) { if (mode !== "stopped") setMode("idle"); return; }
     setMode("thinking");
     try {
-      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm"}, body: blob});
+      const res = await fetch("/api/stt", {method: "POST", headers: {"Content-Type": blob.type || "audio/webm", "X-Alfred-Voice": auto ? "handsfree" : "message"}, body: blob});
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setMode("idle"); note("I can't hear yet. " + (d.hint || d.error || "")); setHandsFree(false); return; }
       const text = (d.text || "").trim();
       if (!text) { setMode("idle"); note("Sorry, I didn't catch that."); if (handsFree) startListening(true); return; }
+      const who = d.speaker || {};
+      if (auto && who.ready && who.speaker === "someone else") {
+        // Hands-free and not his voice: not taken as his message.
+        setMode("idle"); note(`Someone else said “${text}”. I didn't take that as you.`);
+        if (handsFree) startListening(true); return;
+      }
+      if (auto && who.to_someone_else) {
+        setMode("idle"); note(`“${text}” · you sounded like you were talking to someone. Say “Alfred” when it's for me.`);
+        if (handsFree) startListening(true); return;
+      }
       if (busy) {
         setMode("idle");
         if (handsFree && HANDS_FREE_END.test(text)) {
@@ -973,7 +1474,7 @@
   document.addEventListener("keyup", (e) => { if (e.code === "Space" && holding && !isField(document.activeElement)) { e.preventDefault(); releaseTalk(); } });
   function setHandsFree(on) {
     handsFree = on; $("handsfree").classList.toggle("on", on);
-    $("handsfree").textContent = on ? "Hands-free: on" : "Hands-free";
+    $("handsfree").textContent = on ? "on" : "off"; renderVoiceBtn();
     renderMic();
   }
   function renderMic() {
@@ -997,6 +1498,49 @@
     if (handsFree && !busy && !speaking && !recording) startListening(true);
     if (!handsFree && recording) cancelListening();
   };
+
+  // ---- the new look: the rail, the whole conversation, stopping him ----
+  const RAIL = "alfred.rail", talkPage = $("page-talk");
+  function setRail(open, keep = true) {
+    document.body.classList.toggle("rail-closed", !open);
+    $("railbtn").setAttribute("aria-expanded", String(open));
+    if (keep) { try { localStorage.setItem(RAIL, open ? "open" : "closed"); } catch (e) { /* private window */ } }
+  }
+  {
+    let saved = null; try { saved = localStorage.getItem(RAIL); } catch (e) { /* private window */ }
+    setRail(saved ? saved === "open" : innerWidth >= 900, false);
+  }
+  $("railbtn").onclick = () => setRail(document.body.classList.contains("rail-closed"));
+  const toNewest = () => { $("log").scrollTop = $("log").scrollHeight; };
+  function showHistory(open) {
+    talkPage.classList.toggle("history", open);
+    $("earlier").setAttribute("aria-expanded", String(open));
+    $("earliertxt").textContent = open ? "Back to Alfred" : "Earlier";
+    requestAnimationFrame(toNewest);
+  }
+  $("earlier").onclick = () => showHistory(!talkPage.classList.contains("history"));
+  $("log").addEventListener("wheel", (e) => {
+    if (!talkPage.classList.contains("history") && e.deltaY < 0) { e.preventDefault(); showHistory(true); }
+  }, {passive: false});
+  addEventListener("resize", () => { if (!talkPage.classList.contains("history")) toNewest(); });
+  $("hushbtn").onclick = () => {
+    if (chatAbort) chatAbort.abort();
+    stopSpeaking(true);
+    if (recording || handsFree) stopMic();
+  };
+  // Esc closes the menu first; with nothing of his to stop, it closes the whole conversation.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if ($("voicemenu").classList.contains("on")) { e.stopPropagation(); closeMenu(); $("modebtn").focus(); return; }
+    if (talkPage.classList.contains("history") && !busy && !speaking && !recording && !handsFree && !chatAbort) showHistory(false);
+  }, {capture: true});
+  function setOffline(on) {
+    if (on === offline) return;
+    offline = on;
+    document.body.classList.toggle("offline", on);
+    $("text").placeholder = on ? "He'll answer once his server is back…" : "Talk to Alfred…";
+    if (mode === "idle") setMode("idle");
+  }
 
   // ---- pages ----
   let page = "talk", wtab = "projects";
@@ -1066,8 +1610,8 @@
   document.querySelectorAll("#side .nav").forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
   document.querySelectorAll("[data-wtab]").forEach((b) => { b.onclick = () => showTab(b.dataset.wtab); });
   $("needs").onclick = () => {
-    const card = $("logi").querySelector(".approval");
-    if (card) card.scrollIntoView({behavior: "smooth", block: "center"}); else showPage("devices");
+    trayOpen = !trayOpen;
+    renderNeeds($("asks").querySelectorAll(".approval").length);
   };
 
   // ---- Workshop and the project panel in Talk ----
@@ -1142,16 +1686,6 @@
     const named = ((workshop && workshop.projects) || []).find((p) => p.name && low.includes(p.name.toLowerCase()));
     projView = named ? named.id : null; setProjPanel(true);
   }
-  function applyTheme(theme) {
-    document.body.classList.toggle("light", theme === "light");
-    $("themebtn").textContent = theme === "light" ? "Switch to graphite" : "Switch to ivory";
-    readColors();
-  }
-  applyTheme(localStorage.getItem("alfred.theme") || "dark");
-  $("themebtn").onclick = () => {
-    const theme = document.body.classList.contains("light") ? "dark" : "light";
-    localStorage.setItem("alfred.theme", theme); applyTheme(theme);
-  };
 
 
   // ---- machines ----
@@ -1221,15 +1755,16 @@
     renderInline(actions);
     const box = $("actions");
     $("approvals").textContent = actions.length ? String(actions.length) : "";
-    $("needs").textContent = actions.length === 1 ? "1 thing is waiting for your OK" : `${actions.length} things are waiting for your OK`;
-    $("needs").classList.toggle("on", actions.length > 0);
+    renderNeeds(actions.length);
     if (!actions.length) { box.innerHTML = '<div class="empty">Nothing waiting.</div>'; return; }
     box.innerHTML = "";
     for (const a of actions) box.appendChild(actionCard(a, false));
   }
   function actionCard(a, inline) {
     const div = document.createElement("div"); div.className = inline ? "approval" : "action"; div.dataset.id = a.id;
-    div.innerHTML = `${inline ? '<div class="lab">Needs your OK</div>' : ""}<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
+    const waited = a.created_at ? Date.now() / 1000 - a.created_at : 0;
+    if (inline && waited > 12 * 3600) div.classList.add("stale");
+    div.innerHTML = `${inline ? `<div class="lab">Needs your OK<span class="age">${a.created_at ? "· asked " + ago(a.created_at) : ""}</span></div>` : ""}<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
       <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
     div.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
       b.onclick = async () => {
@@ -1242,19 +1777,23 @@
     });
     return div;
   }
+  // Waiting approvals sit just above the bar: the newest first, the rest folded.
+  let trayOpen = false;
+  function renderNeeds(count) {
+    $("tray").classList.toggle("fold", !trayOpen);
+    $("needs").classList.toggle("on", count > 1);
+    $("needs").textContent = trayOpen ? "Show fewer" : `+${count - 1} waiting`;
+    $("needs").setAttribute("aria-expanded", String(trayOpen));
+  }
   function renderInline(actions) {
-    const logi = $("logi"), ids = new Set(actions.map((a) => String(a.id)));
-    logi.querySelectorAll(".approval").forEach((el) => { if (!ids.has(el.dataset.id)) el.remove(); });
-    for (const a of actions) {
-      if (logi.querySelector(`.approval[data-id="${a.id}"]`)) continue;
-      const card = actionCard(a, true);
-      const anchor = [...logi.querySelectorAll(".msg.alfred[data-at]")].find((m) => Number(m.dataset.at) >= (a.created_at || 0) - 1);
-      if (anchor) {
-        let ref = anchor;
-        while (ref.nextElementSibling && ref.nextElementSibling.classList.contains("approval")) ref = ref.nextElementSibling;
-        ref.after(card);
-      } else logi.appendChild(card);
+    const box = $("asks"), ids = new Set(actions.map((a) => String(a.id)));
+    box.querySelectorAll(".approval").forEach((el) => { if (!ids.has(el.dataset.id)) el.remove(); });
+    const newest = [...actions].sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    for (const a of newest) {
+      const card = box.querySelector(`.approval[data-id="${a.id}"]`) || actionCard(a, true);
+      box.appendChild(card);
     }
+    if (actions.length < 2) trayOpen = false;
   }
   function renderNotices(notices) {
     const box = $("notices");
@@ -1304,7 +1843,9 @@
     if (!companion) return;
     document.querySelectorAll("[data-companion-mode]").forEach((button) => {
       button.classList.toggle("on", button.dataset.companionMode === companion.mode);
+      button.setAttribute("aria-pressed", String(button.dataset.companionMode === companion.mode));
     });
+    $("modename").textContent = {quiet: "Quiet", normal: "Normal", company: "Keep me company"}[companion.mode] || "Normal";
     const [start = "", end = ""] = String(companion.quiet_hours || "").split("-");
     if (!quietDirty) {
       $("quiet-start").value = start;
@@ -1406,167 +1947,6 @@
       await refresh();
     } catch (err) { $("companion-hint").textContent = err.message; }
   };
-
-  // ---- C.A.T. handoffs ----
-  const catCards = new Map();
-  function renderCat(requests) {
-    const box = $("catlist");
-    const items = Array.isArray(requests) ? requests : [];
-    const ids = new Set(items.map((item) => item.id));
-    for (const [id, card] of catCards) {
-      if (!ids.has(id)) { card.element.remove(); catCards.delete(id); }
-    }
-    if (!items.length) {
-      box.innerHTML = '<div class="empty">No requests yet.</div>';
-      return;
-    }
-    box.querySelector(".empty")?.remove();
-    const orderedCards = [];
-    for (const item of items) {
-      const id = String(item.id || "");
-      const context = Array.isArray(item.context) ? item.context : [];
-      const approved = context.flatMap((entry, index) =>
-        entry.approved ? [index] : []);
-      const signature = JSON.stringify([
-        item.status, item.question, approved, item.reply, item.decision_id,
-      ]);
-      const prior = catCards.get(id);
-      if (prior && prior.signature === signature) {
-        orderedCards.push(prior.element);
-        continue;
-      }
-      const replyDraft = prior?.element.querySelector(".cat-reply")?.value || "";
-      const decisionDraft = prior?.element.querySelector(".cat-decision")?.value || "";
-      const card = document.createElement("div");
-      card.className = "cat-card";
-      card.dataset.catId = id;
-      const head = `<div class="row"><span class="tag">${esc(id)}</span><span class="tag">${esc(item.status)}</span></div>
-        <div class="cat-question">${esc(item.question)}</div>`;
-      if (item.status === "pending") {
-        const checks = context.map((entry, index) => `
-          <label class="cat-context"><input type="checkbox" data-cat-context="${index}" ${entry.approved ? "checked" : ""}>
-            <span>${esc(entry.label)}: ${esc(entry.text)}</span></label>`).join("");
-        card.innerHTML = `${head}
-          <div class="cat-context-list">${checks || '<div class="hint">No project context available.</div>'}</div>
-          <pre class="cat-request">${esc(item.request_text)}</pre>
-          <div class="row"><button class="btn" data-cat-action="copy">Copy</button>
-            <button class="btn danger" data-cat-action="cancel">Cancel</button></div>
-          <textarea class="f cat-reply" rows="4" placeholder="Paste C.A.T.'s reply here">${esc(replyDraft)}</textarea>
-          <div class="row"><button class="btn primary" data-cat-action="reply">Add reply</button></div>
-          <div class="cat-error" data-cat-error></div>`;
-      } else if (item.status === "answered") {
-        const sources = (Array.isArray(item.sources) ? item.sources : [])
-          .filter((source) => {
-            if (!/^https?:\/\//i.test(source)) return false;
-            try { return ["http:", "https:"].includes(new URL(source).protocol); }
-            catch (err) { return false; }
-          })
-          .map((source) => `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">${esc(source)}</a>`)
-          .join("");
-        const decision = item.decision_id !== null
-          ? '<div class="hint">Saved as a project decision.</div>'
-          : item.project_id
-            ? `<input class="f cat-decision" placeholder="Decision to keep" value="${esc(decisionDraft)}">
-              <div class="row"><button class="btn primary" data-cat-action="decision">Save as project decision</button></div>`
-            : '<div class="hint">Not in a project, so there\'s nowhere to save a decision.</div>';
-        card.innerHTML = `${head}
-          <div class="cat-answer">${esc(item.reply)}</div>
-          ${sources ? `<div class="hint">Sources</div><div class="cat-sources">${sources}</div>` : ""}
-          <div class="row"><button class="btn" data-cat-action="speak">Read aloud</button></div>
-          ${decision}<div class="cat-error" data-cat-error></div>`;
-      } else {
-        card.innerHTML = `${head}<div class="hint">This request was cancelled.</div>`;
-      }
-      if (prior) prior.element.replaceWith(card);
-      catCards.set(id, {signature, element: card});
-      orderedCards.push(card);
-    }
-    for (let index = 0; index < orderedCards.length; index++) {
-      const card = orderedCards[index], current = box.children[index];
-      if (current !== card) box.insertBefore(card, current || null);
-    }
-  }
-  function catError(card, message) {
-    const output = card.querySelector("[data-cat-error]");
-    if (output) output.textContent = message;
-  }
-  async function copyCatRequest(card) {
-    const text = card.querySelector(".cat-request")?.textContent || "";
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return;
-      }
-    } catch (err) {}
-    const pre = card.querySelector(".cat-request");
-    if (!pre || !document.execCommand) throw new Error("Couldn't copy the request.");
-    const selection = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(pre);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    let copied = false;
-    try { copied = document.execCommand("copy"); }
-    finally { selection.removeAllRanges(); }
-    if (!copied) throw new Error("Couldn't copy the request.");
-  }
-  function applyCatList(items) {
-    if (status) status.cat = items;
-    renderCat(items);
-  }
-  $("catlist").addEventListener("change", async (event) => {
-    const checkbox = event.target.closest("[data-cat-context]");
-    if (!checkbox) return;
-    const card = checkbox.closest("[data-cat-id]");
-    const id = card.dataset.catId;
-    const approved = [...card.querySelectorAll("[data-cat-context]:checked")]
-      .map((input) => Number(input.dataset.catContext));
-    const copyButton = card.querySelector('[data-cat-action="copy"]');
-    if (copyButton) copyButton.disabled = true;
-    try {
-      const result = await api(`/api/cat/${encodeURIComponent(id)}/context`, {
-        method: "POST", body: {approved},
-      });
-      applyCatList(result.cat);
-    } catch (err) {
-      checkbox.checked = !checkbox.checked;
-      if (copyButton) copyButton.disabled = false;
-      catError(card, err.message);
-    }
-  });
-  $("catlist").addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-cat-action]");
-    if (!button) return;
-    const card = button.closest("[data-cat-id]");
-    const id = card.dataset.catId;
-    const action = button.dataset.catAction;
-    if (action === "speak") {
-      speak(card.querySelector(".cat-answer")?.textContent || "");
-      return;
-    }
-    if (action === "copy") {
-      try { await copyCatRequest(card); note("Copied the C.A.T. request."); }
-      catch (err) { catError(card, err.message); }
-      return;
-    }
-    let path, body = {};
-    if (action === "cancel") path = "cancel";
-    else if (action === "reply") {
-      path = "reply"; body = {text: card.querySelector(".cat-reply").value};
-    } else if (action === "decision") {
-      path = "decision"; body = {decision: card.querySelector(".cat-decision").value};
-    } else return;
-    button.disabled = true;
-    try {
-      const result = await api(`/api/cat/${encodeURIComponent(id)}/${path}`, {
-        method: "POST", body,
-      });
-      applyCatList(result.cat);
-    } catch (err) {
-      button.disabled = false;
-      catError(card, err.message);
-    }
-  });
 
   // ---- memory: inspect and correct what he remembers ----
   let memory = null, memTab = "facts";
@@ -1963,9 +2343,9 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
   async function refresh() {
     try {
       status = await api("/api/status");
+      setOffline(false);
       renderNodes(status.nodes); renderActions(status.pending_actions);
-      renderCat(status.cat);
-      renderCompanion(status.companion);
+      renderCompanion(status.companion); renderInterrupt();
       if (page === "workshop" || projOpen) loadWorkshop();
       renderNotices(status.recent_notices || status.notices); renderJoin(status.bus);
       const watched = (status.recent_notices || []).filter((n) => n.kind === "watched" || n.kind === "watch_failed").map((n) => n.id);
@@ -1980,8 +2360,6 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       const waiting = status.pending_actions.length;
       $("badge").textContent = waiting; $("badge").classList.toggle("on", waiting > 0);
       $("machbadge").textContent = unassigned; $("machbadge").classList.toggle("on", unassigned > 0);
-      const catWaiting = (status.cat || []).filter((r) => r.status === "pending").length;
-      $("catbadge").textContent = catWaiting; $("catbadge").classList.toggle("on", catWaiting > 0);
       const proj = status.projects.find((p) => p.id === status.default_project);
       $("project").textContent = proj ? proj.name : "";
       const projectChanged = lastDefaultProject !== null && lastDefaultProject !== status.default_project;
@@ -1989,6 +2367,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
       if (projectChanged) await loadHistory();
     } catch (err) {
       $("eyestext").textContent = "offline";
+      setOffline(true);
     }
   }
   $("refresh").onclick = refresh;
@@ -1997,7 +2376,7 @@ cd Alfred &amp;&amp; ./install.sh worker</pre>
 
   (async () => {
     const h = await fetch("/api/health").then((r) => r.json()).catch(() => null);
-    if (!h) { note("The server isn't answering. Is run_server.py running?", "err"); return; }
+    if (!h) { setOffline(true); note("The server isn't answering. Is run_server.py running?", "err"); return; }
     await loadHistory(); await refresh();
     setInterval(refresh, 5000);
     $("text").focus();
