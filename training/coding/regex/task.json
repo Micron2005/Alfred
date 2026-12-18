@@ -1,0 +1,4 @@
+{
+  "title": "A regular-expression engine",
+  "brief": "Write full_match(pattern: str, text: str) -> bool, True when the whole text matches the pattern. Support: literal characters; '.' (any one character); '*' (zero or more), '+' (one or more) and '?' (zero or one) after a character, '.', a class or a group; '|' alternation (lowest precedence); '(' and ')' for grouping; character classes '[abc]', ranges '[a-z0-9]' and negated classes '[^...]'; and backslash escapes that match a special character literally ('\\.', '\\*', '\\(', '\\[', '\\\\' and so on). No other syntax will be used and you may not use the re module. Raise ValueError for a malformed pattern: an unbalanced parenthesis or bracket, a quantifier with nothing before it (including right after '(' or '|'), or a trailing backslash. It must not take exponential time: a pattern like '(a*)*b' against thirty a's must answer in well under a second."
+}

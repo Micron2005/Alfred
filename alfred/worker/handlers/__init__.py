@@ -41,6 +41,8 @@ HANDLER_MODULES = [
     "alfred.worker.handlers.screen",
     "alfred.worker.handlers.hands",
     "alfred.worker.handlers.speech",
+    "alfred.worker.handlers.security",
+    "alfred.worker.handlers.codesetup",
 ]
 
 

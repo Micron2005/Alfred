@@ -1,0 +1,4 @@
+{
+  "title": "Cheapest path across a weighted grid",
+  "brief": "Write shortest_path(grid, start, goal). grid is a list of equal-length strings: '#' is a wall, '.' is open ground costing 1, and a digit '1'-'9' is ground costing that digit. start and goal are (row, col) tuples. From any cell you may move to any of its 8 neighbours. Entering a cell costs that cell's cost; a diagonal move costs that cell's cost times sqrt(2). A diagonal move is only allowed when neither of the two cells it squeezes between is a wall (no cutting corners). The start cell itself costs nothing. Return (cost, path): path is the list of (row, col) cells from start to goal inclusive and cost is the cheapest possible total. Return None if the goal can't be reached, or if start or goal is a wall or outside the grid. If start == goal, return (0.0, [start]). Grids can be up to 200 x 200; each must finish within a few seconds."
+}
