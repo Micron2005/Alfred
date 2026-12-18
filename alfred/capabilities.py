@@ -36,6 +36,15 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         min_ram_gb=2, needs_model=True, weight="medium",
     ),
     Capability(
+        "code.setup", "Start a new Python project: README, tests, .gitignore, git",
+        binaries=["python3"], min_ram_gb=1, weight="light",
+    ),
+    Capability(
+        "security.check", "Read-only security check of this PC and a folder: firewall, "
+        "antivirus, open ports, updates, secrets in files. Changes nothing.",
+        min_ram_gb=0.5, weight="light", owner_only=True,
+    ),
+    Capability(
         "code.test", "Run a test suite and report pass/fail",
         binaries=["python3"], min_ram_gb=2, weight="medium",
     ),

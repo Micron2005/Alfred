@@ -64,28 +64,80 @@ def _artifact_path(cfg: dict, task: Task, name: str) -> Path:
     return directory / name
 
 
+def _packs_for(cfg: dict, capability: str, prompt: str):
+    from alfred.skills.packs import USER, guidance, load_packs, pick
+    extra = (cfg.get("skills") or {}).get("folder")
+    picked = pick(load_packs(Path(extra).expanduser() if extra else USER), capability, prompt)
+    return picked, guidance(picked)
+
+
 @handler("code.write")
 async def code_write(task: Task, cfg: dict) -> TaskResult:
-    context = "\n".join(f"- {k}: {v}" for k, v in task.inputs.items())
-    prompt = (
-        f"Write {task.inputs.get('language', 'Python')} code for this task.\n\n"
-        f"Task: {task.prompt}\n\n"
-        f"Context:\n{context}\n\n"
-        "Return only the code, no prose, no fences."
-    )
-    code = await llm.complete(prompt, cfg, model=cfg["worker"].get("code_model"))
-    code = re.sub(r"^```[a-z]*\n|```$", "", code.strip(), flags=re.MULTILINE)
-
+    language = str(task.inputs.get("language", "Python"))
     filename = task.inputs.get("filename", "generated.py")
     path = _artifact_path(cfg, task, filename)
+    skills = cfg.get("skills") or {}
+    model = cfg["worker"].get("code_model")
+    picked, guide = _packs_for(cfg, "code.write", task.prompt)
+    pack_line = "Packs: " + (", ".join(p.name for p in picked) or "none") + "."
+
+    use_helpers = (language.lower() in ("python", "py", "python3")
+                   and task.inputs.get("helpers", skills.get("helpers", True)) is not False)
+    if use_helpers:
+        from alfred.cadlab.notebook import Notebook
+        from alfred.skills.codescan import summary as security_summary
+        from alfred.skills.helpers import NOTEBOOK, run_helpers
+
+        async def ask(prompt: str, role: str) -> str:
+            return await llm.complete(prompt, cfg, model=model, json_mode=(role == "reviewer"))
+
+        folder = Path(skills.get("notebook") or NOTEBOOK).expanduser()
+        notebook = Notebook(folder, Path(__file__).resolve().parents[2] / "skills" / "builtin")
+        context = "\n".join(f"- {k}: {v}" for k, v in task.inputs.items() if not str(k).startswith("_"))
+        report = await run_helpers(task.prompt + (f"\n\nContext:\n{context}" if context else ""),
+                                   ask, model or "", path.parent, notebook, guide,
+                                   budget=int(skills.get("budget", 3)))
+        if not report.code:
+            return fail(task, f"{pack_line} Helpers: {', '.join(report.helpers)}. No usable code after "
+                              f"{report.attempts} attempt(s): " + "; ".join(e[:200] for e in report.errors[:2]))
+        path.write_text(report.code, encoding="utf-8")
+        lines = report.code.count("\n") + 1
+        if report.passed_own:
+            tested = f"Passed his own {report.own_tests} tests on attempt {report.attempts}"
+        elif not report.errors:
+            tested = f"Loads cleanly on attempt {report.attempts}, but his tester wrote no usable tests"
+        else:
+            tested = (f"Still failing after {report.attempts} attempt(s): "
+                      + "; ".join(e.splitlines()[0][:160] for e in report.errors[:2]))
+        summary = (f"{pack_line} Helpers: {', '.join(report.helpers)}. {tested}; "
+                   f"{security_summary(report.security)}. Wrote {path} ({lines} lines). "
+                   "Unverified by an independent test suite.")
+        return ok(task, summary=summary, artifacts=[path.as_uri()], data={
+            "lines": lines, "language": language, "packs": [p.name for p in picked],
+            "helpers": report.helpers, "own_tests": report.own_tests,
+            "passed_own": report.passed_own, "attempts": report.attempts,
+            "still_failing": bool(report.errors),
+            "security": [{"level": f.level, "rule": f.rule, "line": f.line} for f in report.security],
+        })
+
+    context = "\n".join(f"- {k}: {v}" for k, v in task.inputs.items())
+    prompt = (
+        f"Write {language} code for this task.\n\n"
+        f"Task: {task.prompt}\n\n"
+        f"Context:\n{context}\n\n"
+        + (guide + "\n" if guide else "")
+        + "Return only the code, no prose, no fences."
+    )
+    code = await llm.complete(prompt, cfg, model=model)
+    code = re.sub(r"^```[a-z]*\n|```$", "", code.strip(), flags=re.MULTILINE)
     path.write_text(code)
 
     lines = code.count("\n") + 1
     return ok(
         task,
-        summary=f"Wrote {path} ({lines} lines). Untested.",
+        summary=f"{pack_line} Wrote {path} ({lines} lines). Untested.",
         artifacts=[path.as_uri()],
-        data={"lines": lines, "language": task.inputs.get("language", "python")},
+        data={"lines": lines, "language": language, "packs": [p.name for p in picked]},
     )
 
 

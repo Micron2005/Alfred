@@ -1,0 +1,4 @@
+{
+  "title": "A calculator: evaluate an expression",
+  "brief": "Write evaluate(expression: str) -> float. Numbers are integers or decimals such as 3, 4.5 or .5 (no exponent notation). Operators: + - * / and ^ (power), and parentheses. Spaces may appear anywhere between tokens. Precedence, highest first: ^ (right-associative, so 2^3^2 = 512); then unary minus and unary plus; then * and / (left to right); then + and - (left to right). Unary minus binds looser than ^, so -2^2 = -4, but an exponent may itself start with a unary minus, so 2^-1 = 0.5. Unary signs may repeat (--2 = 2). Division is true division. There is no implicit multiplication: 3(2) is an error. Raise ValueError for anything malformed (empty input, an unknown character, unbalanced parentheses, two numbers in a row, a dangling operator, a number like 1.2.3) and for division by zero. Always return a float."
+}

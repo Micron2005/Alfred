@@ -77,6 +77,11 @@ INPUT_HINTS = {
         "program that runs unattended (arguments or a built-in self-check, not "
         "input() prompts) so it can be tested"
     ),
+    "code.setup": "inputs: {\"name\": str, \"venv\": bool (only if asked)}",
+    "security.check": (
+        "inputs: {\"folder\": str (optional; the folder to scan for leaked keys, default "
+        "Alfred's own)} — read-only, safe to run straight away"
+    ),
     "code.test": (
         "inputs: {\"command\": str, \"stdin\": str (optional, fed to the program), "
         "\"workdir\": str (optional; when it depends_on a code.write it runs where "
@@ -342,10 +347,27 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
             return False, f"tests failed: {result.data.get('failures')}"
         return True, "test suite passed"
 
+    if task.capability == "code.setup":
+        if not result.data.get("smoke_passed"):
+            return False, "project made but its first test did not pass"
+        return True, "project made and its first test passes"
+
     if task.capability.startswith("code."):
         if not result.artifacts:
             return False, "no code artifact produced"
+        if result.data.get("still_failing"):
+            return False, "code produced but it still fails his own checks"
+        if result.data.get("passed_own"):
+            return True, (f"code produced; passed his own {result.data.get('own_tests', 0)} tests, "
+                          "unverified by an independent suite")
         return True, "code produced, not yet tested"
+
+    if task.capability == "security.check":
+        counts = result.data.get("counts") or {}
+        if not result.data.get("checks"):
+            return False, "no checks were run"
+        return True, (f"checked: {counts.get('problem', 0)} problem(s), {counts.get('warn', 0)} "
+                      f"warning(s), {counts.get('unchecked', 0)} not checked")
 
     if task.capability.startswith("calc."):
         if not result.summary.strip():

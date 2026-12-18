@@ -1,0 +1,4 @@
+{
+  "title": "Inverse kinematics for a two-link arm",
+  "brief": "Write solve_ik(l1, l2, x, y) for a planar two-link arm. The shoulder is at the origin; link 1 has length l1, link 2 has length l2. theta1 is the angle of link 1 from the +X axis; theta2 is the angle of link 2 relative to link 1 (radians, counter-clockwise positive). The hand is at (l1*cos(t1) + l2*cos(t1 + t2), l1*sin(t1) + l2*sin(t1 + t2)). Return a list of every (theta1, theta2) tuple that puts the hand at (x, y): two when the point can be reached two ways (elbow one way or the other), one when the arm must be fully stretched or fully folded, and an empty list when the point is out of reach. Every angle must be normalised to the range (-pi, pi]. Treat a distance within 1e-9 of a reach limit as exactly on it. You will never be asked for the shoulder itself (x = y = 0)."
+}

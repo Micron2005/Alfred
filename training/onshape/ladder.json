@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "about": "The practice ladder: a phone stand up to the parts of a robotic arm. Every rung is graded from the exported STL alone, so the same ladder grades any model. Probes are points (mm) in the part's own frame: the bounding box's low corner at 0,0,0, X across, Y front to back, Z up.",
+  "conventions": "Millimetres. X across, Y front to back (front at the low Y side), Z up. The part sits on the XY plane. Where it sits otherwise does not matter: the grader moves it so its lowest corner is at 0,0,0.",
+  "pass_to_unlock": 2,
+  "rungs": [
+    {
+      "id": "block",
+      "title": "Warm-up: a plain block",
+      "brief": "A solid block 40 mm across (X), 30 mm deep (Y), 10 mm tall (Z).",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [39.8, 40.2], "y": [29.8, 30.2], "z": [9.8, 10.2]},
+        "volume_mm3": [11800, 12200],
+        "inside": [[20, 15, 5], [2, 2, 2]],
+        "outside": []
+      }
+    },
+    {
+      "id": "block-hole",
+      "title": "Warm-up: a block with a hole",
+      "brief": "The same 40 x 30 x 10 mm block with one round hole, 6 mm across, straight down through its centre (Z).",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [39.8, 40.2], "y": [29.8, 30.2], "z": [9.8, 10.2]},
+        "volume_mm3": [11620, 11820],
+        "inside": [[5, 5, 5], [20, 22, 5]],
+        "outside": [[20, 15, 5], [20, 15, 1], [20, 15, 9]]
+      }
+    },
+    {
+      "id": "phone-stand",
+      "title": "A phone stand for an iPhone 14",
+      "brief": "A desk stand for an iPhone 14 (146.7 x 71.5 x 7.8 mm), one solid piece. Base plate: 90 mm across (X), 80 mm deep (Y), 6 mm thick, lying on Z = 0. Front lip: along the front edge (Y from 0 to 6), the full 90 mm across, rising 14 mm above the base top (to Z = 20), so the phone's bottom edge can't slide off. Back rest: a plate 90 mm across and 6 mm thick whose foot sits on the base top at the back edge (Y from 74 to 80), 100 mm long, leaning backwards (towards +Y) 15 degrees from vertical. The phone rests in the open space between the lip and the back rest.",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [89.5, 90.5], "y": [95, 112], "z": [95, 110]},
+        "volume_mm3": [88000, 112000],
+        "inside": [[45, 40, 3], [45, 3, 13], [5, 77, 30]],
+        "outside": [[45, 20, 15], [45, 40, 60], [45, 3, 40]]
+      }
+    },
+    {
+      "id": "servo-mount",
+      "title": "A mount for an SG90 micro servo",
+      "brief": "A flat plate 40 mm across (X), 20 mm deep (Y), 4 mm thick (Z). Through its centre, a rectangular opening 23 mm across (X) by 12.5 mm deep (Y) for the servo body. Two round screw holes, 2.2 mm across, straight through, on the plate's centre line (Y = 10), 27.8 mm apart and centred (at X = 6.1 and X = 33.9).",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [39.8, 40.2], "y": [19.8, 20.2], "z": [3.9, 4.1]},
+        "volume_mm3": [1985, 2055],
+        "inside": [[2, 10, 2], [20, 2, 2], [20, 18, 2], [38, 10, 2]],
+        "outside": [[20, 10, 2], [6.1, 10, 2], [33.9, 10, 2], [10, 10, 2]]
+      }
+    },
+    {
+      "id": "arm-link",
+      "title": "An arm link",
+      "brief": "A flat bar 6 mm thick (Z) and 15 mm wide (Y) with fully rounded ends (each end a half circle 15 mm across), 100 mm long overall (X). A round hole 5 mm across, straight through, at the centre of each rounded end (85 mm apart: at X = 7.5 and X = 92.5, Y = 7.5).",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [99.6, 100.4], "y": [14.8, 15.2], "z": [5.9, 6.1]},
+        "volume_mm3": [8350, 8600],
+        "inside": [[50, 7.5, 3], [3, 7.5, 3], [97, 7.5, 3]],
+        "outside": [[7.5, 7.5, 3], [92.5, 7.5, 3], [0.6, 0.6, 3], [99.4, 14.4, 3]]
+      }
+    },
+    {
+      "id": "turn-base",
+      "title": "A turning base",
+      "brief": "A round disc 80 mm across and 10 mm thick, lying flat. A centre hole 8 mm across, straight through. Four screw holes 3.2 mm across, straight through, evenly spaced on a circle 60 mm across around the centre (at 0, 90, 180 and 270 degrees, the first one along +X).",
+      "checks": {
+        "solids": 1,
+        "size_mm": {"x": [79.6, 80.4], "y": [79.6, 80.4], "z": [9.9, 10.1]},
+        "volume_mm3": [49000, 49900],
+        "inside": [[40, 55, 5], [55, 40, 5], [40, 24, 5]],
+        "outside": [[40, 40, 5], [70, 40, 5], [10, 40, 5], [40, 70, 5], [40, 10, 5], [2, 2, 5]]
+      }
+    },
+    {
+      "id": "arm-kit",
+      "title": "The arm, as a kit of parts",
+      "brief": "Every part a simple arm needs, laid out side by side in one Part Studio, not touching: one turning base, two arm links and one SG90 servo mount, each exactly as described on its own rung (turning base: 80 mm disc, 10 mm thick, 8 mm centre hole, four 3.2 mm holes on a 60 mm circle; arm link: 100 x 15 x 6 mm with rounded ends and 5 mm holes 85 mm apart; servo mount: 40 x 20 x 4 mm plate, 23 x 12.5 mm opening, 2.2 mm holes 27.8 mm apart). Leave at least 5 mm between parts.",
+      "checks": {
+        "solids": 4,
+        "volume_mm3": [67300, 69500]
+      }
+    }
+  ]
+}
