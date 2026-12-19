@@ -38,7 +38,7 @@ DEFAULTS: dict = {
     },
     "companion": {
         "mode": "normal",
-        "quiet_hours": "22:00-08:00",
+        "quiet_hours": "",  # no fixed quiet hours: he sleeps when told to
         "test_mode": False,
     },
 }

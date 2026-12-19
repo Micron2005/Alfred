@@ -471,6 +471,98 @@
   @media (max-height: 780px) { #hint { display: none; } #log { max-height: 13vh; } }
   @media (max-height: 640px) { #page-talk:not(.history) #log, #page-talk:not(.history) #earlier { display: none; } }
 
+  /* ================================================================
+     Finishing the new look (as the approved mockup): a clean rail,
+     no corner pills on Talk, his lines as notes, one-line approvals,
+     and the other pages as brass-labelled cards.
+     ================================================================ */
+  /* the rail: pages at the top, Settings at the bottom; what's switched on lives on Devices */
+  #sidefoot { order: 2; margin-top: auto; padding: 8px 0 4px; }
+  #sidefoot .chip, #sidefoot #camchip, #clocktext { display: none !important; }
+  #sidenav2 { order: 3; margin-top: 0; padding-top: 0; border-top: 0; }
+  body:not(.rail-closed) #side .nbadge { margin-left: auto; }
+
+  /* page heads: a serif title and one quiet line under it; nothing in the corner on Talk */
+  #pagehead { flex-wrap: wrap; row-gap: 2px; padding: 30px clamp(20px, 4vw, 56px) 0; }
+  #pagehead #project, #pagehead #projbtn { display: none !important; }
+  body[data-page="talk"] #pagehead { display: none; }
+  #pagesub { flex-basis: 100%; margin: 0; color: var(--dim); }
+  #pagesub:empty { display: none; }
+  .pagebody { padding-top: 22px; padding-bottom: 90px; }
+
+  /* the conversation: yours plain on the right, his a serif note signed ALFRED */
+  .msg.you .body { background: none; border: 0; padding: 0; border-radius: 0; color: var(--dim); }
+  .msg.you .meta { display: none; }
+  .msg.alfred { display: block; max-width: 100%; }
+  .msg.alfred .body { display: inline; }
+  .msg.alfred .body:not(.dots)::before { content: "Alfred"; font-family: var(--sans); font-size: 11.5px; letter-spacing: var(--track);
+    text-transform: uppercase; color: var(--brass); margin-right: 10px; }
+  .msg.alfred .meta { display: inline; opacity: 1; margin-left: 8px; font-family: var(--sans); font-size: 12px; }
+  .msg.alfred .evidence { margin-top: 8px; font-family: var(--sans); }
+  .msg.remark .body { border-left: 0; padding-left: 0; }
+  #log .inner { gap: 10px; }
+
+  /* waiting for your OK: one amber line above the bar */
+  #asks .approval { flex-wrap: nowrap; gap: 8px 12px; padding: 8px 10px 8px 18px; border-left-width: 1px; }
+  #asks .approval .what { flex: 1 1 auto; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #asks .approval .age, .action .age { color: var(--faint); font-size: 12.5px; white-space: nowrap; }
+  #asks .approval .btn, .action .btn { flex: none; }
+  @media (max-width: 640px) { #asks .approval { flex-wrap: wrap; } #asks .approval .what { white-space: normal; flex-basis: 100%; } }
+
+  /* cards: small brass-grey labels, serif only for names */
+  .pagebody .sec h3 { font-family: var(--sans); font-size: 11.5px; font-weight: 400; letter-spacing: var(--track);
+    text-transform: uppercase; color: var(--faint); margin: 0 0 10px; }
+  .pagebody .sec h3 .count { color: var(--amber); letter-spacing: 0; }
+  .pagebody .sec h3 .tag { letter-spacing: 0; text-transform: none; }
+  .action { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 0; border-top: 1px solid var(--line); }
+  .action:first-child { border-top: 0; }
+  .action .what { flex: 1 1 220px; margin: 0; font-size: 14px; }
+
+  /* Devices: the four things he can see or touch, as tiles */
+  .permgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .perm, .perm:first-of-type { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line);
+    border-radius: 14px; background: #1a1a1b; }
+  .perm .pbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .perm .what { width: auto; font-weight: 400; font-size: 14.5px; }
+  .perm .state { font-size: 12.5px; color: var(--faint); line-height: 1.4; }
+  .pip { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .perm.live .pip { background: var(--brass); box-shadow: 0 0 8px rgba(var(--c),.7); }
+  .perm.live .state { color: var(--brass); }
+  #drivebox { border-color: rgba(209,122,112,.5); border-radius: 14px; }
+  #countdown { font-size: 30px; letter-spacing: .12em; }
+  .btn.stop { border-radius: 18px; padding: 0 26px; min-height: 44px; color: #1a1a1b; letter-spacing: var(--track); }
+
+  /* Workshop: each project its own card */
+  .wpane[data-pane="projects"] > .sec { background: none; border: 0; padding: 0; }
+  .wpane[data-pane="projects"] > .sec > h3 { display: none; }
+  #projlist .proj, #projlist .proj:first-of-type { border: 1px solid var(--line); border-radius: 16px; padding: 16px 20px;
+    margin-bottom: 12px; background: var(--card); transition: border-color .25s; }
+  #projlist .proj:hover { border-color: rgba(var(--c),.35); }
+  #projlist .proj .pname { font-size: 18px; color: #f1ece1; }
+  #projlist .proj .cur { font-size: 11.5px; letter-spacing: .06em; padding: 2px 9px; border-radius: 10px; border: 1px solid rgba(var(--c),.5); }
+  #projlist .proj .hint { margin: 6px 0; }
+  #projlist > .empty { border: 1px dashed var(--line2); border-radius: 16px; padding: 18px 20px; color: var(--dim); }
+
+  /* narrow windows: the rail becomes a full-width row of icons */
+  @media (max-width: 640px) {
+    #side { width: 100%; padding: 6px 8px; gap: 2px; }
+    #railbtn { width: auto; margin: 0; padding: 6px 8px; } #railbtn span { display: none; }
+    #side .nav { width: auto; padding: 0 11px; } #side .nav .label { display: none; }
+    #side .nbadge { position: absolute; left: 24px; top: 4px; padding: 0 5px; font-size: 10.5px; }
+    #sidenav2 { width: auto; } #sidefoot { margin: 0 0 0 auto; padding: 0; }
+    #bar #send { display: none; }
+  }
+
+  /* Settings: switches */
+  .switch { width: 38px; height: 22px; border-radius: 11px; border: 1px solid var(--line2); background: #222; position: relative; flex: none; padding: 0; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--faint);
+    transition: transform .25s var(--ease), background .25s; }
+  .switch[aria-checked="true"] { border-color: rgba(var(--c),.6); background: rgba(var(--c),.18); }
+  .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--brass); }
+  #page-settings .vrow { padding: 7px 0; font-size: 14px; color: var(--text); }
+  #page-settings .pill { padding: 5px 14px; font-size: 13.5px; border-radius: 16px; }
+  #page-settings .pill.on { background: rgba(var(--c),.08); border-color: rgba(var(--c),.6); }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
@@ -495,7 +587,7 @@
   </div>
 </nav>
 <main id="main">
-  <header id="pagehead"><h1 id="pagetitle">Talk</h1><span id="project" title="Current project"></span><span class="grow"></span><button class="btn" id="projbtn" title="Show the project beside the conversation">Project</button></header>
+  <header id="pagehead"><h1 id="pagetitle">Talk</h1><span id="project" title="Current project"></span><span class="grow"></span><button class="btn" id="projbtn" title="Show the project beside the conversation">Project</button><p id="pagesub"></p></header>
   <section class="page on" id="page-talk">
   <div id="talkwrap">
   <div id="convo">
@@ -554,12 +646,12 @@
     </div></div>
   </div></section>
   <section class="page" id="page-devices"><div class="pagebody">
-    <div class="sec"><h3>Right now</h3>
-      <div class="perm"><span class="what">Microphone</span><span class="state" id="pm-mic"></span><button class="btn" id="pm-micstop">Stop</button></div>
-      <div class="perm"><span class="what">Camera</span><span class="state" id="pm-cam"></span><button class="btn" id="pm-camstop">Turn off</button></div>
-      <div class="perm"><span class="what">Screen</span><span class="state" id="pm-eyes"></span><button class="btn" id="pm-eyesstop">Look away</button></div>
-      <div class="perm"><span class="what">Remote control</span><span class="state" id="pm-rc"></span><button class="btn danger" id="pm-rcstop">Take away all</button></div>
-    </div>
+    <div class="sec"><h3>Right now</h3><div class="permgrid">
+      <div class="perm" id="pt-mic"><span class="pip"></span><span class="pbody"><span class="what">Microphone</span><span class="state" id="pm-mic"></span></span><button class="btn" id="pm-micstop">Stop</button></div>
+      <div class="perm" id="pt-cam"><span class="pip"></span><span class="pbody"><span class="what">Camera</span><span class="state" id="pm-cam"></span></span><button class="btn" id="pm-camstop">Turn off</button></div>
+      <div class="perm" id="pt-eyes"><span class="pip"></span><span class="pbody"><span class="what">Screen</span><span class="state" id="pm-eyes"></span></span><button class="btn" id="pm-eyesstop">Look away</button></div>
+      <div class="perm" id="pt-rc"><span class="pip"></span><span class="pbody"><span class="what">Remote control</span><span class="state" id="pm-rc"></span></span><button class="btn danger" id="pm-rcstop">Take away all</button></div>
+    </div></div>
     <div class="sec">
       <h3>Approved folders</h3>
       <div class="hint">He can find, read and add to files here. Deleting, overwriting or renaming asks you first.</div>
@@ -604,26 +696,28 @@
     <div class="sec"><h3>Voice</h3><div class="hint" id="voiceline">…</div></div>
   </div></section>
   <section class="page" id="page-settings"><div class="pagebody">
-    <div class="sec"><h3>Conversation</h3>
+    <div class="sec"><h3>Mode</h3>
       <div class="row" id="companion-modes">
         <button class="pill" data-companion-mode="quiet">Quiet</button>
         <button class="pill" data-companion-mode="normal">Normal</button>
         <button class="pill" data-companion-mode="company">Keep me company</button>
       </div>
-      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
-        <span class="hint">Quiet hours</span>
-        <input type="time" id="quiet-start" aria-label="Quiet hours start">
-        <span class="hint">to</span>
-        <input type="time" id="quiet-end" aria-label="Quiet hours end">
-        <button class="btn" id="quiet-save">Save</button>
-      </div>
-      <div class="row" style="margin-top:8px;align-items:center;gap:8px">
-        <input type="text" id="companion-topics" placeholder="Topics he can bring up, comma separated" aria-label="Topics he can bring up" style="flex:1">
+      <div class="hint" id="companion-blocked"></div>
+    </div>
+    <div class="sec"><h3>Voice</h3>
+      <div class="vrow"><span>Spoken replies</span><button type="button" class="switch" id="set-voice" role="switch" aria-checked="true" aria-label="Spoken replies"></button></div>
+      <div class="vrow"><span>Back and forth, no button</span><button type="button" class="switch" id="set-free" role="switch" aria-checked="false" aria-label="Hands-free"></button></div>
+    </div>
+    <div class="sec"><h3>Things he can bring up</h3>
+      <div class="hint">In Keep me company, he only raises these.</div>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="companion-topics" placeholder="Topics, comma separated" aria-label="Topics he can bring up" style="flex:1">
         <button class="btn" id="companion-topics-save">Save</button>
       </div>
-      <div class="hint" id="companion-blocked"></div>
-      <div class="row" style="margin-top:8px">
-        <label class="hint"><input type="checkbox" id="companion-test"> Test mode (fake project, nothing saved)</label>
+    </div>
+    <div class="sec"><h3>Try it safely</h3>
+      <div class="row">
+        <label class="hint"><input type="checkbox" id="companion-test"> Test mode (a fake project, nothing saved)</label>
         <button class="btn" id="companion-try" disabled>Try a remark now</button>
       </div>
       <div class="hint" id="companion-hint"></div>
@@ -1034,6 +1128,7 @@
   function renderVoiceMode() {
     $("voicemode").textContent = VOICE_SHORT[voiceMode]; $("voicemode").title = VOICE_LABEL[voiceMode];
     $("voicemode").classList.toggle("on", voiceMode !== "off"); renderVoiceBtn();
+    $("set-voice").setAttribute("aria-checked", String(voiceMode !== "off"));
   }
   function renderVoiceBtn() {
     let free = false;
@@ -1053,6 +1148,11 @@
   document.addEventListener("click", closeMenu);
   $("voicemode").onclick = () => {
     voiceMode = VOICE_MODES[(VOICE_MODES.indexOf(voiceMode) + 1) % 3];
+    localStorage.setItem("alfred.voiceMode", voiceMode); renderVoiceMode();
+    if (voiceMode === "off") stopSpeaking();
+  };
+  $("set-voice").onclick = () => {
+    voiceMode = voiceMode === "off" ? "auto" : "off";
     localStorage.setItem("alfred.voiceMode", voiceMode); renderVoiceMode();
     if (voiceMode === "off") stopSpeaking();
   };
@@ -1475,6 +1575,7 @@
   function setHandsFree(on) {
     handsFree = on; $("handsfree").classList.toggle("on", on);
     $("handsfree").textContent = on ? "on" : "off"; renderVoiceBtn();
+    $("set-free").setAttribute("aria-checked", String(on));
     renderMic();
   }
   function renderMic() {
@@ -1484,7 +1585,7 @@
     $("mictext").textContent = recording ? "mic listening" : handsFree ? "mic hands-free" : "mic off";
     $("pm-mic").textContent = recording ? "Listening now. Speech becomes text on your own machines."
       : handsFree ? "Hands-free: it opens again after each reply." : "Off. It only opens while you hold Talk, or in hands-free.";
-    $("pm-micstop").disabled = !on;
+    $("pm-micstop").disabled = !on; $("pt-mic").classList.toggle("live", on);
   }
   function stopMic() {
     const wasActive = recording || handsFree;
@@ -1493,6 +1594,7 @@
     if (wasActive && !speaking) showStopped();
   }
   $("micchip").onclick = stopMic; $("pm-micstop").onclick = stopMic;
+  $("set-free").onclick = () => $("handsfree").click();
   $("handsfree").onclick = () => {
     setHandsFree(!handsFree);
     if (handsFree && !busy && !speaking && !recording) startListening(true);
@@ -1544,11 +1646,14 @@
 
   // ---- pages ----
   let page = "talk", wtab = "projects";
+  const PAGE_SUB = {workshop: "Your projects, what he's been doing, and what he remembers.",
+    devices: "What he can see and touch, right now and on which machine.", settings: "How he talks to you."};
   function showPage(name) {
     page = name; document.body.dataset.page = name;
     document.querySelectorAll("#side .nav").forEach((b) => b.classList.toggle("on", b.dataset.page === name));
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${name}`));
     $("pagetitle").textContent = document.querySelector(`#side .nav[data-page="${name}"] .label`).textContent;
+    $("pagesub").textContent = PAGE_SUB[name] || "";
     if (name === "workshop") { loadWorkshop(); if (wtab === "memory") loadMemory(); }
     if (name === "devices") loadFolders();
     if (name === "talk") $("text").focus();
@@ -1641,7 +1746,7 @@
     const ps = workshop.projects || [];
     $("projlist").innerHTML = ps.length ? ps.map((p) => `<div class="proj">
         <div class="row"><span class="pname">${esc(p.name)}</span>${p.id === workshop.current ? '<span class="cur">current</span>' : ""}
-          <span style="flex:1"></span><button class="btn" data-showproj="${esc(p.id)}">Show in Talk</button></div>
+          <span style="flex:1"></span><button class="btn" data-showproj="${esc(p.id)}">Show beside the conversation</button></div>
         ${p.goal ? `<div class="hint">${esc(p.goal)}</div>` : ""}
         <div class="tag">${[p.machine ? "on " + p.machine : "", plural(p.decisions.length, "decision"), plural(p.questions.length, "open question"),
           plural(p.tasks.length, "recent task"), "updated " + ago(p.updated_at)].filter(Boolean).map(esc).join(" · ")}</div></div>`).join("")
@@ -1764,8 +1869,9 @@
     const div = document.createElement("div"); div.className = inline ? "approval" : "action"; div.dataset.id = a.id;
     const waited = a.created_at ? Date.now() / 1000 - a.created_at : 0;
     if (inline && waited > 12 * 3600) div.classList.add("stale");
-    div.innerHTML = `${inline ? `<div class="lab">Needs your OK<span class="age">${a.created_at ? "· asked " + ago(a.created_at) : ""}</span></div>` : ""}<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
-      <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
+    const age = a.created_at ? `<span class="age" title="asked ${esc(ago(a.created_at))}">${esc(ago(a.created_at))}</span>` : "";
+    div.innerHTML = `<p class="what">${esc(a.description)}${inline ? "" : ` <span class="tag">#${a.id}</span>`}</p>${age}
+      <button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn" data-no="${a.id}">Decline</button>`;
     div.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
       b.onclick = async () => {
         const id = b.dataset.ok || b.dataset.no, verb = b.dataset.ok ? "approve" : "decline";
@@ -1838,7 +1944,7 @@
       };
     }
   }
-  let quietDirty = false, topicsDirty = false;
+  let topicsDirty = false;
   function renderCompanionSettings(companion) {
     if (!companion) return;
     document.querySelectorAll("[data-companion-mode]").forEach((button) => {
@@ -1846,11 +1952,6 @@
       button.setAttribute("aria-pressed", String(button.dataset.companionMode === companion.mode));
     });
     $("modename").textContent = {quiet: "Quiet", normal: "Normal", company: "Keep me company"}[companion.mode] || "Normal";
-    const [start = "", end = ""] = String(companion.quiet_hours || "").split("-");
-    if (!quietDirty) {
-      $("quiet-start").value = start;
-      $("quiet-end").value = end;
-    }
     if (!topicsDirty) {
       $("companion-topics").value = Array.isArray(companion.topics)
         ? companion.topics.join(", ") : "";
@@ -1904,21 +2005,7 @@
       catch (err) { $("companion-hint").textContent = err.message; }
     };
   });
-  $("quiet-start").addEventListener("input", () => { quietDirty = true; });
-  $("quiet-end").addEventListener("input", () => { quietDirty = true; });
   $("companion-topics").addEventListener("input", () => { topicsDirty = true; });
-  $("quiet-save").onclick = async () => {
-    const start = $("quiet-start").value, end = $("quiet-end").value;
-    if (!!start !== !!end) {
-      $("companion-hint").textContent = "Choose both times, or leave both blank.";
-      return;
-    }
-    try {
-      await updateCompanion({quiet_hours: start ? `${start}-${end}` : ""});
-      quietDirty = false;
-      $("companion-hint").textContent = "Quiet hours saved.";
-    } catch (err) { $("companion-hint").textContent = err.message; }
-  };
   $("companion-topics-save").onclick = async () => {
     const topics = $("companion-topics").value
       .split(",").map((topic) => topic.trim()).filter(Boolean);
@@ -2043,6 +2130,7 @@
     dot.className = cls; $("eyestext").textContent = text; $("eyesline").textContent = line;
     $("pm-eyes").textContent = line; $("pm-eyesstop").disabled = !eyes || !eyes.enabled || !eyes.open;
     $("eyesbtn").classList.toggle("live", !!(eyes && eyes.enabled && eyes.open));
+    $("pt-eyes").classList.toggle("live", !!(eyes && eyes.enabled && eyes.open));
     $("eyestoggle").textContent = eyes && eyes.open ? "Look away" : "Eyes on";
     $("eyestoggle").disabled = !eyes || !eyes.enabled;
     $("lookbtn").disabled = !eyes || !eyes.watching || busy;
@@ -2063,7 +2151,7 @@
   function renderCamera(p) {
     cam = p || null;
     $("pm-cam").textContent = !p || !p.enabled ? "Switched off in the config." : p.camera ? "On. Frames are checked on this machine and thrown away." : "Off.";
-    $("pm-camstop").disabled = !(p && p.camera);
+    $("pm-camstop").disabled = !(p && p.camera); $("pt-cam").classList.toggle("live", !!(p && p.camera));
     const chip = $("camchip"), dot = chip.querySelector(".eye");
     chip.classList.toggle("show", !!(p && p.enabled));
     if (!p || !p.enabled) { stopCamera(); return; }
@@ -2222,7 +2310,7 @@
     $("rctext").textContent = driving ? `remote control: ${where} ${driveUnlimited ? "∞" : mmss(left)}` : "remote control off";
     $("pm-rc").textContent = driving ? `On for ${where}: actions there skip your OK (${driveUnlimited ? "no time limit" : mmss(left) + " left"}).`
       : "Off. Every mouse, keyboard or window action waits for your OK.";
-    $("pm-rcstop").disabled = !driving;
+    $("pm-rcstop").disabled = !driving; $("pt-rc").classList.toggle("live", driving);
     $("topcount").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "";
     $("drivebox").className = driving ? "on" : "";
     $("countdown").textContent = driving ? (driveUnlimited ? "∞" : mmss(left)) : "00:00";
