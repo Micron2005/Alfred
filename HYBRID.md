@@ -5,17 +5,41 @@
 - **The GPU does all the thinking.** Alfred's model goes from 8B to 70B
   (`llama3.3:70b`, 40 GB). Alfred himself, his page, voice, files and
   approvals stay on your PC and reach the GPU through an encrypted tunnel.
-- **The quantum computer supplies chance.** Every reply takes one number that
-  was measured on it, and that number settles which of his likely words he
-  uses. It also makes picks you ask for, and runs a Bell test that shows it is
-  really quantum.
+- **The quantum computer finds the best option.** When a question comes down
+  to choosing ("which...", "what's the best way to...", with or without a
+  budget), the GPU lists 4 or 5 options with its own estimates of payoff, odds
+  and cost, and a job on the quantum computer searches them. The GPU then
+  writes the answer from that pick.
+- **It also supplies chance.** Every reply takes one number that was measured
+  on it, which settles which of his likely words he uses. It flips coins you
+  ask for, and runs a Bell test that shows it is really quantum.
 
 No quantum computer today can hold a language model, so it does not run his
-brain, and it does not make him smarter or faster. An ordinary random number
-would do the same job. Said that way, everything in the video is true:
+brain, and it does not make him smarter or faster. With this few options your
+PC can try every one in no time, and it does, to check the quantum pick: when
+the pick wasn't the best, Alfred uses the better one and says so. Said that
+way, everything in the video is true:
 
-> "Alfred's thinking runs on a rented 48 GB GPU, and a real IBM quantum
-> computer is settling his word choices."
+> "Alfred's thinking runs on a rented 48 GB GPU. When he has to choose, a real
+> IBM quantum computer searches the options, and my PC checks its pick."
+
+How often the quantum pick was the best one, in rehearsal with the noise of
+IBM's ibm_kingston (30 random problems each):
+
+| Options | One best answer | Best mix of up to three |
+|---|---|---|
+| 2 | 30 of 30 | |
+| 3 | 26 of 30 | 30 of 30 |
+| 4 | | 22 of 30 |
+| 5 | 24 of 30 | 23 of 30 |
+| 6 | 26 of 30 | 17 of 30 |
+
+For one answer its misses were near ties: on average the pick scored 98% of
+the best or more. So ask on camera for **one** best option, not a mix.
+
+The payoffs and odds are the model's guesses, not research. For "turn $250
+into $500,000 in six months" he is told to say plainly how unlikely it is. He
+only plans: he spends nothing, signs up for nothing and starts nothing.
 
 ## What to rent
 
@@ -45,6 +69,8 @@ The hybrid config starts with an empty memory so your real history stays home;
        python -m alfred.quantum pick tacos pizza ramen
 
    Each takes about half a minute, and each says it was a rehearsal.
+   `pick` is a fair random draw; the best-option search happens when you ask
+   Alfred a question.
 4. **IBM account**: sign up at https://quantum.cloud.ibm.com/registration,
    create an Open Plan instance (region us-east), create an API key on the
    dashboard, and copy the instance's CRN from the Instances page. Then
@@ -52,6 +78,12 @@ The hybrid config starts with an empty memory so your real history stays home;
    never in this one. Don't show it on camera.
 5. **Runpod account**: add the public key from step 1 at
    https://console.runpod.io/user/credentials, and add credit.
+
+## The day before: his voice
+
+Open Alfred with `start.bat`, let him speak a reply, and talk to him once.
+Speech recognition and his voice are downloaded on first use, and you don't
+want that on camera.
 
 ## The day before: fill up on real quantum numbers
 
@@ -69,7 +101,7 @@ your 10 minutes. Rehearsal numbers are never used in `ibm` mode.
 ## The day
 
 1. On Runpod, deploy an RTX A6000 or A40 with the **Runpod PyTorch** template
-   and a **volume disk of 70 GB**. The clock starts now.
+   and a **volume disk of 70 GB** (100 GB if you will try a second model for code). The clock starts now.
 2. When it is running, open **Connect** and find **SSH over exposed TCP**. It
    gives an IP address and a port.
 3. In Command Prompt (not PowerShell), in Alfred's folder. This installs
@@ -82,8 +114,31 @@ your 10 minutes. Rehearsal numbers are never used in `ibm` mode.
    opens Alfred.
 5. For the before-and-after numbers:
    `python check_hybrid.py --compare configs/desktop.toml`
-6. **When you finish, terminate the pod on Runpod.** Closing Alfred does not
+6. The coding test, below.
+7. **When you finish, terminate the pod on Runpod.** Closing Alfred does not
    stop the bill.
+
+## How well, and how fast, does he write code?
+
+    python check_coding.py --compare configs/desktop.toml
+
+It gives him five hard programs to write on the rented GPU and on your PC at
+the same time, the way he always writes code, then runs hidden tests he never
+sees. It prints whether each one works, how long it took, and tokens a second.
+Start with `--tasks expr` to see how long one takes. There are no results yet:
+they need the real models.
+
+**A model made for code?** The guides I read put
+`qwen3.8:27b-q8_0` (30 GB) on a 48 GB card for coding; the makers report 61.7%
+on SWE-bench Pro. None of them gives the 70B model a coding score, so measure
+it. In Command Prompt, on the rented machine:
+
+    ssh -i %USERPROFILE%\.ssh\id_ed25519 -p <port> root@<ip> "CODE_MODEL=qwen3.8:27b-q8_0 bash -s" < gpu_box.sh
+    python check_coding.py --code-model qwen3.8:27b-q8_0
+
+If it wins, take the `#` off the two `code_` lines in `configs/hybrid.toml`.
+The card holds one of the two at a time, so he pauses to swap when he goes from
+talking to coding and back.
 
 ## On camera
 
@@ -97,11 +152,15 @@ each time he thinks:
 | "Alfred, what are you running on?" | He explains both halves |
 | Something hard, that the 8B model fumbles | The GPU doing the work |
 | "Quantum status" | The machine's name, and how many replies have used a quantum number |
-| "Ask the quantum computer to pick between pizza, tacos and ramen" | A new job, with the machine's name and job number under his reply |
+| "Which programming language should I learn first?", or any real choice of yours | The search. Under his reply: the options, how often the quantum computer landed on each, the ordinary check, the machine and job number, and his speed |
+| "Ask the quantum computer to pick tacos, pizza or ramen" | The same, with your own options |
+| "Flip a quantum coin" | A fair random draw, settled by a fresh job |
 | "Prove your quantum half is real" | The Bell test: over 2 can't be done without entanglement |
 
-The last two send a real job and may sit in the queue. If he says it is still
-waiting, "is the quantum job done?" fetches it. The same job number appears on
+All but the first three send a real job. A choice waits 90 seconds in the
+queue at most; then he takes the job out, chooses the ordinary way and says
+so. For the coin and the Bell test, "is the quantum job done?" fetches a late
+one. The same job number appears on
 your IBM dashboard, which makes a good shot.
 
 ## If something goes wrong
@@ -117,6 +176,7 @@ your IBM dashboard, which makes a good shot.
 ## What has been tested
 
 On a test machine: the quantum jobs against a simulator with the noise of
-IBM's ibm_kingston, and all of Alfred end to end with a stand-in for the GPU.
-**Not yet tested:** a real rented GPU, a real IBM job, the two `.bat` files, or
+IBM's ibm_kingston, and all of Alfred end to end, in a browser, with a stand-in for the GPU's answers.
+**Not yet tested:** a real rented GPU, how well the real model lays out
+options, any coding score, a real IBM job, the two `.bat` files, or
 any of this on the owner's PC.

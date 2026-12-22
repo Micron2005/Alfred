@@ -1,14 +1,18 @@
 """The quantum half: what starts a job, what a job may cost, and never passing
 a rehearsal off as the real thing. No quantum library or network needed."""
 
+import json
+import random
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import check_coding
 import check_hybrid
-from alfred import doctor, llm, quantum
+from alfred import doctor, llm, quantum, quantum_choice
+from alfred.cadlab.coding import CodingTrack
 from alfred.bus.local import LocalBus
 from alfred.contracts import Task
 from alfred.core import planner
@@ -85,12 +89,6 @@ class QuantumCase(unittest.IsolatedAsyncioTestCase):
 class Requests(unittest.TestCase):
     def test_asks_that_start_something(self):
         for said, want in {
-            "Alfred, ask the quantum computer to pick between pizza, tacos and ramen":
-                {"action": "pick", "options": ["pizza", "tacos", "ramen"]},
-            "have your quantum half choose one: red or blue?":
-                {"action": "pick", "options": ["red", "blue"]},
-            "let the quantum computer decide pizza, tacos, or ramen":
-                {"action": "pick", "options": ["pizza", "tacos", "ramen"]},
             "flip a quantum coin": {"action": "pick", "options": ["heads", "tails"]},
             "Prove your quantum half is real.": {"action": "proof"},
             "run the quantum proof": {"action": "proof"},
@@ -238,7 +236,7 @@ class Speaking(QuantumCase):
         self.assertIs(seen[0][0], core.cfg)
         self.assertNotIn("quantum", seen[0][1])
 
-    async def test_a_pick_runs_once_and_shows_its_receipt(self):
+    async def test_a_coin_runs_once_and_shows_its_receipt(self):
         submit = self.submit(Job([shots(1, 0)]))
         core = self.core()
 
@@ -250,12 +248,166 @@ class Speaking(QuantumCase):
                 patch.object(core, "_route_tasks", AsyncMock(return_value=None)), \
                 patch.object(core, "_learn_in_background"), \
                 patch.object(planner, "plan", AsyncMock()) as plan, \
-                patch.object(llm, "complete", AsyncMock(return_value="Tacos it is.")):
-            reply = await core.converse("ask the quantum computer to pick pizza or tacos")
-        self.assertIn("Tacos it is.", reply)
+                patch.object(llm, "complete", AsyncMock(return_value="Tails it is.")):
+            reply = await core.converse("flip a quantum coin")
+        self.assertIn("Tails it is.", reply)
         self.assertIn("ibm_kingston, job d1abc", reply)
         plan.assert_not_called()
         self.assertEqual(submit.call_count, 1)
+
+
+def framed(**changes):
+    """What the model hands back for a question with a choice in it."""
+    return {"choice": True, "goal": "earn more", "goal_chance": 1, "how_many": 2,
+            "limit": {"amount": 250, "unit": "$"},
+            "options": [
+                {"name": "Flip furniture", "cost": 150, "payoff": 5, "chance": 60, "why": "local"},
+                {"name": "Build a small app", "cost": 100, "payoff": 8, "chance": 30, "why": "scales"},
+                {"name": "Buy lottery tickets", "cost": 200, "payoff": 10, "chance": 1, "why": "no"},
+                {"name": "Rent a shop", "cost": 5000, "payoff": 9, "chance": 40, "why": "too dear"}],
+            "clashes": [], "boosts": [], **changes}
+
+
+def energy_of(terms, bits):
+    return sum(w * (-1) ** sum(bits >> q & 1 for q in qs) for qs, w in terms.items())
+
+
+class Choices(unittest.TestCase):
+    def test_which_messages_are_looked_at(self):
+        for said in ("what's the best way to learn welding", "should I buy the red bike or the blue one",
+                     "how can you make me $500,000 in 6 months on $250"):
+            self.assertTrue(quantum_choice.asks(said), said)
+        for said in ("good morning", "open Spotify", "what time is it in Tokyo right now"):
+            self.assertFalse(quantum_choice.asks(said), said)
+        self.assertEqual(quantum_choice.told("Alfred, ask the quantum computer to pick tacos or pizza"),
+                         "pick tacos or pizza")
+        self.assertIsNone(quantum_choice.told("should I ask the quantum computer to pick my lunch"))
+
+    def test_framing_is_checked(self):
+        p = quantum_choice.problem(framed(), "I have $250")
+        self.assertEqual([o["name"] for o in p["options"]],
+                         ["Flip furniture", "Build a small app", "Buy lottery tickets"])
+        # A limit he never gave is dropped, so nothing is ruled out by it.
+        self.assertIsNone(quantum_choice.problem(framed(), "I have some money")["limit"])
+        for bad in ({"choice": False}, None, [], framed(options=[]), framed(options="x"),
+                    framed(options=[{"name": "only one", "payoff": 5, "chance": 5}])):
+            self.assertIsNone(quantum_choice.problem(bad, "$250"))
+
+    def test_best_mix_keeps_the_limits(self):
+        p = quantum_choice.problem(framed(), "$250")
+        self.assertEqual(quantum_choice.best(p), (0, 1))
+        clash = framed(clashes=[["flip furniture", "build a small app"]])
+        self.assertEqual(quantum_choice.best(quantum_choice.problem(clash, "$250")), (0,))
+
+    def test_lowest_energy_is_a_good_mix(self):
+        """What the qubits are asked to minimise really is the owner's question."""
+        rng, close = random.Random(4), 0
+        for _ in range(60):
+            p = quantum_choice.problem(framed(how_many=rng.randint(2, 3), options=[
+                {"name": f"o{i}", "cost": rng.choice([0, 50, 100, 200]), "payoff": rng.randint(1, 10),
+                 "chance": rng.randint(5, 95)} for i in range(5)]), "$250")
+            terms = quantum_choice.ising(p)
+
+            def energy(mix):
+                return energy_of(terms, quantum_choice._bits(p, mix))
+            fits = [m for m in quantum_choice.mixes(p) if quantum_choice.score(p, m) is not None]
+            low = min(fits, key=energy)
+            close += quantum_choice.score(p, low) >= 0.9 * quantum_choice.score(p, quantum_choice.best(p))
+        self.assertGreater(close, 48)
+
+    def test_one_answer_the_lowest_energy_is_the_best(self):
+        options = [{"name": f"o{i}", "payoff": pay, "chance": 50} for i, pay in enumerate((3, 9, 2, 5, 8))]
+        p = quantum_choice.problem(framed(how_many=1, limit=None, options=options), "which one")
+        self.assertEqual(quantum_choice.qubits(p), 3)
+        terms = quantum_choice.ising(p)
+        low = min(range(8), key=lambda bits: energy_of(terms, bits))
+        self.assertEqual(low, 1)
+        got = quantum_choice.read(p, {"001": 60, "100": 30, "111": 99})  # 7 is no option at all
+        self.assertEqual((got["quantum"], got["agrees"]), ([1], True))
+
+    def test_reading_says_when_the_quantum_pick_was_not_best(self):
+        p = quantum_choice.problem(framed(), "$250")
+        # Rightmost bit is the first option; 111 costs too much and is ignored.
+        right = quantum_choice.read(p, {"011": 700, "111": 900, "001": 400})
+        self.assertEqual((right["quantum"], right["agrees"]), ([0, 1], True))
+        self.assertIn("agrees", quantum_choice.receipt(p, right))
+        wrong = quantum_choice.read(p, {"100": 900, "011": 700})
+        self.assertEqual((wrong["quantum"], wrong["best"], wrong["agrees"]), ([2], [0, 1], False))
+        self.assertIn("found a better one", quantum_choice.receipt(p, wrong))
+        self.assertIsNone(quantum_choice.read(p, {"000": 5, "111": 5})["quantum"])
+
+
+class Choosing(QuantumCase):
+    """A question with a choice in it, all the way to the reply."""
+
+    async def ask(self, job, framing=None, said="how can you make me rich on $250"):
+        self.submitted = self.submit(job)
+        core = Alfred(LocalBus(), self.cfg)
+        self.addCleanup(core.state.db.close)
+        self.prompts = []
+
+        async def complete(prompt, _cfg, json_mode=False, **_kw):
+            self.prompts.append(prompt)
+            return json.dumps(framing or framed()) if json_mode else "Here is the plan."
+        with patch.object(core, "_machine_context", AsyncMock(return_value=("", []))), \
+                patch.object(core, "_learn_in_background"), \
+                patch.object(planner, "plan", AsyncMock(return_value=[])), \
+                patch.object(llm, "complete", complete):
+            reply = await core.converse(said)
+        return reply, core.take_hybrid_card()
+
+    async def test_the_quantum_pick_is_used_and_shown(self):
+        reply, card = await self.ask(Job([["011"] * 9 + ["001"] * 3]))
+        self.assertIn("Quantum pick: Flip furniture + Build a small app (9 of 12", reply)
+        self.assertIn("ibm_kingston, job d1abc", reply)
+        self.assertIn("nothing has been bought", self.prompts[-1])
+        self.assertIn("1%", self.prompts[-1])
+        self.assertEqual([o["used"] for o in card["options"]], [True, True, False])
+        self.assertEqual((card["measured"][0]["pick"], card["agrees"], card["rehearsal"]),
+                         (True, True, False))
+
+    async def test_a_wrong_pick_is_replaced_out_loud(self):
+        reply, card = await self.ask(Job([["100"] * 9 + ["011"] * 3]))
+        self.assertIn("An ordinary check found a better one, so I used that: Flip", reply)
+        self.assertFalse(card["agrees"])
+        self.assertEqual([o["used"] for o in card["options"]], [True, True, False])
+
+    async def test_a_queue_too_long_falls_back_and_takes_the_job_out(self):
+        self.cfg["quantum"]["choice_wait_s"] = 0
+        job = Job([], states=["QUEUED"], usage=0)
+        job.cancel = lambda: setattr(job, "gone", True)
+        reply, card = await self.ask(job)
+        self.assertTrue(job.gone)
+        self.assertIn("Picked the ordinary way, not by the quantum computer", reply)
+        self.assertNotIn("measured", card)
+        self.assertFalse(card["rehearsal"])
+
+    async def test_a_question_without_a_choice_spends_nothing(self):
+        reply, card = await self.ask(Job([["01"]]), {"choice": False},
+                                     "which planet is the biggest one")
+        self.assertNotIn("uantum", reply)
+        self.submitted.assert_not_called()
+        self.assertIsNone(card)
+
+
+class Coding(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_hidden_tests_decide(self):
+        good = (Path(__file__).parent / "cadlab_reference/expr.py").read_text(encoding="utf-8")
+        problem = next(t for t in CodingTrack(".").tasks() if t.id == "expr")
+        for code, works in ((good, True), ("def evaluate(expression):\n    return 1.0\n", False)):
+            async def complete(prompt, _cfg, model=None, json_mode=False, **_kw):
+                return "{}" if json_mode else code
+            with tempfile.TemporaryDirectory() as tmp, patch.object(llm, "complete", complete):
+                cfg = {"core": {"model": "m"}, "worker": {}}
+                rows = await check_coding.side("x", cfg, [problem], Path(tmp))
+            self.assertEqual(rows[0]["works"], works, rows)
+            self.assertGreater(rows[0]["tests"], 3)
+
+    def test_speed_comes_from_ollamas_counters(self):
+        core = {"model": "m-speed", "ollama_url": "http://x"}
+        llm._count("http://x/api/generate", "m-speed", {"eval_count": 30, "eval_duration": 2e9})
+        llm._count("http://x/api/generate", "m-speed", {"response": "no counters"})
+        self.assertEqual(llm.written(core), (30, 2.0))
 
 
 class Readiness(QuantumCase):

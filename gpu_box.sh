@@ -8,7 +8,8 @@
 set -euo pipefail
 
 MODEL="${MODEL:-llama3.3:70b-instruct-q4_K_S}"
-NUM_CTX="${NUM_CTX:-8192}"
+CODE_MODEL="${CODE_MODEL:-}"   # optional second model to try for code
+NUM_CTX="${NUM_CTX:-16384}"
 NEED_GB="${NEED_GB:-50}"
 
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
@@ -41,6 +42,7 @@ fi
 curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { tail -20 "$HOME/ollama.log" >&2; exit 1; }
 
 ollama pull "$MODEL" </dev/null
+[ -z "$CODE_MODEL" ] || ollama pull "$CODE_MODEL" </dev/null
 echo "Loading it onto the GPU..."
 curl -fsS http://127.0.0.1:11434/api/generate -d \
     "{\"model\":\"$MODEL\",\"prompt\":\"Hello\",\"stream\":false,\"keep_alive\":-1,\"options\":{\"num_ctx\":$NUM_CTX,\"num_predict\":1}}" >/dev/null

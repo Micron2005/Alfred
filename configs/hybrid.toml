@@ -28,8 +28,8 @@ ollama_url = "http://127.0.0.1:11435"
 runs_on    = "a rented 48 GB GPU in the cloud"   # what he says if you ask
 
 keep_alive  = "-1"
-num_ctx     = 8192
-num_predict = 1024
+num_ctx     = 16384   # long documents need it, and it still fits the card
+num_predict = 4096    # room for a full plan, or a long piece of code
 
 [quantum]
 enabled = true
@@ -38,6 +38,7 @@ backend = ""            # "" = the least busy one you can use, or e.g. "ibm_king
 max_job_s = 30          # IBM stops any single job after this many seconds
 budget_s  = 480         # stop at 8 of the 10 free minutes (per 28 days)
 wait_s    = 180         # wait this long for an answer, then leave it in the queue
+choice_wait_s = 90      # mid-question: then he chooses the ordinary way and says so
 
 [sight]
 enabled = false
@@ -53,6 +54,10 @@ model_dir = "~/.alfred/models"
 
 [worker]
 id = "desktop"
+# A second model just for writing code, if check_coding.py shows it does better
+# (pull it with CODE_MODEL, see HYBRID.md). Swapping models takes a while each time.
+# code_model = "qwen3.8:27b-q8_0"
+# code_think = false
 concurrency = 1
 capabilities = [
     "quantum.run",

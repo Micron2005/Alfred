@@ -2,11 +2,13 @@
 
 What it does, and all it does:
 
+- **Choices.** When a question comes down to picking the best option or mix of
+  options, a job searches for it (see quantum_choice.py).
 - **Seeds.** Measuring qubits that were put in an even superposition gives
   random bits. One job fills a pool; each reply Alfred speaks takes one number
   from it as the model's sampling seed, so a quantum measurement settles which
   of the likely words he uses. The GPU still does all the thinking.
-- **Pick.** One option out of a list, settled by a fresh job.
+- **Pick.** A fair random pick, like a coin toss, settled by a fresh job.
 - **Proof.** A Bell (CHSH) test. Anything that isn't quantum scores at most 2;
   an ideal quantum computer reaches 2.83.
 
@@ -34,6 +36,8 @@ import threading
 import time
 from pathlib import Path
 
+from alfred import quantum_choice
+
 ACTIONS = ("refill", "pick", "proof", "status")
 QUBITS = 16
 SEED_SHOTS = 2048      # two shots per 16 bits, 32 bits per seed: 512 seeds
@@ -51,6 +55,7 @@ DEFAULTS = {
     "max_job_s": 30,        # IBM stops a job that runs longer than this
     "budget_s": 480,        # refuse new jobs past this much use in 28 days
     "wait_s": 180,          # then leave it in the queue and say so
+    "choice_wait_s": 90,    # a question: then drop the job and choose the ordinary way
 }
 
 _lock = threading.Lock()
@@ -176,8 +181,11 @@ def to_chsh(counts: list[dict[str, int]]) -> dict:
 # The quantum computer (or its rehearsal)
 # ---------------------------------------------------------------------------
 
-def _circuits(action: str):
+def _circuits(action: str, problem: dict | None = None):
     from qiskit import QuantumCircuit
+
+    if action == "choose":
+        return [quantum_choice.circuit(problem)], quantum_choice.SHOTS
 
     if action in ("refill", "pick"):
         qc = QuantumCircuit(QUBITS)
@@ -222,7 +230,7 @@ def _machine(s: dict):
     return machine, machine.name
 
 
-def _submit(s: dict, action: str):
+def _submit(s: dict, action: str, problem: dict | None = None):
     """Send the job. Returns (job, machine name)."""
     try:
         from qiskit.transpiler import generate_preset_pass_manager
@@ -230,7 +238,7 @@ def _submit(s: dict, action: str):
         machine, name = _machine(s)
     except ImportError as exc:
         raise QuantumError(f"the quantum library isn't installed ({INSTALL})") from exc
-    circuits, shots = _circuits(action)
+    circuits, shots = _circuits(action, problem)
     ready = generate_preset_pass_manager(
         backend=machine, optimization_level=3).run(circuits)
     sampler = SamplerV2(mode=machine)
@@ -244,6 +252,9 @@ def _finish(s: dict, record: dict, job) -> dict:
     action = record["action"]
     if action == "proof":
         record["result"] = to_chsh([r.data.meas.get_counts() for r in result])
+    elif action == "choose":
+        record["result"] = quantum_choice.read(
+            record["problem"], result[0].data.meas.get_counts())
     else:
         shots = result[0].data.meas.get_bitstrings()
         if action == "pick":
@@ -292,7 +303,27 @@ def _wait(s: dict, record: dict, job, wait_s: float) -> dict:
         time.sleep(min(2, max(0.05, deadline - time.monotonic())))
 
 
-def run(cfg: dict, action: str, options: list[str] | None = None) -> dict:
+def _drop(s: dict, record: dict, job) -> dict:
+    """Take a job nobody is waiting for any more out of the queue, so it
+    doesn't spend quantum time on an answer that comes too late."""
+    try:
+        job.cancel()
+    except Exception:
+        return record  # it may just have started; `collect` will read it
+    record.update(state="failed", error="still in the queue, so I took it out",
+                  qpu_s=_usage(s, job) or 0.0)
+    _save_job(s, record)
+    return record
+
+
+def choose(cfg: dict, problem: dict) -> dict:
+    """The best option or mix (quantum_choice.problem). Never leaves a job in
+    the queue: he is mid-answer, and falls back to the ordinary way."""
+    return run(cfg, "choose", problem=problem)
+
+
+def run(cfg: dict, action: str, options: list[str] | None = None,
+        problem: dict | None = None) -> dict:
     """Submit one job and wait for it. Returns its record, whose `state` is
     done, waiting (still queued) or failed. Blocking; call from a thread."""
     s = settings(cfg)
@@ -306,7 +337,7 @@ def run(cfg: dict, action: str, options: list[str] | None = None) -> dict:
             "used, so I didn't send another job (budget_s in the config)")
     at = time.time()
     try:
-        job, machine = _submit(s, action)
+        job, machine = _submit(s, action, problem)
     except QuantumError:
         raise
     except Exception as exc:
@@ -314,9 +345,14 @@ def run(cfg: dict, action: str, options: list[str] | None = None) -> dict:
     record = {"job_id": job.job_id(), "action": action, "options": options or [],
               "mode": s["mode"], "machine": machine, "at": at, "state": "waiting",
               "qpu_s": None, "result": {}}
+    if problem:
+        record["problem"] = problem
     _save_job(s, record)  # before waiting: a crash must not lose a paid job
     try:
-        return _wait(s, record, job, s["wait_s"])
+        if action != "choose":
+            return _wait(s, record, job, s["wait_s"])
+        record = _wait(s, record, job, s["choice_wait_s"])
+        return _drop(s, record, job) if record["state"] == "waiting" else record
     except QuantumError:
         raise
     except Exception as exc:
@@ -351,15 +387,22 @@ def collect(cfg: dict) -> list[dict]:
 def receipt(record: dict) -> str:
     """Where an answer came from. Written by code, never by the model."""
     result, measured = record["result"], ""
-    if "pick" in result:
+    if record["action"] == "choose":
+        measured = quantum_choice.receipt(record["problem"], result) + " "
+    elif "pick" in result:
         measured = f"Measured: {result['pick']}. "
     elif "s" in result:
         measured = f"Measured: {result['s']} (over 2 needs entanglement). "
+    return measured + source(record)
+
+
+def source(record: dict) -> str:
+    """Which machine measured it, and whether it was only a rehearsal."""
     if record["mode"] == "simulator":
-        return measured + "Rehearsal: a simulator on this PC, not a real quantum computer."
+        return "Rehearsal: a simulator on this PC, not a real quantum computer."
     used = record.get("qpu_s")
     took = f"{used:g} s of quantum time" if used is not None else "time used not reported yet"
-    return f"{measured}Real quantum computer: {record['machine']}, job {record['job_id']}, {took}."
+    return f"Real quantum computer: {record['machine']}, job {record['job_id']}, {took}."
 
 
 def describe(record: dict) -> str:
@@ -371,6 +414,8 @@ def describe(record: dict) -> str:
         return f"The {action} job failed on {record['machine']}: {record.get('error')}"
     if action == "pick":
         return f"From {', '.join(record['options'])}, the measurement picked: {result['pick']}."
+    if action == "choose":
+        return quantum_choice.receipt(record["problem"], result)
     if action == "refill":
         return f"{result['seeds']} fresh quantum numbers, one for each of the next replies."
     s, err = result["s"], result["error"]
@@ -413,9 +458,9 @@ def about(cfg: dict) -> str:
     core = cfg.get("core", {})
     return (f"What you run on right now, if he asks: your thinking is the {core.get('model')} "
             f"language model on {core.get('runs_on') or 'this PC'}. {status(cfg)} The quantum "
-            "numbers only settle which of your likely words you use, and quick picks he asks "
-            "for. The quantum computer does not run your mind and does not make you smarter or "
-            "faster; never claim it does.")
+            "computer does two things: when he has a choice to make it searches for the best "
+            "option, and its random numbers settle which of your likely words you use. It does "
+            "not run your mind, and an ordinary computer could do both; never claim otherwise.")
 
 
 # ---------------------------------------------------------------------------
@@ -424,9 +469,6 @@ def about(cfg: dict) -> str:
 
 _LEAD = r"^(?:(?:hey|ok|okay|now|so|alright)[\s,]+)*(?:alfred[\s,]+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
 _IT = r"(?:the|your|a)\s+quantum\s+(?:computer|half|side|chip|machine|part)"
-_PICK = re.compile(
-    _LEAD + rf"(?:(?:ask|have|get|let|use)\s+{_IT}\s+(?:to\s+)?)"
-    r"(?:pick|choose|decide|select)\b\s*(?P<rest>.*)$", re.I | re.S)
 _COIN = re.compile(_LEAD + r"(?:flip|toss)\s+(?:a|the|your)\s+quantum\s+coin\W*$", re.I)
 _PROOF = re.compile(
     _LEAD + rf"(?:prove\s+(?:that\s+)?{_IT}\s+is\s+(?:real|quantum|really\s+quantum)"
@@ -439,14 +481,6 @@ _STATUS = re.compile(
     r"|" + _LEAD + r"is\s+the\s+quantum\s+job\s+(?:done|finished|ready)(?:\s+yet)?\W*$", re.I)
 
 
-def _options(rest: str) -> list[str]:
-    rest = re.sub(r"^(?:(?:one\s+)?(?:between|from|among|out\s+of)|one|for\s+me)\b[\s:,]*", "",
-                  rest.strip(), flags=re.I)
-    rest = re.sub(r"^(?:between|from|among)\b[\s:,]*", "", rest, flags=re.I).rstrip(" .!?")
-    parts = re.split(r"\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+", rest)
-    return list(dict.fromkeys(p.strip() for p in parts if p.strip()))
-
-
 def request(message: str) -> dict | None:
     """What a message asks of the quantum half, or None. Whole sentences only:
     a job spends scarce quantum time, so talk *about* quantum computers must
@@ -454,8 +488,6 @@ def request(message: str) -> dict | None:
     said = message.strip()
     if _COIN.match(said):
         return {"action": "pick", "options": ["heads", "tails"]}
-    if match := _PICK.match(said):
-        return {"action": "pick", "options": _options(match["rest"])}
     for pattern, action in ((_PROOF, "proof"), (_REFILL, "refill"), (_STATUS, "status")):
         if pattern.match(said):
             return {"action": action}

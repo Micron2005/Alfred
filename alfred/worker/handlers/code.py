@@ -78,6 +78,8 @@ async def code_write(task: Task, cfg: dict) -> TaskResult:
     path = _artifact_path(cfg, task, filename)
     skills = cfg.get("skills") or {}
     model = cfg["worker"].get("code_model")
+    if model and cfg["worker"].get("code_think") is not None:
+        cfg = {**cfg, "core": {**cfg.get("core", {}), "think": cfg["worker"]["code_think"]}}
     picked, guide = _packs_for(cfg, "code.write", task.prompt)
     pack_line = "Packs: " + (", ".join(p.name for p in picked) or "none") + "."
 
