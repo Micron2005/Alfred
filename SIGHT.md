@@ -1,6 +1,6 @@
-# Alfred's sight (spec'd by the owner, Aug 2026 — build when eyes go on)
+# Flint's sight (spec'd by the owner, Aug 2026 — build when eyes go on)
 
-The owner's words: not screen-sharing with start/stop — Alfred simply SEES
+The owner's words: not screen-sharing with start/stop — Flint simply SEES
 the screen whenever he is awake, the way a friend beside you sees it.
 "I pull up Spider-Man 1 and he is watching with me."
 
@@ -36,7 +36,7 @@ friend does. The only spoken commands in all of sight are "look away" and
 
 ## Learning together (the owner's third use — the real purpose)
 
-"This is why I wanted Alfred to see my screen — so he can watch and learn
+"This is why I wanted Flint to see my screen — so he can watch and learn
 as well, even if I am learning with him."
 
 Sight is not surveillance and not just error-catching: it is SHARED
@@ -48,7 +48,7 @@ present in a way no cloud service honestly could.
 
 ## Screens of his own — background watching (owner's spec)
 
-Sight is not only "what the owner watches." Alfred can watch a video the
+Sight is not only "what the owner watches." Flint can watch a video the
 owner does NOT have open — a tutorial set going in the background while the
 owner codes or reads. His attention and the owner's become independent
 streams: he watches, notes, and reports back ("that video answered your
@@ -92,7 +92,7 @@ The camera is a separate eye from the screen. Face recognition only says
 WHO is there; it cannot describe anything. So when the owner asks about
 himself ("can you see me?", "how many fingers?", "what am I holding?"):
 
-- Alfred sends the newest camera frame (kept in memory, never on disk) to
+- Flint sends the newest camera frame (kept in memory, never on disk) to
   the same local vision model, and answers from that look only.
 - If the camera is off, or the newest frame is older than
   `[presence] fresh_frame_s` (3 s), he says he can't see right now. No guessing.

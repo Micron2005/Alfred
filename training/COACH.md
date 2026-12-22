@@ -1,13 +1,13 @@
-# Coaching Alfred (or any model) in the practice lab
+# Coaching Flint (or any model) in the practice lab
 
-The lab trains a model by letting it fail and learn. Alfred's own crew (writer, tester,
+The lab trains a model by letting it fail and learn. Flint's own crew (writer, tester,
 reviewer, fixer) does the work, all on his own model. A coach, whether Claude or a person,
 steps in only from outside, between runs, when he is stuck on the same thing again and again.
 
 ## How to coach
 
 1. See where he is: `python run_lab.py report`
-2. Read his recent failures: `~/.alfred/cadlab/attempts.jsonl` (one JSON object per line:
+2. Read his recent failures: `~/.flint/cadlab/attempts.jsonl` (one JSON object per line:
    `task`, `stage`, `errors`, `notes` from his reviewer, and the `code`).
 3. Find a failure that repeats across runs, the kind a single short note would have prevented.
 4. Write one lesson for it:

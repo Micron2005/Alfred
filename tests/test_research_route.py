@@ -4,9 +4,9 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred, _research_query
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint, _research_query
 
 
 NO_TOOL_INSTRUCTION = (
@@ -19,7 +19,7 @@ NO_TOOL_INSTRUCTION = (
 class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -54,7 +54,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
     def _mock_conversation(self, planned_tasks, *, available=("research.web",)):
         with ExitStack() as stack:
             plan = stack.enter_context(patch(
-                "alfred.core.alfred.planner.plan",
+                "flint.core.flint.planner.plan",
                 new_callable=AsyncMock,
                 return_value=planned_tasks,
             ))
@@ -85,7 +85,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (plan, run),
             patch(
-                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                "flint.core.flint.llm.complete", new_callable=AsyncMock,
                 return_value="Here are the results.",
             ),
         ):
@@ -141,7 +141,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (plan, run),
             patch(
-                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                "flint.core.flint.llm.complete", new_callable=AsyncMock,
                 return_value="Hello.",
             ) as complete,
         ):
@@ -158,7 +158,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (plan, run),
             patch(
-                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                "flint.core.flint.llm.complete", new_callable=AsyncMock,
                 return_value="It's going well.",
             ),
         ):
@@ -181,7 +181,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     self._mock_conversation([]) as (_, run),
                     patch(
-                        "alfred.core.alfred.llm.complete",
+                        "flint.core.flint.llm.complete",
                         new_callable=AsyncMock,
                         return_value="I won't search.",
                     ),
@@ -196,7 +196,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (_, run),
             patch(
-                "alfred.core.alfred.llm.complete",
+                "flint.core.flint.llm.complete",
                 new_callable=AsyncMock,
                 return_value="Here are the results.",
             ),
@@ -212,7 +212,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (_, run),
             patch(
-                "alfred.core.alfred.llm.complete",
+                "flint.core.flint.llm.complete",
                 new_callable=AsyncMock,
                 return_value="Here are the results.",
             ),
@@ -232,7 +232,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]) as (_, run),
             patch(
-                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                "flint.core.flint.llm.complete", new_callable=AsyncMock,
                 return_value="Here are the results.",
             ) as complete,
         ):
@@ -257,7 +257,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
 
         reply = (
             f"Keep [the source]({fetched}) but remove [the paper]({invented}).")
-        attached = Alfred._attach_deliverables(
+        attached = Flint._attach_deliverables(
             reply, [task], {task.id: result}, "research-route-test")
 
         self.assertIn(f"[the source]({fetched})", attached)
@@ -280,7 +280,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
             data={"fetched": [fetched]},
         )
 
-        attached = Alfred._attach_deliverables(
+        attached = Flint._attach_deliverables(
             f"Try this: {invented}).",
             [task],
             {task.id: result},
@@ -308,7 +308,7 @@ class ResearchRouteTests(unittest.IsolatedAsyncioTestCase):
         reply = f"Read [this]({url}) or {url}."
 
         self.assertEqual(
-            Alfred._attach_deliverables(
+            Flint._attach_deliverables(
                 reply, [task], {task.id: result}, "research-route-test"),
             reply,
         )

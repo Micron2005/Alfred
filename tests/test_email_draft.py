@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred import llm
-from alfred.capabilities import MANIFEST
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred
-from alfred.worker.handlers import registered_capabilities
-from alfred.worker.handlers.email import email_draft
+from flint import llm
+from flint.capabilities import MANIFEST
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint
+from flint.worker.handlers import registered_capabilities
+from flint.worker.handlers.email import email_draft
 
 
 class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
@@ -37,7 +37,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "must_include": ["this is a damn mess"],
         })
         with patch(
-            "alfred.worker.handlers.email.llm.complete",
+            "flint.worker.handlers.email.llm.complete",
             new_callable=AsyncMock,
             return_value="I have to say this is a damn mess.",
         ) as complete:
@@ -75,7 +75,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mode, 0o600)
 
     async def test_revise_last_includes_latest_draft_and_reuses_headers(self):
-        drafts = Path.home() / ".alfred" / "drafts"
+        drafts = Path.home() / ".flint" / "drafts"
         drafts.mkdir(parents=True)
         older = drafts / "older.txt"
         latest = drafts / "latest.txt"
@@ -91,7 +91,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "revise_last": True,
         })
         with patch(
-            "alfred.worker.handlers.email.llm.complete",
+            "flint.worker.handlers.email.llm.complete",
             new_callable=AsyncMock,
             return_value="Shorter draft body.",
         ) as complete:
@@ -114,7 +114,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "must_include": ["this is a damn mess"],
         })
         with patch(
-            "alfred.worker.handlers.email.llm.complete",
+            "flint.worker.handlers.email.llm.complete",
             new_callable=AsyncMock,
             side_effect=[
                 "This is a d*** mess.",
@@ -137,7 +137,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             "must_include": ["this is a damn mess"],
         })
         with patch(
-            "alfred.worker.handlers.email.llm.complete",
+            "flint.worker.handlers.email.llm.complete",
             new_callable=AsyncMock,
             side_effect=[
                 "This is a d*** mess.",
@@ -154,7 +154,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
         body = "  Dear sir,\n\nThis is the whole email. \n"
         task = self.task({"subject": "A note", "body": body})
         with patch(
-            "alfred.worker.handlers.email.llm.complete",
+            "flint.worker.handlers.email.llm.complete",
             new_callable=AsyncMock,
         ) as complete:
             result = await email_draft(task, self.cfg)
@@ -175,7 +175,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_subject_in_same_second_never_overwrites(self):
         inputs = {"subject": "Same subject", "body": "The draft body."}
         with patch(
-            "alfred.worker.handlers.email.time.time", return_value=1234):
+            "flint.worker.handlers.email.time.time", return_value=1234):
             first = await email_draft(self.task(inputs), self.cfg)
             second = await email_draft(self.task(inputs), self.cfg)
 
@@ -188,7 +188,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
 
     def test_attach_deliverables_includes_full_draft_and_unsent_path(self):
         task = self.task({})
-        path = "/home/owner/.alfred/drafts/123-note.txt"
+        path = "/home/owner/.flint/drafts/123-note.txt"
         draft = (
             "To: \nSubject: Note\nStatus: NOT SENT (draft)\n\n"
             "The complete draft, without an ellipsis."
@@ -201,7 +201,7 @@ class EmailDraftTests(unittest.IsolatedAsyncioTestCase):
             artifacts=[Path(path).as_uri()],
         )
 
-        reply = Alfred._attach_deliverables(
+        reply = Flint._attach_deliverables(
             "I drafted that email.", [task], {task.id: result}, "desktop")
 
         self.assertIn(draft, reply)

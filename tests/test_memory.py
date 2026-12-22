@@ -11,12 +11,12 @@ from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred
-from alfred.core.memory import Memory
-from alfred.core.state import State
-from alfred.worker.handlers import media
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint
+from flint.core.memory import Memory
+from flint.core.state import State
+from flint.worker.handlers import media
 
 
 class Clock:
@@ -205,7 +205,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(self.memory.current_open())
 
     def test_mistake_and_lesson_commands_are_model_free(self):
-        reply = self.memory.command("Alfred, We Made A Mistake: missed the backup!")
+        reply = self.memory.command("Flint, We Made A Mistake: missed the backup!")
         self.assertEqual(
             reply,
             "Noted. I'll remember that one. What should we do differently next time?",
@@ -317,10 +317,10 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(self.state.experience(moment_id))
 
 
-class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
+class FlintMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -338,7 +338,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_told_watch_creates_open_memory_with_one_model_call(self):
         with (
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete,
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock) as complete,
             patch.object(self.core, "_learn_in_background") as learn,
         ):
             complete.return_value = "I know it from reading."
@@ -364,7 +364,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
                          new_callable=AsyncMock, return_value=["os.observe"]),
             patch.object(self.core, "_offline_hands",
                          new_callable=AsyncMock, return_value={}),
-            patch("alfred.core.alfred.planner.plan",
+            patch("flint.core.flint.planner.plan",
                   new_callable=AsyncMock, return_value=[]) as plan,
             patch.object(self.core, "_speak", new_callable=AsyncMock,
                          return_value="I hear you."),
@@ -384,9 +384,9 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
                          new_callable=AsyncMock, return_value=["os.observe"]),
             patch.object(self.core, "_offline_hands",
                          new_callable=AsyncMock, return_value={}),
-            patch("alfred.core.alfred.planner.plan",
+            patch("flint.core.flint.planner.plan",
                   new_callable=AsyncMock, return_value=[]) as plan,
-            patch("alfred.core.alfred.llm.complete",
+            patch("flint.core.flint.llm.complete",
                   new_callable=AsyncMock, return_value="Let's think it through.")
             as complete,
             patch.object(self.core, "_learn_in_background"),
@@ -403,7 +403,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
             "watched", "Spider-Man", source="told")
         self.core.memory.open(experience_id)
         with patch(
-                "alfred.core.alfred.llm.complete_json",
+                "flint.core.flint.llm.complete_json",
                 new_callable=AsyncMock) as complete_json:
             complete_json.side_effect = [
                 {
@@ -463,7 +463,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.memory.current_open()["id"], item["id"])
         self.assertIn("Be patient", item["lessons"])
         self.assertIn(
-            ("Alfred", "I liked its quiet ending."),
+            ("Flint", "I liked its quiet ending."),
             self.core.state.recent_turns(self.project_id, limit=10),
         )
         self.assertTrue(any(
@@ -546,7 +546,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
 
         message = "I couldn't watch broken.mp4: could not decode video"
         self.assertIn(
-            ("Alfred", message),
+            ("Flint", message),
             self.core.state.recent_turns(self.project_id, limit=10),
         )
         self.assertTrue(any(
@@ -578,7 +578,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
             self.core.state.recent_turns(self.project_id, limit=2),
             [
                 ("User", "Watch this with me"),
-                ("Alfred", reply),
+                ("Flint", reply),
             ],
         )
 
@@ -599,7 +599,7 @@ class AlfredMemoryTests(unittest.IsolatedAsyncioTestCase):
                              new_callable=AsyncMock, return_value=[]),
                 patch.object(self.core, "_offline_hands",
                              new_callable=AsyncMock, return_value={}),
-                patch("alfred.core.alfred.planner.plan",
+                patch("flint.core.flint.planner.plan",
                       new_callable=AsyncMock, return_value=[task]),
                 patch.object(self.core, "_run_and_check",
                              new_callable=AsyncMock,
@@ -708,7 +708,7 @@ class MediaWatchTests(unittest.IsolatedAsyncioTestCase):
 class MemoryAPITests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",

@@ -2,7 +2,7 @@ import unittest
 
 import httpx
 
-from alfred.worker.handlers import research
+from flint.worker.handlers import research
 
 
 class WikipediaUserAgentTests(unittest.IsolatedAsyncioTestCase):

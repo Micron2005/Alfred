@@ -1,10 +1,10 @@
-# Built-in skill packs and Alfred's own helpers: Implementation Plan
+# Built-in skill packs and Flint's own helpers: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Built-in know-how packs plus Alfred's own helpers (planner, writer, tester, reviewer, fixer, security) on real jobs, a read-only PC security check, and a code-setup job.
+**Goal:** Built-in know-how packs plus Flint's own helpers (planner, writer, tester, reviewer, fixer, security) on real jobs, a read-only PC security check, and a code-setup job.
 
-**Architecture:** `alfred/skills/` holds the pack loader and picker, the code security scan, the job track and the helper pipeline; it reuses `alfred.cadlab.crew.Crew` and `alfred.cadlab.coding.run_tests`. Two new handler modules add `security.check` and `code.setup`; `code.write` runs through the helpers for Python.
+**Architecture:** `flint/skills/` holds the pack loader and picker, the code security scan, the job track and the helper pipeline; it reuses `flint.cadlab.crew.Crew` and `flint.cadlab.coding.run_tests`. Two new handler modules add `security.check` and `code.setup`; `code.write` runs through the helpers for Python.
 
 **Tech Stack:** Python 3 stdlib, unittest, PowerShell (read-only) on Windows.
 
@@ -31,7 +31,7 @@
 
 ### Task 1: Packs, loader and picker
 
-**Files:** Create `alfred/skills/__init__.py`, `alfred/skills/packs.py`, `alfred/skills/builtin/{superpowers,debugging,security,code-setup,onshape}/pack.md`. Test `tests/test_skills.py`.
+**Files:** Create `flint/skills/__init__.py`, `flint/skills/packs.py`, `flint/skills/builtin/{superpowers,debugging,security,code-setup,onshape}/pack.md`. Test `tests/test_skills.py`.
 
 **Produces:** `Pack(name, title, when, capabilities: list[str], steps: str, folder: Path)`; `load_packs(extra: Path | None = None) -> list[Pack]`; `pick(packs, capability: str, prompt: str, limit=2, budget=1500) -> list[Pack]`; `guidance(picked) -> str`.
 
@@ -43,7 +43,7 @@ Header format: first lines `key: value` until a blank line (`name`, `title`, `wh
 
 ### Task 2: Mechanical security scan of code
 
-**Files:** Create `alfred/skills/codescan.py`. Test in `tests/test_skills.py`.
+**Files:** Create `flint/skills/codescan.py`. Test in `tests/test_skills.py`.
 
 **Produces:** `Finding(level: "block"|"warn", rule: str, line: int, text: str)`; `scan_code(code: str) -> list[Finding]`; `mask(secret: str) -> str`.
 
@@ -54,9 +54,9 @@ Block: hard-coded secrets (`AKIA[0-9A-Z]{16}`, `sk-[A-Za-z0-9]{20,}`, `ghp_[A-Za
 
 ### Task 3: Helpers on real jobs
 
-**Files:** Create `alfred/skills/helpers.py`. Modify `alfred/worker/handlers/code.py` (`code.write`), `alfred/core/planner.py` (`verify` for `code.write`). Test in `tests/test_skills.py`.
+**Files:** Create `flint/skills/helpers.py`. Modify `flint/worker/handlers/code.py` (`code.write`), `flint/core/planner.py` (`verify` for `code.write`). Test in `tests/test_skills.py`.
 
-**Consumes:** `Crew`, `Task as LabTask`, `Outcome` from `alfred.cadlab.crew`; `run_tests` from `alfred.cadlab.coding`; `Notebook`; Task 1 and 2.
+**Consumes:** `Crew`, `Task as LabTask`, `Outcome` from `flint.cadlab.crew`; `run_tests` from `flint.cadlab.coding`; `Notebook`; Task 1 and 2.
 
 **Produces:** `class JobTrack` (Track protocol, `name = "job-code"`); `async def run_helpers(prompt: str, ask, model: str, workdir: Path, notebook: Notebook, guidance: str, budget=3, log=...) -> JobReport` with `JobReport(code, passed_own: bool, own_tests: int, attempts: int, security: list[Finding], helpers: list[str], contract: str, errors: list[str])`.
 
@@ -69,7 +69,7 @@ Flow: planner helper (role "planner") writes the contract; `LabTask(id, title, b
 
 ### Task 4: `security.check`
 
-**Files:** Create `alfred/worker/handlers/security.py`; modify `alfred/worker/handlers/__init__.py`, `alfred/capabilities.py`, `alfred/core/planner.py` (`verify`, `INPUT_HINTS`). Test `tests/test_skills.py`.
+**Files:** Create `flint/worker/handlers/security.py`; modify `flint/worker/handlers/__init__.py`, `flint/capabilities.py`, `flint/core/planner.py` (`verify`, `INPUT_HINTS`). Test `tests/test_skills.py`.
 
 **Produces:** `Check(name, status: "ok"|"warn"|"problem"|"unchecked", detail, fix)`; pure parsers `firewall(json)`, `defender(json)`, `listening(json)`, `updates(days)`, `uac(value)`; `scan_folder(path, limit=2000) -> list[Check]`; handler `security.check` with inputs `{"folder": str}` optional.
 
@@ -80,7 +80,7 @@ PowerShell is run read-only with `-NoProfile -NonInteractive -Command … | Conv
 
 ### Task 5: `code.setup`
 
-**Files:** Create `alfred/worker/handlers/codesetup.py`; register as in Task 4. Test `tests/test_skills.py`.
+**Files:** Create `flint/worker/handlers/codesetup.py`; register as in Task 4. Test `tests/test_skills.py`.
 
 **Produces:** handler `code.setup` with inputs `{"name": str, "venv": bool}`; `make_project(root: Path, name: str) -> list[Path]`.
 

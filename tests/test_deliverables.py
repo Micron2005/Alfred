@@ -1,7 +1,7 @@
 import unittest
 
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint
 
 
 class FailedDeliverableTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class FailedDeliverableTests(unittest.TestCase):
     def test_failed_task_error_is_appended_when_not_in_reply(self):
         task, result = self.task_result("DuckDuckGo answered with a bot check")
 
-        reply = Alfred._attach_deliverables(
+        reply = Flint._attach_deliverables(
             "I found nothing.", [task], {task.id: result}, "desktop")
 
         self.assertIn(
@@ -30,7 +30,7 @@ class FailedDeliverableTests(unittest.TestCase):
     def test_failed_task_error_already_in_reply_is_not_repeated(self):
         task, result = self.task_result("DuckDuckGo answered with a bot check")
 
-        reply = Alfred._attach_deliverables(
+        reply = Flint._attach_deliverables(
             "The DUCKDUCKGO answered with a bot check.", [task],
             {task.id: result}, "desktop")
 
@@ -45,7 +45,7 @@ class FailedDeliverableTests(unittest.TestCase):
             summary="Waiting for your approval before deleting the file.",
         )
 
-        reply = Alfred._attach_deliverables(
+        reply = Flint._attach_deliverables(
             "The deletion is waiting for you to approve it.", [task],
             {task.id: result}, "desktop")
 

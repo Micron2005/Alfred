@@ -13,7 +13,7 @@ What it checks, in order:
      "already broken on main", not blamed on the branch.
   2. Packages. av >= 17 breaks faster-whisper 1.2 (it can't decode audio).
   3. Doctor. The startup doctor against your real config.
-  4. A throwaway Alfred. A second Alfred starts on a spare port with an empty
+  4. A throwaway Flint. A second Flint starts on a spare port with an empty
      temporary home folder: his own empty memory, no worker, no camera, no
      screen. Your real memory and approvals are never read
      or changed. Through his page's own endpoints it checks that the page and
@@ -25,7 +25,7 @@ What it checks, in order:
      and says a sentence out loud on your speakers while recording your real
      microphone, then sends what the mic heard as a spoken request
      (--no-sound skips that).
-  5. Ollama down. Another throwaway Alfred pointed at an Ollama that isn't
+  5. Ollama down. Another throwaway Flint pointed at an Ollama that isn't
      there must say so in plain words within seconds instead of hanging.
 
 The script only reads and reports. It installs nothing, pulls no model and
@@ -34,7 +34,7 @@ check: the Talk button with your own voice, Stop while he speaks (Claude can
 run that from its own browser), and Wi-Fi actually off.
 
 Every result is PASS, FAIL, WARN or SKIP (not checked, and why). The report is
-also written to ~/.alfred/checks/. Exit code 0 means no FAIL.
+also written to ~/.flint/checks/. Exit code 0 means no FAIL.
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ CORE_KEYS = ("provider", "model", "ollama_url", "api_base", "api_key_env",
              "keep_alive", "num_ctx", "num_predict", "vision_model")
 
 SHELL_ROUTES = ("/api/apps", "/apps/", "/api/appdata/", "/wallpaper", "/api/wallpaper")
-SPOKEN = "Alfred, where were we on the workshop shelf?"
-HEARD_ALOUD = "Alfred, what is on the workshop shelf today?"
+SPOKEN = "Flint, where were we on the workshop shelf?"
+HEARD_ALOUD = "Flint, what is on the workshop shelf today?"
 STILL_MANUAL = [
     "The Talk button itself with your own voice. The script checks the real microphone,"
     " /api/stt and a spoken-request reply, not the button.",
@@ -139,12 +139,12 @@ def toml_value(value) -> str:
 
 
 def throwaway_config(real: dict, home: Path, ollama_url: str | None = None) -> str:
-    """A config for a throwaway Alfred: your model, nothing else of yours."""
+    """A config for a throwaway Flint: your model, nothing else of yours."""
     core = {k: real.get("core", {})[k] for k in CORE_KEYS if k in real.get("core", {})}
     if ollama_url:
         core["ollama_url"] = ollama_url
-    core["state_db"] = str(home / ".alfred" / "state.db")
-    core["artifact_dir"] = str(home / ".alfred" / "artifacts")
+    core["state_db"] = str(home / ".flint" / "state.db")
+    core["artifact_dir"] = str(home / ".flint" / "artifacts")
     tables = {
         "bus": {"kind": "local"},
         "core": core,
@@ -210,7 +210,7 @@ def base_results(base_ref: str, cache_dir: Path) -> tuple[str, dict]:
     cached = cache_dir / f"main-tests-{sha[:12]}-{env}.json"
     if cached.exists():
         return sha, json.loads(cached.read_text(encoding="utf-8"))
-    tree = Path(tempfile.mkdtemp(prefix="alfred-main-"))
+    tree = Path(tempfile.mkdtemp(prefix="flint-main-"))
     tree.rmdir()
     git("worktree", "add", "--detach", str(tree), sha)
     try:
@@ -288,19 +288,19 @@ def check_packages() -> list[Result]:
 
 def check_doctor(cfg: dict) -> list[Result]:
     sys.path.insert(0, str(ROOT))
-    from alfred import doctor
+    from flint import doctor
     results = []
     for c in doctor.run_checks(cfg, "127.0.0.1", 8720):
         status = {doctor.OK: PASS, doctor.WARN: WARN, doctor.FAIL: FAIL}[c.status]
         if c.name == "port" and status == FAIL:
-            # Alfred himself may be running; the throwaway uses another port.
+            # Flint himself may be running; the throwaway uses another port.
             status = WARN
         results.append(Result(status, f"doctor: {c.name}", c.detail))
     return results
 
 
 # ---------------------------------------------------------------------------
-# 4 and 5. Throwaway Alfreds
+# 4 and 5. Throwaway Flints
 # ---------------------------------------------------------------------------
 
 class Throwaway:
@@ -310,7 +310,7 @@ class Throwaway:
         self.home, self.log = home, log
         self.port, self.url = 0, ""
         self.config = home / "check.toml"
-        (home / ".alfred").mkdir(parents=True, exist_ok=True)
+        (home / ".flint").mkdir(parents=True, exist_ok=True)
         self.config.write_text(config_text, encoding="utf-8")
         self.proc: subprocess.Popen | None = None
 
@@ -407,18 +407,18 @@ public static class Mci { [DllImport("winmm.dll", CharSet=CharSet.Auto)]
   public static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb); }
 "@
 function M($c) { $r = [Mci]::mciSendString($c, $null, 0, [IntPtr]::Zero); if ($r -ne 0) { throw "mci '$c' failed: $r" } }
-M "open new type waveaudio alias alfredmic"
+M "open new type waveaudio alias flintmic"
 try {
-  M "set alfredmic bitspersample 16 samplespersec 44100 channels 2"
-  M "record alfredmic"
+  M "set flintmic bitspersample 16 samplespersec 44100 channels 2"
+  M "record flintmic"
   Start-Sleep -Milliseconds 400
   Add-Type -AssemblyName System.Speech
   $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
   $s.SetOutputToDefaultAudioDevice(); $s.Speak($Text); $s.Dispose()
   Start-Sleep -Milliseconds 500
-  M "stop alfredmic"
-  M "save alfredmic `"$Out`""
-} finally { [Mci]::mciSendString("close alfredmic", $null, 0, [IntPtr]::Zero) | Out-Null }
+  M "stop flintmic"
+  M "save flintmic `"$Out`""
+} finally { [Mci]::mciSendString("close flintmic", $null, 0, [IntPtr]::Zero) | Out-Null }
 """
 
 NET_SCRIPT = r"""
@@ -473,24 +473,24 @@ class NetWatch:
 def check_live(cfg: dict, work: Path, quick: bool, sound: bool = True) -> list[Result]:
     results: list[Result] = []
     home = work / "home"
-    alfred = Throwaway(throwaway_config(cfg, home), home, work / "throwaway.log")
+    flint = Throwaway(throwaway_config(cfg, home), home, work / "throwaway.log")
     try:
         started = time.monotonic()
         try:
-            alfred.start()
+            flint.start()
         except RuntimeError as exc:
-            return [Result(FAIL, "throwaway Alfred starts", str(exc))]
-        results.append(Result(PASS, "throwaway Alfred starts",
-                              f"answering on port {alfred.port} after {time.monotonic() - started:.0f}s"))
+            return [Result(FAIL, "throwaway Flint starts", str(exc))]
+        results.append(Result(PASS, "throwaway Flint starts",
+                              f"answering on port {flint.port} after {time.monotonic() - started:.0f}s"))
 
-        code, body = alfred.get("/api/health")
+        code, body = flint.get("/api/health")
         health = json.loads(body or b"{}")
         results.append(Result(PASS if code == 200 and health.get("ok") else FAIL,
                               "/api/health", f"{code} {_short(body.decode(errors='replace'))}"))
-        code, body = alfred.get("/")
+        code, body = flint.get("/")
         results.append(Result(PASS if code == 200 and b"<html" in body.lower() else FAIL,
                               "his page at /", f"{code}, {len(body)} bytes"))
-        served = [r for r in SHELL_ROUTES if alfred.get(r)[0] != 404]
+        served = [r for r in SHELL_ROUTES if flint.get(r)[0] != 404]
         results.append(Result(FAIL if served else PASS, "MicronOS shell routes gone",
                               f"still served: {', '.join(served)}" if served
                               else f"all {len(SHELL_ROUTES)} answer 404"))
@@ -503,10 +503,10 @@ def check_live(cfg: dict, work: Path, quick: bool, sound: bool = True) -> list[R
         watch = None
         if sys.platform == "win32":
             try:
-                watch = NetWatch(alfred.proc.pid, work)
+                watch = NetWatch(flint.proc.pid, work)
             except OSError as exc:
                 results.append(Result(SKIP, "offline: typed reply stays on this PC", str(exc)))
-        code, reply, took = alfred.chat("Reply with exactly one word: ready")
+        code, reply, took = flint.chat("Reply with exactly one word: ready")
         text = reply.get("reply", "")
         answered = code == 200 and text and not text.startswith("I can't answer")
         if watch is not None:
@@ -529,38 +529,38 @@ def check_live(cfg: dict, work: Path, quick: bool, sound: bool = True) -> list[R
             results.append(Result(FAIL, "typed reply",
                                   f"{code} after {took:.0f}s: {_short(reply.get('error') or text)}"))
             results.append(Result(SKIP, "restart and where were we", "no typed reply to build on"))
-            return results + check_speech(alfred, work) + check_mic(alfred, work, sound)
+            return results + check_speech(flint, work) + check_mic(flint, work, sound)
 
         # Restart keeps the conversation; "where were we?" picks it up.
-        code, reply, took = alfred.chat(
+        code, reply, took = flint.chat(
             "We're building a workshop shelf out of oak. Answer in one short sentence.")
-        alfred.stop()
+        flint.stop()
         try:
-            alfred.start()
+            flint.start()
         except RuntimeError as exc:
             results.append(Result(FAIL, "restart", str(exc)))
             return results
-        code, body = alfred.get("/api/history")
+        code, body = flint.get("/api/history")
         history = json.dumps(json.loads(body or b"{}")).lower()
         kept = "workshop shelf" in history
         results.append(Result(PASS if kept else FAIL, "restart keeps the conversation",
                               "the shelf message is in his history after restart" if kept
                               else "his history after restart doesn't have the shelf message"))
-        code, reply, took = alfred.chat("Where were we?")
+        code, reply, took = flint.chat("Where were we?")
         text = reply.get("reply", "")
         picked_up = any(w in text.lower() for w in ("shelf", "oak", "workshop"))
         results.append(Result(PASS if picked_up else (FAIL if code != 200 else WARN),
                               '"where were we?" after restart',
                               f"{took:.0f}s: {_short(text or reply.get('error', ''))}"
                               + ("" if picked_up else " (didn't mention the shelf)")))
-        results += check_speech(alfred, work)
-        results += check_mic(alfred, work, sound)
+        results += check_speech(flint, work)
+        results += check_mic(flint, work, sound)
     finally:
-        alfred.stop()
+        flint.stop()
     return results
 
 
-def check_speech(alfred: Throwaway, work: Path) -> list[Result]:
+def check_speech(flint: Throwaway, work: Path) -> list[Result]:
     wav = work / "spoken.wav"
     try:
         voice = record_sentence(wav, SPOKEN)
@@ -569,7 +569,7 @@ def check_speech(alfred: Throwaway, work: Path) -> list[Result]:
     if not voice:
         return [Result(SKIP, "speech to text", "no voice on this machine to record a test sentence")]
     started = time.monotonic()
-    code, body = alfred.request("/api/stt", wav.read_bytes(), "audio/wav", timeout=300)
+    code, body = flint.request("/api/stt", wav.read_bytes(), "audio/wav", timeout=300)
     took = time.monotonic() - started
     try:
         payload = json.loads(body or b"{}")
@@ -586,7 +586,7 @@ def check_speech(alfred: Throwaway, work: Path) -> list[Result]:
                    f'{voice} clip, {took:.0f}s, {score:.0%} of words: "{_short(heard)}"')]
 
 
-def check_mic(alfred: Throwaway, work: Path, sound: bool) -> list[Result]:
+def check_mic(flint: Throwaway, work: Path, sound: bool) -> list[Result]:
     """The real microphone hears the real speakers; he answers what it heard."""
     name = "microphone and speakers"
     if not sound:
@@ -598,7 +598,7 @@ def check_mic(alfred: Throwaway, work: Path, sound: bool) -> list[Result]:
         record_from_mic(wav, HEARD_ALOUD, work)
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         return [Result(FAIL, name, f"couldn't record the microphone: {exc}")]
-    code, body = alfred.request("/api/stt", wav.read_bytes(), "audio/wav", timeout=300)
+    code, body = flint.request("/api/stt", wav.read_bytes(), "audio/wav", timeout=300)
     try:
         heard = json.loads(body or b"{}").get("text", "") if code == 200 else ""
     except ValueError:
@@ -611,7 +611,7 @@ def check_mic(alfred: Throwaway, work: Path, sound: bool) -> list[Result]:
         results[0].extra.append("Speakers muted or too quiet, or the mic is off or muted in Windows?")
         return results
     started = time.monotonic()
-    code, body = alfred.request("/api/chat", json.dumps({"message": heard, "via": "voice"}).encode(),
+    code, body = flint.request("/api/chat", json.dumps({"message": heard, "via": "voice"}).encode(),
                                 timeout=600)
     try:
         payload = json.loads(body or b"{}")
@@ -627,13 +627,13 @@ def check_mic(alfred: Throwaway, work: Path, sound: bool) -> list[Result]:
 def check_ollama_down(cfg: dict, work: Path) -> list[Result]:
     home = work / "home-down"
     dead = f"http://127.0.0.1:{free_port()}"  # nothing listens there
-    alfred = Throwaway(throwaway_config(cfg, home, ollama_url=dead), home, work / "throwaway-down.log")
+    flint = Throwaway(throwaway_config(cfg, home, ollama_url=dead), home, work / "throwaway-down.log")
     try:
         try:
-            alfred.start()
+            flint.start()
         except RuntimeError as exc:
-            return [Result(FAIL, "Ollama down: Alfred still starts", str(exc))]
-        code, reply, took = alfred.chat("Hello", timeout=60)
+            return [Result(FAIL, "Ollama down: Flint still starts", str(exc))]
+        code, reply, took = flint.chat("Hello", timeout=60)
         said = reply.get("reply") or reply.get("error") or ""
         plain = "ollama" in said.lower()
         ok = plain and took <= 20
@@ -642,7 +642,7 @@ def check_ollama_down(cfg: dict, work: Path) -> list[Result]:
     except (OSError, urllib.error.URLError) as exc:
         return [Result(FAIL, "Ollama down: plain message, no hang", f"no answer: {exc}")]
     finally:
-        alfred.stop()
+        flint.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -666,8 +666,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except AttributeError:
         pass
-    checks_dir = Path.home() / ".alfred" / "checks"
-    work = Path(tempfile.mkdtemp(prefix="alfred-check-"))
+    checks_dir = Path.home() / ".flint" / "checks"
+    work = Path(tempfile.mkdtemp(prefix="flint-check-"))
     with open(args.config, "rb") as fh:
         cfg = tomllib.load(fh)
 
@@ -685,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
         except subprocess.CalledProcessError:
             base = "main"
 
-    title = (f"Alfred check: {branch} at {head}{' (uncommitted changes)' if dirty else ''}, "
+    title = (f"Flint check: {branch} at {head}{' (uncommitted changes)' if dirty else ''}, "
              f"{sys.platform}, Python {sys.version.split()[0]}, {datetime.now():%Y-%m-%d %H:%M}")
     print(title, flush=True)
 
@@ -707,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         stage("tests (this branch, then main for comparison)", check_tests, base, checks_dir)
     stage("packages", check_packages)
     stage("doctor", check_doctor, cfg)
-    stage("throwaway Alfred", check_live, cfg, work, args.quick, not args.no_sound)
+    stage("throwaway Flint", check_live, cfg, work, args.quick, not args.no_sound)
     stage("Ollama down", check_ollama_down, cfg, work)
 
     counts = {s: sum(r.status == s for r in results) for s in (PASS, FAIL, WARN, SKIP)}

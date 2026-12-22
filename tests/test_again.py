@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult, WorkerAdvert
-from alfred.core import planner
-from alfred.core.alfred import Alfred, _AGAIN
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult, WorkerAdvert
+from flint.core import planner
+from flint.core.flint import Flint, _AGAIN
 
 
 class AgainTests(unittest.IsolatedAsyncioTestCase):
@@ -16,7 +16,7 @@ class AgainTests(unittest.IsolatedAsyncioTestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.base = Path(self.temp_dir.name)
         self.bus = LocalBus()
-        self.core = Alfred(self.bus, {
+        self.core = Flint(self.bus, {
             "core": {
                 "state_db": str(self.base / "state.db"),
                 "artifact_dir": str(self.base / "artifacts"),

@@ -7,13 +7,13 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
-from alfred.capabilities import MANIFEST
-from alfred.contracts import Task
-from alfred.core.planner import INPUT_HINTS
-from alfred.worker.handlers import registered_capabilities
+from flint.capabilities import MANIFEST
+from flint.contracts import Task
+from flint.core.planner import INPUT_HINTS
+from flint.worker.handlers import registered_capabilities
 
 try:
-    from alfred.worker.handlers import gdocs
+    from flint.worker.handlers import gdocs
 except ImportError:
     gdocs = None
 
@@ -331,7 +331,7 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
                      inputs={"title": "A doc"}), self.cfg)
 
         self.assertEqual(result.status, "rejected")
-        self.assertIn("python -m alfred.google_auth", result.error)
+        self.assertIn("python -m flint.google_auth", result.error)
         client_factory.assert_not_called()
 
     async def test_403_is_rejected_with_same_sign_in_hint(self):
@@ -354,7 +354,7 @@ class GoogleDocsHandlerTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(result.status, "rejected")
-        self.assertIn("python -m alfred.google_auth", result.error)
+        self.assertIn("python -m flint.google_auth", result.error)
         self.assertNotIn("private-token", result.error)
 
     def test_manifest_and_handler_registry_include_both_capabilities(self):

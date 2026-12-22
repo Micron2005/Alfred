@@ -4,13 +4,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from alfred.bus.local import LocalBus
-from alfred.config import DEFAULTS
-from alfred.contracts import (
+from flint.bus.local import LocalBus
+from flint.config import DEFAULTS
+from flint.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert,
 )
-from alfred.worker import handlers
-from alfred.worker import runtime
+from flint.worker import handlers
+from flint.worker import runtime
 
 
 class WorkerLongConcurrencyTests(unittest.IsolatedAsyncioTestCase):

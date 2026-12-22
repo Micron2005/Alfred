@@ -7,12 +7,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.bus.nats_bus import NatsBus, _durable_name
-from alfred.contracts import Task, TaskResult, WorkerAdvert
-from alfred.core import planner, scheduler
-from alfred.core.alfred import Alfred
-from alfred.worker import runtime
+from flint.bus.local import LocalBus
+from flint.bus.nats_bus import NatsBus, _durable_name
+from flint.contracts import Task, TaskResult, WorkerAdvert
+from flint.core import planner, scheduler
+from flint.core.flint import Flint
+from flint.worker import runtime
 
 
 def advert(worker_id, capabilities, *, full=None, queue_depth=0):
@@ -54,18 +54,18 @@ class MachineContractTests(unittest.IsolatedAsyncioTestCase):
         await bus.submit(task)
         self.assertEqual(
             bus._js.published[0][0],
-            "alfred.task.direct.zenbook.code.test",
+            "flint.task.direct.zenbook.code.test",
         )
         await bus.submit(Task(capability="code.test", prompt="shared"))
-        self.assertEqual(bus._js.published[1][0], "alfred.task.code.test")
+        self.assertEqual(bus._js.published[1][0], "flint.task.code.test")
 
         await bus.claim(["code.test"], "zenbook", wait_s=0)
         self.assertEqual(
             bus._js.subscriptions,
             [
-                ("alfred.task.direct.zenbook.code.test",
+                ("flint.task.direct.zenbook.code.test",
                  _durable_name("direct.zenbook.code.test")),
-                ("alfred.task.code.test", _durable_name("code.test")),
+                ("flint.task.code.test", _durable_name("code.test")),
             ],
         )
 
@@ -148,7 +148,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = str(Path(self.temp_dir.name) / "state.db")
         self.bus = LocalBus()
-        self.core = Alfred(self.bus, {
+        self.core = Flint(self.bus, {
             "core": {
                 "state_db": self.db_path,
                 "ollama_url": "http://127.0.0.1:9",
@@ -327,7 +327,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
             "machine": "zenbook", "reason": "offline", "at": time.time(),
         }))
         self.enterContext(
-            patch("alfred.core.alfred.llm.complete",
+            patch("flint.core.flint.llm.complete",
                   new_callable=AsyncMock, return_value="A normal reply.")
         )
         plan.return_value = []
@@ -562,7 +562,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         await self.bus.heartbeat(advert("desktop", ["media.inspect"]))
 
         async def network_capabilities(*, only=None):
-            return await Alfred._network_capabilities(self.core, only=only)
+            return await Flint._network_capabilities(self.core, only=only)
 
         self.network.side_effect = network_capabilities
         run = self.mock_execution()
@@ -627,7 +627,7 @@ class NamedMachineConversationTests(unittest.IsolatedAsyncioTestCase):
         records, checked = await self.core._run_and_check([task], {})
         self.assertTrue(any("done on zenbook" in item for item in checked))
         completion = self.enterContext(
-            patch("alfred.core.alfred.llm.complete",
+            patch("flint.core.flint.llm.complete",
                   new_callable=AsyncMock, return_value="Done on the Zenbook.")
         )
         await self.core._speak("Run tests", "", "", checked)
@@ -641,8 +641,8 @@ class ZenbookBrainConversationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.bus = LocalBus()
-        with patch("alfred.core.alfred.local_node_id", return_value="zenbook"):
-            self.core = Alfred(self.bus, {
+        with patch("flint.core.flint.local_node_id", return_value="zenbook"):
+            self.core = Flint(self.bus, {
                 "core": {
                     "state_db": str(Path(self.temp_dir.name) / "state.db"),
                     "ollama_url": "http://127.0.0.1:9",

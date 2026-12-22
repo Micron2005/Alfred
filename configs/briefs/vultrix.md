@@ -1,6 +1,6 @@
 # Vultrix — product brief
 
-One file per product in this folder. Alfred's marketing.draft reads it before
+One file per product in this folder. Flint's marketing.draft reads it before
 writing a word, and marketing.audit compares the live page against it. Edit
 freely; keep facts current (especially prices) — everything he writes is
 grounded here, so a stale brief produces stale copy.

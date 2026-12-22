@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus import hosting
-from alfred.bus.local import LocalBus
-from alfred.config import load
-from alfred.contracts import NodeProfile
-from alfred.worker.handlers import screen
-from alfred.worker.runtime import WorkerRuntime
+from flint.bus import hosting
+from flint.bus.local import LocalBus
+from flint.config import load
+from flint.contracts import NodeProfile
+from flint.worker.handlers import screen
+from flint.worker.runtime import WorkerRuntime
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -45,7 +45,7 @@ class DesktopMediaCapabilityTests(unittest.TestCase):
                 cfg = load(REPO / "configs" / "desktop.toml")
 
         with patch(
-            "alfred.worker.runtime.probe",
+            "flint.worker.runtime.probe",
             return_value=NodeProfile(node_id="desktop", hostname="desktop"),
         ):
             worker = WorkerRuntime(LocalBus(), cfg)

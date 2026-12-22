@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-import alfred_launch
+import flint_launch
 import run_server
 
 
@@ -33,44 +33,44 @@ def fake_server(server_header: str, body: dict, status: int = 200):
 
 
 class ProbeTests(unittest.TestCase):
-    def test_alfred_is_recognised_by_his_server_header(self):
-        httpd, url = fake_server("Alfred/0.1", {"ok": True, "locked": True})
+    def test_flint_is_recognised_by_his_server_header(self):
+        httpd, url = fake_server("Flint/0.1", {"ok": True, "locked": True})
         try:
-            self.assertEqual(alfred_launch.probe(url), "alfred")
+            self.assertEqual(flint_launch.probe(url), "flint")
         finally:
             httpd.shutdown(); httpd.server_close()
 
-    def test_another_program_on_the_port_is_not_alfred(self):
+    def test_another_program_on_the_port_is_not_flint(self):
         httpd, url = fake_server("MicronOS/0.1", {"ok": True})
         try:
-            self.assertEqual(alfred_launch.probe(url), "other")
+            self.assertEqual(flint_launch.probe(url), "other")
         finally:
             httpd.shutdown(); httpd.server_close()
 
     def test_nothing_listening(self):
         httpd, url = fake_server("x", {})
         httpd.shutdown(); httpd.server_close()
-        self.assertEqual(alfred_launch.probe(url, timeout=1), "none")
+        self.assertEqual(flint_launch.probe(url, timeout=1), "none")
 
-    def test_start_reuses_a_running_alfred_and_starts_nothing(self):
-        with patch.object(alfred_launch, "probe", return_value="alfred"), \
-             patch.object(alfred_launch.subprocess, "Popen") as popen:
-            url = alfred_launch.start(Path("cfg.toml"), 8720)
+    def test_start_reuses_a_running_flint_and_starts_nothing(self):
+        with patch.object(flint_launch, "probe", return_value="flint"), \
+             patch.object(flint_launch.subprocess, "Popen") as popen:
+            url = flint_launch.start(Path("cfg.toml"), 8720)
         self.assertEqual(url, "http://127.0.0.1:8720")
         popen.assert_not_called()
 
     def test_start_refuses_a_port_held_by_another_program(self):
-        with patch.object(alfred_launch, "probe", return_value="other"), \
-             patch.object(alfred_launch.subprocess, "Popen") as popen:
+        with patch.object(flint_launch, "probe", return_value="other"), \
+             patch.object(flint_launch.subprocess, "Popen") as popen:
             with self.assertRaises(RuntimeError) as caught:
-                alfred_launch.start(Path("cfg.toml"), 8720)
-        self.assertIn("Something other than Alfred", str(caught.exception))
+                flint_launch.start(Path("cfg.toml"), 8720)
+        self.assertIn("Something other than Flint", str(caught.exception))
         popen.assert_not_called()
 
     def test_stop_leaves_another_program_alone(self):
-        with patch.object(alfred_launch, "probe", return_value="other"), \
-             patch.object(alfred_launch.urllib.request, "urlopen") as urlopen:
-            self.assertIn("isn't Alfred", alfred_launch.stop(8720))
+        with patch.object(flint_launch, "probe", return_value="other"), \
+             patch.object(flint_launch.urllib.request, "urlopen") as urlopen:
+            self.assertIn("isn't Flint", flint_launch.stop(8720))
         urlopen.assert_not_called()
 
 
@@ -78,20 +78,20 @@ class ShortcutPlanTests(unittest.TestCase):
     folders = {"desktop": Path("D"), "start_menu": Path("S"), "startup": Path("U")}
 
     def test_icons_without_login(self):
-        plan = alfred_launch.shortcut_plan(self.folders, False, "pythonw.exe", Path("a.py"))
+        plan = flint_launch.shortcut_plan(self.folders, False, "pythonw.exe", Path("a.py"))
         paths = [item["path"] for item in plan]
-        self.assertEqual(paths, [Path("D/Alfred.lnk"), Path("S/Alfred.lnk"), Path("S/Stop Alfred.lnk")])
+        self.assertEqual(paths, [Path("D/Flint.lnk"), Path("S/Flint.lnk"), Path("S/Stop Flint.lnk")])
         self.assertTrue(all(item["target"] == "pythonw.exe" for item in plan))
         self.assertTrue(plan[2]["args"].endswith("--stop"))
 
     def test_login_entry_starts_him_without_a_window(self):
-        plan = alfred_launch.shortcut_plan(self.folders, True, "pythonw.exe", Path("a.py"))
-        self.assertEqual(plan[-1]["path"], Path("U/Alfred.lnk"))
+        plan = flint_launch.shortcut_plan(self.folders, True, "pythonw.exe", Path("a.py"))
+        self.assertEqual(plan[-1]["path"], Path("U/Flint.lnk"))
         self.assertTrue(plan[-1]["args"].endswith("--background"))
 
 
 class NoPasswordTests(unittest.TestCase):
-    """No password: Alfred answers only this PC, and only his own page or a local program."""
+    """No password: Flint answers only this PC, and only his own page or a local program."""
 
     def refused(self, ip="127.0.0.1", host="127.0.0.1:8720", origin=None):
         return run_server.request_refusal(ip, host, origin, 8720)
@@ -122,7 +122,7 @@ class NoPasswordTests(unittest.TestCase):
             self.assertNotIn(gone, source, gone)
             self.assertNotIn(gone, page, gone)
         self.assertNotIn('id="login"', page)
-        self.assertFalse((Path(run_server.__file__).parent / "alfred" / "shell_lock.py").exists())
+        self.assertFalse((Path(run_server.__file__).parent / "flint" / "shell_lock.py").exists())
 
 
 class ShutdownDoorTests(unittest.TestCase):

@@ -1,8 +1,8 @@
 import asyncio
 import sys
 
-from alfred.contracts import Task
-from alfred.worker.handlers import code
+from flint.contracts import Task
+from flint.worker.handlers import code
 
 
 def test_calc_runs_script_with_running_python(tmp_path, monkeypatch):

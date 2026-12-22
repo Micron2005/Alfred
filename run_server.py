@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Alfred's server. This is the front door on Alfred's brain machine.
+"""Flint's server. This is the front door on Flint's brain machine.
 
     python3 run_server.py --config configs/desktop.toml --port 8720
     python3 run_server.py --doctor       # check Ollama, models, port, audio; exit
 
-Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
-and serves Alfred's own panel at http://localhost:8720 (8710 belongs to the
-MicronOS shell preview, so Alfred stays off it). Alfred does not serve the
+Wraps the same Flint core that run_core.py drives, behind a small HTTP API,
+and serves Flint's own panel at http://localhost:8720 (8710 belongs to the
+MicronOS shell preview, so Flint stays off it). Flint does not serve the
 MicronOS shell, its apps or its wallpaper: that is MicronOS's own server. The REPL keeps
 working; this is an additional interface, not a replacement.
 
-The HTTP server and Alfred core use the standard library. The optional
+The HTTP server and Flint core use the standard library. The optional
 `--window` launcher uses pywebview when installed. The HTTP server runs in
-threads; Alfred lives on one asyncio loop; requests bridge across with
+threads; Flint lives on one asyncio loop; requests bridge across with
 run_coroutine_threadsafe. Conversations are serialized with a lock because
-there is one Alfred — two simultaneous conversations would interleave his
+there is one Flint — two simultaneous conversations would interleave his
 memory writes.
 
 Endpoints:
-    GET  / and /panel         Alfred's own panel: chat, machines, approvals, enrolment
+    GET  / and /panel         Flint's own panel: chat, machines, approvals, enrolment
     POST /api/chat            {"message": str, "project_id": str|null, "via": "text"|"voice"}
     GET  /api/history         recent turns as [role, body, unix_time, via]
     GET  /api/workshop        active projects with decisions, questions and recent work
@@ -70,30 +70,31 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from alfred.bus import connect_core, hosting
-from alfred.bus.auth import load_token
-from alfred.bus.discovery import beacon
-from alfred.bus.nats_bus import BusUnreachable, host_port
-from alfred.config import load
-from alfred.contracts import Assignment
-from alfred.core.alfred import REPLY_SINK
-from alfred.voice import kokoro_ready, piper_command, set_hearing_words, set_speaking_voice
-from alfred.core.cat import CatError
-from alfred.core import hands as hands_core
-from alfred.core.alfred import Alfred
-from alfred.worker.runtime import WorkerRuntime
-from alfred.worker.handlers.files import is_protected_path
-from alfred import doctor, wsl
-from alfred.speech_text import speakable, split_spoken
+from flint.bus import connect_core, hosting
+from flint.bus.auth import load_token
+from flint.bus.discovery import beacon
+from flint.bus.nats_bus import BusUnreachable, host_port
+from flint.config import load
+from flint.contracts import Assignment
+from flint.core.flint import REPLY_SINK
+from flint.voice import kokoro_ready, piper_command, set_hearing_words, set_speaking_voice
+from flint.core.cat import CatError
+from flint.core import hands as hands_core
+from flint.core.flint import Flint
+from flint.worker.runtime import WorkerRuntime
+from flint.worker.handlers.files import is_protected_path
+from flint import doctor, wsl
+from flint.speech_text import speakable, split_spoken
 
-log = logging.getLogger("alfred.server")
+log = logging.getLogger("flint.server")
 _SPELL_WORDS_LOCK = threading.Lock()
 _FOLDERS_LOCK = threading.Lock()
 PANEL = Path(__file__).parent / "panel" / "index.html"
-# A one-time code for stopping a background Alfred cleanly (Windows has no
+SPHERE_PAGE = Path(__file__).parent / "panel" / "sphere.html"
+# A one-time code for stopping a background Flint cleanly (Windows has no
 # SIGTERM for him). Only something that can read this file -- the owner's own
 # programs, not a web page -- can stop him, and only from this PC.
-CONTROL_TOKEN_FILE = Path("~/.alfred/control.token").expanduser()
+CONTROL_TOKEN_FILE = Path("~/.flint/control.token").expanduser()
 _CONTROL: dict = {}
 
 
@@ -103,17 +104,17 @@ LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 def request_refusal(client_ip: str, host: str | None, origin: str | None, port: int) -> str | None:
     """Why a request is refused, or None if it may go through.
 
-    Alfred has no password: the owner's Windows sign-in is the lock. So his
+    Flint has no password: the owner's Windows sign-in is the lock. So his
     page and API answer only this PC, and only his own page or a program on
     this PC (which sends no Origin). Another website open in the browser is
     turned away, including one that renames itself to this PC (DNS rebinding,
     caught by the Host check).
     """
     if client_ip not in LOOPBACK:
-        return "Alfred only answers this PC"
+        return "Flint only answers this PC"
     own = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
     if host is not None and host.lower() not in own:
-        return "wrong address for Alfred"
+        return "wrong address for Flint"
     if origin is not None and origin.lower() not in {f"http://{h}" for h in own}:
         return "requests from other websites are refused"
     return None
@@ -123,7 +124,7 @@ def shutdown_allowed(client_ip: str, given: str | None, token: str | None) -> bo
     """A stop request counts only from this PC and with the current code."""
     local = client_ip in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
     return bool(local and token and given and hmac.compare_digest(given, token))
-INBOX_DIR = Path("~/.alfred/inbox").expanduser()
+INBOX_DIR = Path("~/.flint/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_PRESENCE_FRAME_BYTES = 2 * 1024 * 1024
 STT_HINT = "install faster-whisper on the core, or bring the Pi online with speech.transcribe"
@@ -169,7 +170,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--open", action="store_true",
                     help="open the page in the default browser once the server is up")
     ap.add_argument("--window", action="store_true",
-                    help="open Alfred in an app window instead of a browser tab")
+                    help="open Flint in an app window instead of a browser tab")
+    ap.add_argument("--sphere", action="store_true",
+                    help="with --window: start as the floating sphere instead of the big window")
     ap.add_argument("--doctor", action="store_true",
                     help="check Ollama, models, port, audio and optional parts, then exit")
     return ap.parse_args(argv)
@@ -246,7 +249,7 @@ def run_window(args: argparse.Namespace) -> None:
             state["ready"].set()
 
     server_thread = threading.Thread(
-        target=serve, name="alfred-asyncio-server", daemon=True)
+        target=serve, name="flint-asyncio-server", daemon=True)
     server_thread.start()
     try:
         state["ready"].wait()
@@ -258,12 +261,16 @@ def run_window(args: argparse.Namespace) -> None:
         url = state["url"]
         launcher, launcher_args = pick_window_launcher()
         if launcher == "pywebview":
+            from flint import sphere_window
+            sphere_window.allow_sound_without_click()
             webview = _import_webview()
             window = webview.create_window(
-                "Alfred", url, width=1100, height=800)
+                "Flint", url, width=1100, height=800)
             window.events.closed += window_close_callback(
                 state["loop"], state["stop"])
-            webview.start()
+            sphere, sphere_api = sphere_window.create(webview, url)
+            webview.start(sphere_window.run, (webview, window, sphere, sphere_api,
+                                              bool(getattr(args, "sphere", False))))
         elif launcher_args is not None:
             log.info("pywebview isn't installed; using %s in app mode", launcher)
             command = [
@@ -272,14 +279,14 @@ def run_window(args: argparse.Namespace) -> None:
                   for arg in launcher_args),
             ]
             # Edge/Chrome hand the window to an already-running browser and
-            # return at once, so Alfred keeps running until Ctrl-C.
+            # return at once, so Flint keeps running until Ctrl-C.
             subprocess.Popen(command)
             while server_thread.is_alive():
                 server_thread.join(1)
         else:
             log.info(
                 "pywebview isn't installed and no app-mode browser was found; "
-                "opening Alfred in the default browser")
+                "opening Flint in the default browser")
             webbrowser.open(url)
             while server_thread.is_alive():
                 server_thread.join(1)
@@ -299,8 +306,8 @@ CHAT_TIMEOUT_S = 600
 class Bridge:
     """Holds the asyncio side and lets HTTP threads call into it safely."""
 
-    def __init__(self, alfred: Alfred, loop: asyncio.AbstractEventLoop) -> None:
-        self.alfred = alfred
+    def __init__(self, flint: Flint, loop: asyncio.AbstractEventLoop) -> None:
+        self.flint = flint
         self.loop = loop
         self._talk_lock = asyncio.Lock()
         self.default_project: str | None = None
@@ -316,7 +323,7 @@ class Bridge:
 
     @property
     def bus_port(self) -> int:
-        return host_port(self.alfred.cfg["bus"].get("url", "nats://127.0.0.1:4222"))[1]
+        return host_port(self.flint.cfg["bus"].get("url", "nats://127.0.0.1:4222"))[1]
 
     async def door(self, refresh: bool = False) -> dict | None:
         """Under WSL, whether the LAN can reach the bus we host. Asking
@@ -338,10 +345,10 @@ class Bridge:
 
     def set_eyes(self, open_: bool) -> dict:
         async def _set() -> dict:
-            self.alfred.sight.set_open(open_)
+            self.flint.sight.set_open(open_)
             if not open_:
-                self.alfred.presence.set_camera(False)
-            return self.alfred.sight.status()
+                self.flint.presence.set_camera(False)
+            return self.flint.sight.status()
 
         future = asyncio.run_coroutine_threadsafe(_set(), self.loop)
         return future.result(timeout=15)
@@ -359,7 +366,7 @@ class Bridge:
             return {"busy": True}
         try:
             future = asyncio.run_coroutine_threadsafe(
-                self.alfred.presence_frame(
+                self.flint.presence_frame(
                     jpeg, project_id or self.default_project, client),
                 self.loop,
             )
@@ -368,21 +375,21 @@ class Bridge:
             self._presence_frame_lock.release()
 
     def take_camera_evidence(self) -> dict | None:
-        return self._presence_call(self.alfred.take_camera_evidence)
+        return self._presence_call(self.flint.take_camera_evidence)
 
     def presence_status(self) -> dict:
-        return self._presence_call(self.alfred.presence.status)
+        return self._presence_call(self.flint.presence.status)
 
     def set_presence_camera(self, camera: bool) -> dict:
         def _set() -> dict:
-            self.alfred.presence.set_camera(camera)
-            return self.alfred.presence.status()
+            self.flint.presence.set_camera(camera)
+            return self.flint.presence.status()
 
         return self._presence_call(_set)
 
     def companion_try(self) -> dict:
         async def _try() -> dict:
-            companion = self.alfred.companion
+            companion = self.flint.companion
             if not companion.test_mode:
                 raise ValueError("test mode is off")
             companion.event("test")
@@ -402,17 +409,17 @@ class Bridge:
                         client: str | None = None) -> dict:
         def _enroll() -> dict:
             if cancel:
-                self.alfred.presence.cancel_enroll()
+                self.flint.presence.cancel_enroll()
             else:
-                self.alfred.presence.start_enroll(client)
-            return self.alfred.presence.status()
+                self.flint.presence.start_enroll(client)
+            return self.flint.presence.status()
 
         return self._presence_call(_enroll)
 
     def forget_presence(self) -> dict:
         def _forget() -> dict:
-            forgotten = self.alfred.presence.forget()
-            return {"forgotten": forgotten, **self.alfred.presence.status()}
+            forgotten = self.flint.presence.forget()
+            return {"forgotten": forgotten, **self.flint.presence.status()}
 
         return self._presence_call(_forget)
 
@@ -423,12 +430,12 @@ class Bridge:
         reply as it is written (from a worker thread); returning False stops
         him there, as when the owner talks over him."""
         async def _serialized() -> str:
-            async with self._talk_lock:  # one Alfred, one conversation at a time
+            async with self._talk_lock:  # one Flint, one conversation at a time
                 token = None
                 if on_sentence is not None:
                     token = REPLY_SINK.set(_SentenceSink(on_sentence, asyncio.current_task()))
                 try:
-                    return await self.alfred.converse(
+                    return await self.flint.converse(
                         message, project_id or self.default_project,
                         attachments=attachments, via=via,
                     )
@@ -438,14 +445,14 @@ class Bridge:
 
         future = asyncio.run_coroutine_threadsafe(_serialized(), self.loop)
         reply = future.result(timeout=CHAT_TIMEOUT_S)
-        if (self.alfred.active_project
-                and self.alfred.active_project != self.default_project):
-            self.default_project = self.alfred.active_project
+        if (self.flint.active_project
+                and self.flint.active_project != self.default_project):
+            self.default_project = self.flint.active_project
         return reply
 
     def speech_available(self) -> set[str]:
         async def _caps() -> set[str]:
-            return await self.alfred._network_capabilities()
+            return await self.flint._network_capabilities()
         future = asyncio.run_coroutine_threadsafe(_caps(), self.loop)
         try:
             return {c for c in future.result(timeout=10) if c.startswith("speech.")}
@@ -478,7 +485,7 @@ class Bridge:
     def _with_voiceprint(self, status: dict) -> dict:
         """How far he has got learning the owner's voice (always fresh)."""
         try:
-            status["voiceprint"] = self.alfred.voiceprint.status()
+            status["voiceprint"] = self.flint.voiceprint.status()
         except Exception:
             pass
         return status
@@ -488,31 +495,31 @@ class Bridge:
         whether he was plainly talking to someone else. None when voice
         recognition isn't installed. Never a permission."""
         import re as _re
-        from alfred.core import voiceprint as vp
+        from flint.core import voiceprint as vp
         if not vp.available() or purpose not in ("message", "handsfree", "interrupt"):
             return None
         try:
-            verdict = self.alfred.voiceprint.hear(vp.decode(audio, fmt), purpose)
+            verdict = self.flint.voiceprint.hear(vp.decode(audio, fmt), purpose)
         except Exception as exc:
             log.warning("couldn't judge the voice: %s", exc)
             return None
-        verdict["ready"] = self.alfred.voiceprint.status()["ready"]
+        verdict["ready"] = self.flint.voiceprint.status()["ready"]
         if (purpose == "handsfree" and verdict["speaker"] == "owner"
-                and not _re.search(r"\balfred\b", text or "", _re.I)
-                and self.alfred.voiceprint.someone_else_lately()):
-            # He and someone else have been talking; this wasn't to Alfred.
+                and not _re.search(r"\bflint\b", text or "", _re.I)
+                and self.flint.voiceprint.someone_else_lately()):
+            # He and someone else have been talking; this wasn't to Flint.
             verdict["to_someone_else"] = True
         return verdict
 
     def know_my_own_voice(self) -> None:
         """Hear his own voice once, so his echo from the speakers is known."""
-        from alfred.core import voiceprint as vp
+        from flint.core import voiceprint as vp
         if not vp.available():
             return
         try:
-            from alfred.voice import synth_wav
+            from flint.voice import synth_wav
             wav = synth_wav("Good evening, sir. I've had a look at the bracket, and I'd not print it just yet.")
-            self.alfred.voiceprint.know_my_own_voice(vp.decode(wav, "wav"))
+            self.flint.voiceprint.know_my_own_voice(vp.decode(wav, "wav"))
         except Exception as exc:
             log.warning("couldn't learn my own voice: %s", exc)
 
@@ -523,19 +530,19 @@ class Bridge:
         joins — no config change, no restart."""
         import base64 as _b64
         if "speech.transcribe" in self.speech_available():
-            from alfred.contracts import Task
+            from flint.contracts import Task
             task = Task(capability="speech.transcribe", prompt="transcribe",
                         timeout_s=90, max_retries=0,
                         inputs={"audio_b64": _b64.b64encode(audio).decode(),
                                 "format": fmt})
             future = asyncio.run_coroutine_threadsafe(
-                self.alfred._dispatch(task), self.loop)
+                self.flint._dispatch(task), self.loop)
             result = future.result(timeout=120)
             if result.ok:
                 return (result.data or {}).get("text", result.summary or "")
             raise RuntimeError(result.error or "household transcription failed")
         # local fallback
-        from alfred.voice import transcribe_file
+        from flint.voice import transcribe_file
         import tempfile as _tmp
         from pathlib import Path as _P
         with _tmp.NamedTemporaryFile(suffix="." + fmt, delete=False) as tf:
@@ -548,16 +555,16 @@ class Bridge:
     def synthesize(self, text: str) -> bytes:
         import base64 as _b64
         if "speech.synthesize" in self.speech_available():
-            from alfred.contracts import Task
+            from flint.contracts import Task
             task = Task(capability="speech.synthesize", prompt="speak",
                         timeout_s=60, max_retries=0, inputs={"text": text})
             future = asyncio.run_coroutine_threadsafe(
-                self.alfred._dispatch(task), self.loop)
+                self.flint._dispatch(task), self.loop)
             result = future.result(timeout=90)
             if result.ok:
                 return _b64.b64decode((result.data or {}).get("wav_b64", ""))
             raise RuntimeError(result.error or "household synthesis failed")
-        from alfred.voice import synth_wav
+        from flint.voice import synth_wav
         return synth_wav(text)
 
     def status(self) -> dict:
@@ -565,12 +572,12 @@ class Bridge:
 
         async def _gather() -> dict:
             nodes = []
-            live = await self.alfred.live_workers_by_node()
-            seen = {p.node_id: p for p in await self.alfred.bus.seen_nodes()}
+            live = await self.flint.live_workers_by_node()
+            seen = {p.node_id: p for p in await self.flint.bus.seen_nodes()}
             for node_id in list(seen) + [
-                r["node_id"] for r in self.alfred.state.all_nodes() if r["node_id"] not in seen
+                r["node_id"] for r in self.flint.state.all_nodes() if r["node_id"] not in seen
             ]:
-                known = self.alfred.state.known_node(node_id)
+                known = self.flint.state.known_node(node_id)
                 caps = json.loads((known or {}).get("capabilities") or "[]")
                 worker = live.get(node_id)
                 profile = seen.get(node_id)
@@ -582,32 +589,32 @@ class Bridge:
                     "assigned": bool(worker or caps),
                     "online": worker is not None,
                     "seen": profile is not None,
-                    "local": node_id == self.alfred.local_node_id,
+                    "local": node_id == self.flint.local_node_id,
                 })
             workers = [
                 {"id": w.worker_id, "host": w.host, "node_id": w.node_id,
                  "queue": w.queue_depth, "caps": w.capabilities}
-                for w in await self.alfred.bus.workers()
+                for w in await self.flint.bus.workers()
             ]
             return {
-                "pending_actions": self.alfred.state.pending_actions(),
+                "pending_actions": self.flint.state.pending_actions(),
                 "bus": {
-                    "kind": self.alfred.cfg["bus"]["kind"],
+                    "kind": self.flint.cfg["bus"]["kind"],
                     "join_url": self.join_url,
                     "join_token": self.join_token,
                     "open": self.bus_open,
                     "wsl": await self.door(),
                 },
-                "eyes": self.alfred.sight.status(),
-                "presence": self.alfred.presence.status(),
-                "hands": self.alfred.hands.status(),
-                "cat": self.alfred.cat.list(),
-                "companion": self.alfred.companion.status(),
+                "eyes": self.flint.sight.status(),
+                "presence": self.flint.presence.status(),
+                "hands": self.flint.hands.status(),
+                "cat": self.flint.cat.list(),
+                "companion": self.flint.companion.status(),
                 "nodes": nodes,
                 "workers": workers,
-                "projects": self.alfred.state.active_projects(),
-                "notices": self.alfred.state.undelivered(),
-                "recent_notices": self.alfred.state.recent_notices(),
+                "projects": self.flint.state.active_projects(),
+                "notices": self.flint.state.undelivered(),
+                "recent_notices": self.flint.state.recent_notices(),
                 "default_project": self.default_project,
                 "voice": voice,
             }
@@ -618,7 +625,7 @@ class Bridge:
 
 def make_handler(bridge: Bridge):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "Alfred/0.1"
+        server_version = "Flint/0.1"
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -642,7 +649,7 @@ def make_handler(bridge: Bridge):
             return True
 
         def _memory_payload(self) -> dict:
-            state = bridge.alfred.state
+            state = bridge.flint.state
             return {
                 "facts": state.facts_detail(),
                 "style": state.facts_detail("style"),
@@ -659,17 +666,22 @@ def make_handler(bridge: Bridge):
                 return
             if self.path in {"/", "/index.html", "/panel"}:
                 self._send(200, PANEL.read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/sphere":
+                self._send(200, SPHERE_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/api/sphere":
+                from flint.sphere import SPHERE
+                self._json(200, SPHERE.status())
             elif self.path == "/api/history":
                 self._json(200, {
-                    "turns": bridge.alfred.state.recent_turns_at(
+                    "turns": bridge.flint.state.recent_turns_at(
                         bridge.default_project, limit=40),
                 })
             elif self.path == "/api/folders":
                 self._json(200, {
-                    "folders": _approved_folders(bridge.alfred.state),
+                    "folders": _approved_folders(bridge.flint.state),
                 })
             elif self.path == "/api/workshop":
-                state = bridge.alfred.state
+                state = bridge.flint.state
                 projects = []
                 for project in state.active_projects():
                     project_id = project["id"]
@@ -699,20 +711,20 @@ def make_handler(bridge: Bridge):
             elif self.path == "/api/companion":
                 try:
                     self._json(200, bridge._presence_call(
-                        bridge.alfred.companion.status))
+                        bridge.flint.companion.status))
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
             elif self.path == "/api/memory":
                 self._json(200, self._memory_payload())
             elif self.path == "/api/eyes":
-                self._json(200, bridge.alfred.sight.status())
+                self._json(200, bridge.flint.sight.status())
             elif self.path == "/api/presence":
                 try:
                     self._json(200, bridge.presence_status())
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
             elif self.path == "/api/hands":
-                self._json(200, bridge.alfred.hands.status())
+                self._json(200, bridge.flint.hands.status())
             elif self.path == "/api/status":
                 try:
                     self._json(200, bridge.status())
@@ -729,13 +741,30 @@ def make_handler(bridge: Bridge):
                 return
             if self.path == "/api/shutdown":
                 if not shutdown_allowed(self.client_address[0],
-                                        self.headers.get("X-Alfred-Control"),
+                                        self.headers.get("X-Flint-Control"),
                                         _CONTROL.get("token")):
                     self._json(403, {"error": "not allowed"})
                     return
                 self._json(200, {"ok": True, "stopping": True})
                 log.info("stop requested from this PC; shutting down")
                 _CONTROL["loop"].call_soon_threadsafe(_CONTROL["stop"].set)
+                return
+            if self.path == "/api/sphere":
+                # The Float button on Talk: out (window hides) or back, still or wandering.
+                from flint.sphere import SPHERE
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                except (ValueError, json.JSONDecodeError):
+                    self._json(400, {"error": "send JSON"})
+                    return
+                if not isinstance(payload, dict) or not set(payload) <= {"out", "still"}:
+                    self._json(400, {"error": "send out and/or still"})
+                    return
+                if payload.get("out") and not SPHERE.available:
+                    self._json(409, {"error": "the sphere only floats from the app window (--window)"})
+                    return
+                self._json(200, SPHERE.set(out=payload.get("out"), still=payload.get("still")))
                 return
             if self.path == "/api/folders":
                 try:
@@ -754,7 +783,7 @@ def make_handler(bridge: Bridge):
 
                     def _change_folders():
                         with _FOLDERS_LOCK:
-                            folders = _approved_folders(bridge.alfred.state)
+                            folders = _approved_folders(bridge.flint.state)
                             if action == "add":
                                 path = str(_folder_path(raw))
                                 if path not in folders:
@@ -766,7 +795,7 @@ def make_handler(bridge: Bridge):
                                 path = str(path.resolve())
                                 folders = [folder for folder in folders
                                            if folder != path]
-                            bridge.alfred.state.set_setting(
+                            bridge.flint.state.set_setting(
                                 "approved_folders", json.dumps(folders))
                             return {"folders": folders}
 
@@ -815,7 +844,7 @@ def make_handler(bridge: Bridge):
                             0 if payload.get("unsnooze")
                             else payload.get("snooze_minutes")
                         )
-                        return bridge.alfred.companion.set(
+                        return bridge.flint.companion.set(
                             mode=payload.get("mode"),
                             quiet_hours=payload.get("quiet_hours"),
                             test_mode=payload.get("test_mode"),
@@ -846,8 +875,8 @@ def make_handler(bridge: Bridge):
                             return
 
                     def _activity():
-                        bridge.alfred.companion.activity(**payload)
-                        return bridge.alfred.companion.status()
+                        bridge.flint.companion.activity(**payload)
+                        return bridge.flint.companion.status()
 
                     self._json(200, bridge._presence_call(_activity))
                 except ValueError as exc:
@@ -876,7 +905,7 @@ def make_handler(bridge: Bridge):
                 remark_id, action = match.groups()
                 try:
                     accepted = bridge._presence_call(
-                        lambda: bridge.alfred.companion.take(
+                        lambda: bridge.flint.companion.take(
                             remark_id, delivered=action == "delivered"))
                     if not accepted:
                         self._json(404, {"error": "no pending remark"})
@@ -901,7 +930,7 @@ def make_handler(bridge: Bridge):
                     if not isinstance(payload, dict):
                         self._json(400, {"error": "payload must be an object"})
                         return
-                    desk = bridge.alfred.cat
+                    desk = bridge.flint.cat
                     if action == "context":
                         if set(payload) - {"approved", "question"}:
                             self._json(400, {"error": "unsupported C.A.T. context fields"})
@@ -943,13 +972,13 @@ def make_handler(bridge: Bridge):
                     self._json(500, {"error": str(exc)})
                 return
             if self.path in ("/api/spell", "/api/spell/word"):
-                from alfred import spell
+                from flint import spell
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     payload = json.loads(self.rfile.read(length) or b"{}")
                     if not isinstance(payload, dict):
                         self._json(400, {"error": "payload must be an object"}); return
-                    st = bridge.alfred.state
+                    st = bridge.flint.state
                     try:
                         own = json.loads(st.setting("spell_words", "[]"))
                     except ValueError:
@@ -995,7 +1024,7 @@ def make_handler(bridge: Bridge):
                     if subject not in ("owner", "style"):
                         self._json(400, {"error": "subject must be owner or style"})
                         return
-                    state = bridge.alfred.state
+                    state = bridge.flint.state
                     if "value" in payload:
                         value = payload["value"]
                         if not isinstance(value, str):
@@ -1037,7 +1066,7 @@ def make_handler(bridge: Bridge):
                     if payload.get("delete") is not True:
                         self._json(400, {"error": "delete must be true"})
                         return
-                    if not bridge.alfred.state.delete_followup(followup_id):
+                    if not bridge.flint.state.delete_followup(followup_id):
                         self._json(404, {"error": "no such follow-up"})
                         return
                     self._json(200, self._memory_payload())
@@ -1060,7 +1089,7 @@ def make_handler(bridge: Bridge):
                             or not isinstance(experience_id, int)):
                         self._json(400, {"error": "id must be an integer"})
                         return
-                    state = bridge.alfred.state
+                    state = bridge.flint.state
                     if state.experience(experience_id) is None:
                         self._json(404, {"error": "no such experience"})
                         return
@@ -1120,7 +1149,7 @@ def make_handler(bridge: Bridge):
                     if payload.get("delete") is not True:
                         self._json(400, {"error": "delete must be true"})
                         return
-                    bridge.alfred.state.delete_procedure(procedure_id)
+                    bridge.flint.state.delete_procedure(procedure_id)
                     self._json(200, self._memory_payload())
                 except (json.JSONDecodeError, UnicodeDecodeError) as exc:
                     self._json(400, {"error": str(exc)})
@@ -1289,7 +1318,7 @@ def make_handler(bridge: Bridge):
                     audio = self.rfile.read(length)
                     text = bridge.transcribe(audio, fmt)
                     body = {"text": text}
-                    purpose = (self.headers.get("X-Alfred-Voice") or "message").lower()
+                    purpose = (self.headers.get("X-Flint-Voice") or "message").lower()
                     # Knowing who spoke is extra: it never stops the words
                     # getting through.
                     hear = getattr(bridge, "hear_voice", None)
@@ -1313,10 +1342,10 @@ def make_handler(bridge: Bridge):
                 try:
                     if verb == "approve":
                         future = asyncio.run_coroutine_threadsafe(
-                            bridge.alfred.approve_action(action_id), bridge.loop)
+                            bridge.flint.approve_action(action_id), bridge.loop)
                         self._json(200, {"result": future.result(timeout=CHAT_TIMEOUT_S)})
                     else:
-                        self._json(200, {"result": bridge.alfred.decline_action(action_id)})
+                        self._json(200, {"result": bridge.flint.decline_action(action_id)})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
@@ -1343,7 +1372,7 @@ def make_handler(bridge: Bridge):
                     machine = payload.get("machine")
                     if machine is not None and not isinstance(machine, str):
                         raise ValueError("machine must be a string")
-                    self._json(200, bridge.alfred.hands.grant(minutes, machine))
+                    self._json(200, bridge.flint.hands.grant(minutes, machine))
                 except (ValueError, TypeError) as exc:
                     self._json(400, {"error": f"minutes must be a number or null: {exc}"})
                 except Exception as exc:
@@ -1361,9 +1390,9 @@ def make_handler(bridge: Bridge):
                     if machine is not None:
                         if not isinstance(machine, str) or not machine.strip():
                             raise ValueError("machine must be a string")
-                        self._json(200, bridge.alfred.hands.revoke(machine.strip()))
+                        self._json(200, bridge.flint.hands.revoke(machine.strip()))
                     else:
-                        self._json(200, bridge.alfred.hands.stop())
+                        self._json(200, bridge.flint.hands.stop())
                 except (ValueError, TypeError) as exc:
                     self._json(400, {"error": str(exc)})
                 except Exception as exc:
@@ -1383,7 +1412,7 @@ def make_handler(bridge: Bridge):
             m = _re.match(r"^/api/nodes/([\w.-]+)/(propose|assign)$", self.path)
             if m:
                 # Giving a machine a job, from the shell rather than the REPL:
-                # `propose` asks Alfred what the machine is good for; `assign`
+                # `propose` asks Flint what the machine is good for; `assign`
                 # commits {name, capabilities}. The node adopts it within a
                 # heartbeat and starts advertising.
                 node_id, verb = m.group(1), m.group(2)
@@ -1391,14 +1420,14 @@ def make_handler(bridge: Bridge):
                     length = int(self.headers.get("Content-Length", "0"))
                     payload = json.loads(self.rfile.read(length) or b"{}")
                     if verb == "propose":
-                        coro = bridge.alfred.propose_for(node_id, payload.get("hint") or "")
+                        coro = bridge.flint.propose_for(node_id, payload.get("hint") or "")
                     else:
                         caps = [c.strip() for c in payload.get("capabilities") or [] if c.strip()]
                         name = (payload.get("name") or "").strip()
                         if not name or not caps:
                             self._json(400, {"error": "name and capabilities are required"})
                             return
-                        coro = bridge.alfred.enroll(
+                        coro = bridge.flint.enroll(
                             Assignment(node_id=node_id, name=name, capabilities=caps))
                     future = asyncio.run_coroutine_threadsafe(coro, bridge.loop)
                     result = future.result(timeout=CHAT_TIMEOUT_S)
@@ -1524,25 +1553,25 @@ async def main(
     set_speaking_voice(cfg.get("voice"))
     if kokoro_ready():
         # Load the voice now, so his first spoken sentence doesn't wait for it.
-        from alfred.voice import synth_wav
+        from flint.voice import synth_wav
         threading.Thread(target=synth_wav, args=("Ready.",), daemon=True,
                          name="voice-warm").start()
     checks = await asyncio.to_thread(doctor.run_checks, cfg, args.host, args.port)
     log.info("%s", doctor.report(checks))
     for failure in doctor.blocking(checks):
-        log.error("Alfred cannot start: %s", failure.detail)
+        log.error("Flint cannot start: %s", failure.detail)
         raise SystemExit(1)
     try:
         bus, join_url = await connect_core(cfg)
     except (BusUnreachable, RuntimeError) as exc:
-        log.error("Alfred cannot start: %s", exc)
+        log.error("Flint cannot start: %s", exc)
         raise SystemExit(1)
 
-    alfred = Alfred(bus, cfg)
+    flint = Flint(bus, cfg)
     # Words you approved from his nightly review, for his ears from now on.
-    alfred.self_review.on_words = set_hearing_words
-    set_hearing_words(alfred.self_review.words())
-    bridge = Bridge(alfred, asyncio.get_running_loop())
+    flint.self_review.on_words = set_hearing_words
+    set_hearing_words(flint.self_review.words())
+    bridge = Bridge(flint, asyncio.get_running_loop())
     # His own voice, heard once, so his echo from the speakers never counts
     # as the owner talking over him. Silent: nothing is played.
     threading.Thread(target=bridge.know_my_own_voice, daemon=True,
@@ -1552,35 +1581,35 @@ async def main(
     bridge.bus_open = hosting.bus_open
     if args.project:
         bridge.default_project = args.project
-        alfred.active_project = args.project
-        alfred.state.set_setting("current_project", args.project)
+        flint.active_project = args.project
+        flint.state.set_setting("current_project", args.project)
     else:
-        current_project = alfred.state.setting("current_project")
-        current = alfred.state.project(current_project) if current_project else None
+        current_project = flint.state.setting("current_project")
+        current = flint.state.project(current_project) if current_project else None
         if current and current["status"] == "active":
             bridge.default_project = current_project
         else:
             # The shell needs somewhere to file conversation; latest active
             # project, or a home project created on first boot.
-            active = alfred.state.active_projects()
+            active = flint.state.active_projects()
             bridge.default_project = (
-                active[0]["id"] if active else alfred.state.create_project(
+                active[0]["id"] if active else flint.state.create_project(
                     "Household", "General running of the house"
                 )
             )
 
     background = [
-        asyncio.create_task(alfred.supervise()),
-        asyncio.create_task(alfred.sight.run()),
-        asyncio.create_task(alfred.companion_loop()),
-        asyncio.create_task(alfred.initiative_loop()),
-        asyncio.create_task(alfred.keep_warm_loop()),
-        asyncio.create_task(alfred.self_review_loop()),
+        asyncio.create_task(flint.supervise()),
+        asyncio.create_task(flint.sight.run()),
+        asyncio.create_task(flint.companion_loop()),
+        asyncio.create_task(flint.initiative_loop()),
+        asyncio.create_task(flint.keep_warm_loop()),
+        asyncio.create_task(flint.self_review_loop()),
     ]
     if join_url:
         background.append(asyncio.create_task(beacon(join_url)))
         log.info(
-            "bus at %s; the join command with the password is on Alfred's page",
+            "bus at %s; the join command with the password is on Flint's page",
             join_url,
         )
         door = await bridge.door()
@@ -1596,7 +1625,7 @@ async def main(
         "127.0.0.1" if args.window or args.host == "0.0.0.0" else args.host
     )
     page_url = f"http://{page_host}:{httpd.server_port}"
-    log.info("Alfred's panel at %s", page_url)
+    log.info("Flint's panel at %s", page_url)
     if args.open and window_state is None:
         webbrowser.open(page_url)
 
@@ -1620,7 +1649,7 @@ async def main(
             # cleanup below and leaves nats-server running headless.
             loop.add_signal_handler(signal.SIGTERM, stop.set)
         except (NotImplementedError, RuntimeError, ValueError):
-            log.info("SIGTERM handler unavailable; use Ctrl-C to stop Alfred cleanly")
+            log.info("SIGTERM handler unavailable; use Ctrl-C to stop Flint cleanly")
     try:
         await stop.wait()  # run until systemd or Ctrl-C says stop
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -1655,4 +1684,6 @@ def run_cli(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    import flint
+    flint.carry_over()     # his saved data and settings from before the rename
     run_cli()

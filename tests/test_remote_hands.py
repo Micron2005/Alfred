@@ -10,12 +10,12 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult, WorkerAdvert
-from alfred.core.alfred import Alfred
-from alfred.core.hands import Hands
-from alfred.worker.handlers.screen import MAX_SCREEN_IMAGE_B64_CHARS
-from alfred.worker import handlers
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult, WorkerAdvert
+from flint.core.flint import Flint
+from flint.core.hands import Hands
+from flint.worker.handlers.screen import MAX_SCREEN_IMAGE_B64_CHARS
+from flint.worker import handlers
 import run_server
 
 
@@ -42,7 +42,7 @@ class HandsGrantTests(unittest.TestCase):
     def test_unlimited_grants_do_not_expire_and_timed_grants_clamp(self):
         hands = Hands("zenbook")
         hands.grant(None, "work")
-        with patch("alfred.core.hands.time.time", return_value=time.time() + 10**8):
+        with patch("flint.core.hands.time.time", return_value=time.time() + 10**8):
             self.assertTrue(hands.driving_on("WORK"))
 
         now = time.time()
@@ -79,7 +79,7 @@ class HandsGrantTests(unittest.TestCase):
     def test_stop_in_the_same_clock_tick_as_the_request_still_counts(self):
         hands = Hands("zenbook")
         hands.grant(5)
-        with patch("alfred.core.hands.time.time", return_value=1000.0):
+        with patch("flint.core.hands.time.time", return_value=1000.0):
             asked_at = time.time()
             hands.stop()
 
@@ -89,7 +89,7 @@ class HandsGrantTests(unittest.TestCase):
 
     def test_stop_before_the_request_does_not_refuse_it(self):
         hands = Hands("zenbook")
-        with patch("alfred.core.hands.time.time", return_value=1000.0):
+        with patch("flint.core.hands.time.time", return_value=1000.0):
             hands.stop()
 
         self.assertFalse(hands.stopped_since(1000.5))
@@ -214,7 +214,7 @@ class HandsGrantTests(unittest.TestCase):
 class HandsDispatchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -372,7 +372,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
             return True, ""
 
         screen_grab = handlers.get_handler("screen.grab")
-        with patch("alfred.worker.handlers.screen.capture",
+        with patch("flint.worker.handlers.screen.capture",
                    new_callable=AsyncMock, side_effect=fake_capture):
             result = await screen_grab(
                 Task(capability="screen.grab", prompt="capture"), {})
@@ -390,7 +390,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
             return True, ""
 
         screen_grab = handlers.get_handler("screen.grab")
-        with patch("alfred.worker.handlers.screen.capture",
+        with patch("flint.worker.handlers.screen.capture",
                    new_callable=AsyncMock, side_effect=fake_capture):
             result = await screen_grab(
                 Task(capability="screen.grab", prompt="capture"), {})
@@ -402,7 +402,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_brain_describes_capture_and_scrubs_image_before_state_finish(self):
         temp_dir = tempfile.TemporaryDirectory()
-        core = Alfred(LocalBus(), {
+        core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -431,8 +431,8 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(core.state, "finish", side_effect=finish_without_image),
-            patch("alfred.core.alfred.llm.vision_model", return_value="local-vision"),
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+            patch("flint.core.flint.llm.vision_model", return_value="local-vision"),
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock,
                   return_value="An error dialog is open.") as complete,
         ):
             received = await core._dispatch_now(task)
@@ -449,7 +449,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_brain_marks_vision_failure_as_error(self):
         temp_dir = tempfile.TemporaryDirectory()
-        core = Alfred(LocalBus(), {
+        core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -471,8 +471,8 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         core.bus.submit = AsyncMock()
         core.bus.await_result = AsyncMock(return_value=result)
         with (
-            patch("alfred.core.alfred.llm.vision_model", return_value="local-vision"),
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+            patch("flint.core.flint.llm.vision_model", return_value="local-vision"),
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock,
                   side_effect=RuntimeError("offline")),
         ):
             received = await core._dispatch_now(task)
@@ -483,7 +483,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_brain_marks_missing_image_as_error(self):
         temp_dir = tempfile.TemporaryDirectory()
-        core = Alfred(LocalBus(), {
+        core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -504,7 +504,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
         )
         core.bus.submit = AsyncMock()
         core.bus.await_result = AsyncMock(return_value=result)
-        with patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete:
+        with patch("flint.core.flint.llm.complete", new_callable=AsyncMock) as complete:
             received = await core._dispatch_now(task)
 
         self.assertEqual(received.status, "error")
@@ -516,7 +516,7 @@ class ScreenGrabTests(unittest.IsolatedAsyncioTestCase):
 class ScreenQuestionRoutingTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -560,7 +560,7 @@ class HandsApiTests(unittest.TestCase):
     def setUp(self):
         self.hands = Hands("zenbook")
         self.bridge = SimpleNamespace(
-            alfred=SimpleNamespace(hands=self.hands))
+            flint=SimpleNamespace(hands=self.hands))
         self.server = ThreadingHTTPServer(
             ("127.0.0.1", 0), run_server.make_handler(self.bridge))
         self.thread = threading.Thread(

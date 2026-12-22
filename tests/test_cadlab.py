@@ -6,12 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alfred.cadlab import stl
-from alfred.cadlab.cad import CadTrack, grade, load_ladder
-from alfred.cadlab.coding import CodingTrack, run_tests
-from alfred.cadlab.crew import Crew, Outcome, Task
-from alfred.cadlab.link import Built, OnshapeLink, fs_value
-from alfred.cadlab.notebook import Attempt, Lesson, Notebook
+from flint.cadlab import stl
+from flint.cadlab.cad import CadTrack, grade, load_ladder
+from flint.cadlab.coding import CodingTrack, run_tests
+from flint.cadlab.crew import Crew, Outcome, Task
+from flint.cadlab.link import Built, OnshapeLink, fs_value
+from flint.cadlab.notebook import Attempt, Lesson, Notebook
 
 ROOT = Path(__file__).resolve().parents[1]
 REF = ROOT / "tests" / "cadlab_reference"
@@ -325,7 +325,7 @@ class FakeOnshape:
             notices = [{"level": "ERROR", "message": self.compile_error}] if self.compile_error else []
             return {"notices": notices}
         if path.endswith("/featurespecs"):
-            return {"featureSpecs": [] if self.compile_error else [{"featureType": "alfredPart"}]}
+            return {"featureSpecs": [] if self.compile_error else [{"featureType": "flintPart"}]}
         if path.endswith("/currentmicroversion"):
             return {"microversion": "mv1"}
         if path.endswith("/e/PS/features") and method == "POST":

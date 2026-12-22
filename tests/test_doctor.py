@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import run_server
-from alfred import doctor, llm
+from flint import doctor, llm
 
 
 def fake_ollama(models, generate_reply="hello"):
@@ -60,7 +60,7 @@ class PortTests(unittest.TestCase):
         self.assertNotEqual(run_server.DEFAULT_PORT, 8710)
 
     def test_micronos_shell_is_not_served(self):
-        # Alfred serves only his own panel; the shell, its apps, app data and
+        # Flint serves only his own panel; the shell, its apps, app data and
         # wallpaper belong to MicronOS's own server.
         from pathlib import Path
         for name in ("SHELL", "APPS_DIR", "APPDATA_DIR", "WALLPAPER"):
@@ -165,7 +165,7 @@ class DoctorTests(unittest.TestCase):
             sock.close()
         self.assertEqual(checks[0].status, doctor.FAIL)
         self.assertIn(url, checks[0].detail)
-        self.assertEqual(doctor.blocking(checks), [])  # Alfred still starts
+        self.assertEqual(doctor.blocking(checks), [])  # Flint still starts
 
     def test_reports_missing_model(self):
         server, url = fake_ollama(["moondream:latest"])
@@ -235,19 +235,19 @@ class ReplOllamaDownTests(unittest.TestCase):
     def test_model_unavailable_becomes_a_plain_reply(self):
         import run_core
 
-        class DownAlfred:
+        class DownFlint:
             async def converse(self, message, project_id=None):
                 raise llm.ModelUnavailable("Ollama isn't answering at http://[::1]:11999")
 
-        reply = asyncio.run(run_core.reply_to(DownAlfred(), "are you up?", None))
+        reply = asyncio.run(run_core.reply_to(DownFlint(), "are you up?", None))
         self.assertIn("I can't answer right now", reply)
         self.assertIn("Ollama isn't answering", reply)
 
     def test_normal_reply_passes_through(self):
         import run_core
 
-        class UpAlfred:
+        class UpFlint:
             async def converse(self, message, project_id=None):
                 return "I'm up."
 
-        self.assertEqual(asyncio.run(run_core.reply_to(UpAlfred(), "hi", None)), "I'm up.")
+        self.assertEqual(asyncio.run(run_core.reply_to(UpFlint(), "hi", None)), "I'm up.")

@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import nats
 
-from alfred.bus import build_bus
-from alfred.bus import hosting
-from alfred.bus.auth import ensure_token, load_token, token_path
-from alfred.bus.discovery import beacon
-from alfred.bus.nats_bus import BusUnreachable, NatsBus
+from flint.bus import build_bus
+from flint.bus import hosting
+from flint.bus.auth import ensure_token, load_token, token_path
+from flint.bus.discovery import beacon
+from flint.bus.nats_bus import BusUnreachable, NatsBus
 import run_node
 import run_server
 import run_worker
@@ -38,15 +38,15 @@ class BusTokenTests(unittest.TestCase):
     def test_environment_token_precedes_file_and_generated_token_is_private(self):
         path = token_path(self.cfg)
         path.write_text(" file-token \n", encoding="utf-8")
-        with patch.dict(os.environ, {"ALFRED_BUS_TOKEN": "env-token"}):
+        with patch.dict(os.environ, {"FLINT_BUS_TOKEN": "env-token"}):
             self.assertEqual(load_token(self.cfg), "env-token")
 
-        with patch.dict(os.environ, {"ALFRED_BUS_TOKEN": ""}):
+        with patch.dict(os.environ, {"FLINT_BUS_TOKEN": ""}):
             self.assertEqual(load_token(self.cfg), "file-token")
             self.assertEqual(ensure_token(self.cfg), "file-token")
 
         path.unlink()
-        with patch.dict(os.environ, {"ALFRED_BUS_TOKEN": ""}):
+        with patch.dict(os.environ, {"FLINT_BUS_TOKEN": ""}):
             token = ensure_token(self.cfg)
             self.assertTrue(token)
             self.assertEqual(ensure_token(self.cfg), token)
@@ -56,7 +56,7 @@ class BusTokenTests(unittest.TestCase):
     def test_build_bus_loads_the_machine_token(self):
         path = token_path(self.cfg)
         path.write_text(TEST_TOKEN, encoding="utf-8")
-        with patch.dict(os.environ, {"ALFRED_BUS_TOKEN": ""}):
+        with patch.dict(os.environ, {"FLINT_BUS_TOKEN": ""}):
             bus = build_bus({
                 "bus": {
                     "kind": "nats", "url": "nats://127.0.0.1:4222",
@@ -122,7 +122,7 @@ class HostedBusTests(unittest.IsolatedAsyncioTestCase):
                          new_callable=AsyncMock, return_value=True) as probe,
             patch.object(hosting, "join_url", new_callable=AsyncMock,
                          return_value="nats://192.168.1.5:4222"),
-            self.assertLogs("alfred.bus", level="WARNING") as logs,
+            self.assertLogs("flint.bus", level="WARNING") as logs,
         ):
             await hosting.ensure_server(cfg)
             was_open = hosting.bus_open
@@ -148,7 +148,7 @@ class NatsAuthenticationTests(unittest.IsolatedAsyncioTestCase):
     async def test_connect_passes_configured_token(self):
         nc = self.fake_client()
         with (
-            patch("alfred.bus.nats_bus.reachable", new_callable=AsyncMock,
+            patch("flint.bus.nats_bus.reachable", new_callable=AsyncMock,
                   return_value=None),
             patch("nats.connect", new_callable=AsyncMock, return_value=nc) as connect,
         ):
@@ -164,7 +164,7 @@ class NatsAuthenticationTests(unittest.IsolatedAsyncioTestCase):
         for error in errors:
             with self.subTest(error=type(error).__name__):
                 with (
-                    patch("alfred.bus.nats_bus.reachable",
+                    patch("flint.bus.nats_bus.reachable",
                           new_callable=AsyncMock, return_value=None),
                     patch("nats.connect", new_callable=AsyncMock,
                           side_effect=error),
@@ -173,9 +173,9 @@ class NatsAuthenticationTests(unittest.IsolatedAsyncioTestCase):
                         await NatsBus(
                             "nats://example:4222", token="wrong").connect()
                 self.assertIn("the brain refused this machine", str(caught.exception))
-                self.assertIn("Copy the join command from Alfred's page",
+                self.assertIn("Copy the join command from Flint's page",
                               str(caught.exception))
-                self.assertIn("~/.alfred/bus_token", str(caught.exception))
+                self.assertIn("~/.flint/bus_token", str(caught.exception))
 
 
 class WorkerTokenCLITests(unittest.IsolatedAsyncioTestCase):
@@ -264,8 +264,8 @@ class BeaconTokenTests(unittest.IsolatedAsyncioTestCase):
 
         fake_socket = FakeSocket()
         with (
-            patch("alfred.bus.discovery.socket.socket", return_value=fake_socket),
-            patch("alfred.bus.discovery.asyncio.sleep",
+            patch("flint.bus.discovery.socket.socket", return_value=fake_socket),
+            patch("flint.bus.discovery.asyncio.sleep",
                   new_callable=AsyncMock, side_effect=asyncio.CancelledError),
         ):
             with self.assertRaises(asyncio.CancelledError):

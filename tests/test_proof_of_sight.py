@@ -1,4 +1,4 @@
-"""Proof of sight: Alfred describes the owner only from a real, fresh camera
+"""Proof of sight: Flint describes the owner only from a real, fresh camera
 frame, says so plainly when he has none, and hands the panel the frame he
 used as evidence."""
 
@@ -16,9 +16,9 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred
-from alfred.core.presence import Face, Presence
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint
+from flint.core.presence import Face, Presence
 
 
 class FakeEngine:
@@ -65,11 +65,11 @@ def make_cfg(tmp):
 class LatestFrameTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), make_cfg(self.tmp.name))
+        self.core = Flint(LocalBus(), make_cfg(self.tmp.name))
         self.presence = Presence(
             make_cfg(self.tmp.name), self.core.state, engine=FakeEngine())
         self.mono = Monotonic()
-        patcher = patch("alfred.core.presence.time.monotonic", self.mono)
+        patcher = patch("flint.core.presence.time.monotonic", self.mono)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -108,7 +108,7 @@ class CameraLookTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         cfg = make_cfg(self.tmp.name)
-        self.core = Alfred(LocalBus(), cfg)
+        self.core = Flint(LocalBus(), cfg)
         self.engine = FakeEngine([owner_face()])
         self.core.presence = Presence(cfg, self.core.state, engine=self.engine)
         self.core.state.add_face(
@@ -155,7 +155,7 @@ class CameraLookTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_frame_means_no_claim(self):
         self.core.presence.set_camera(True)
         mono = Monotonic()
-        with patch("alfred.core.presence.time.monotonic", mono):
+        with patch("flint.core.presence.time.monotonic", mono):
             await self.core.presence_frame(b"jpeg-bytes")
             mono.now += 10
             await self.core.converse("how many fingers am I holding up?")
@@ -207,7 +207,7 @@ class CameraLookTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("image", evidence)
 
     async def test_look_at_me_is_still_the_camera_switch(self):
-        with patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.flint.llm.complete", new_callable=AsyncMock,
                    side_effect=AssertionError("no model")):
             reply = await self.core.converse("look at me")
         self.assertIn("Camera on", reply)
@@ -220,11 +220,11 @@ class SightDescribeCameraTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         cfg = make_cfg(tmp.name)
         cfg["core"]["provider"] = "anthropic"
-        core = Alfred(LocalBus(), cfg)
+        core = Flint(LocalBus(), cfg)
         self.addCleanup(core.state.db.close)
         sight = core.sight
         sight.check = AsyncMock(return_value=True)
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="a person") as complete:
             seen = await sight.describe_camera(b"jpeg", "can you see me?")
         self.assertEqual(seen, "a person")
@@ -237,7 +237,7 @@ class SightDescribeCameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_model_raises_with_the_reason(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        core = Alfred(LocalBus(), make_cfg(tmp.name))
+        core = Flint(LocalBus(), make_cfg(tmp.name))
         self.addCleanup(core.state.db.close)
 
         async def not_ready(force=False):
@@ -253,7 +253,7 @@ class ChatEvidenceHTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         cfg = make_cfg(self.tmp.name)
-        self.core = Alfred(LocalBus(), cfg)
+        self.core = Flint(LocalBus(), cfg)
         self.core.presence = Presence(
             cfg, self.core.state, engine=FakeEngine([owner_face()]))
         self.core.presence.set_camera(True)

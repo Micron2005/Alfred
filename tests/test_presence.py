@@ -18,10 +18,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import numpy as np
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred
-from alfred.core.presence import Face, OpenCVFaceEngine, Presence
-from alfred.core.state import State
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint
+from flint.core.presence import Face, OpenCVFaceEngine, Presence
+from flint.core.state import State
 
 
 class Clock:
@@ -357,13 +357,13 @@ class PresenceTests(unittest.TestCase):
 
     def test_switch_commands_are_full_match_and_allow_polite_prefixes(self):
         self.assertIsNone(self.presence.command("camera on while I'm away"))
-        self.assertIsNotNone(self.presence.command("Alfred, please look at me."))
+        self.assertIsNotNone(self.presence.command("Flint, please look at me."))
         self.assertTrue(self.presence.camera)
         self.assertIsNotNone(self.presence.command("turn on the camera, please"))
         self.assertTrue(self.presence.camera)
         self.assertIsNotNone(self.presence.command("please stop looking at me"))
         self.assertFalse(self.presence.camera)
-        self.assertIsNotNone(self.presence.command("Alfred, don't look at me!"))
+        self.assertIsNotNone(self.presence.command("Flint, don't look at me!"))
         self.assertFalse(self.presence.camera)
 
     def test_briefing_variants_are_discreet_and_never_grant_permissions(self):
@@ -428,7 +428,7 @@ class PresenceTests(unittest.TestCase):
         self.assertIsNone(status["enrolling"])
 
 
-class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
+class FlintPresenceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.engine = FakeEngine()
@@ -447,7 +447,7 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
                 "model_dir": self.temp_dir.name,
             },
         }
-        self.core = Alfred(LocalBus(), self.cfg)
+        self.core = Flint(LocalBus(), self.cfg)
         self.core.presence = Presence(
             self.cfg, self.core.state, engine=self.engine, clock=Clock())
 
@@ -457,7 +457,7 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_commands_are_model_free_for_unavailable_off_start_and_forget(self):
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             side_effect=AssertionError("model must not run"),
         ) as complete:
@@ -475,7 +475,7 @@ class AlfredPresenceTests(unittest.IsolatedAsyncioTestCase):
                 camera_off,
                 'Turn the camera on first — the camera button up top, or say "camera on".',
             )
-            await self.core.converse("Alfred, please camera on.")
+            await self.core.converse("Flint, please camera on.")
             self.core.presence.set_camera(False)
             self.core.presence.enabled = False
             camera_disabled = await self.core.converse("camera on")
@@ -535,7 +535,7 @@ class PresenceHTTPTests(unittest.TestCase):
                 "model_dir": self.temp_dir.name,
             },
         }
-        self.core = Alfred(LocalBus(), self.cfg)
+        self.core = Flint(LocalBus(), self.cfg)
         self.core.presence = Presence(
             self.cfg, self.core.state, engine=self.engine, clock=self.clock)
         self.project_id = self.core.state.create_project("Presence tests")
@@ -593,11 +593,11 @@ class PresenceHTTPTests(unittest.TestCase):
         with urlopen(self.url + path, timeout=5) as response:
             return response.status, json.loads(response.read())
 
-    def test_frame_endpoint_greets_speaks_and_logs_only_alfred_turn(self):
+    def test_frame_endpoint_greets_speaks_and_logs_only_flint_turn(self):
         image = base64.b64encode(b"jpeg").decode()
         self.core.state.notice("test", "keep this pending", self.project_id)
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="**Hello, good to see you.**",
         ) as complete:
@@ -615,7 +615,7 @@ class PresenceHTTPTests(unittest.TestCase):
         turns = self.core.state.recent_turns_at(self.project_id)
         self.assertEqual(len(turns), 1)
         self.assertEqual(
-            turns[0][0:2], ("Alfred", "**Hello, good to see you.**"))
+            turns[0][0:2], ("Flint", "**Hello, good to see you.**"))
         self.assertEqual(len(self.core.state.undelivered()), 1)
 
     def test_frame_endpoint_returns_busy_when_another_frame_holds_the_lock(self):

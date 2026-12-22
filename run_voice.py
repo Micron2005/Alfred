@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alfred with a voice. Desktop only, same core, different interface.
+"""Flint with a voice. Desktop only, same core, different interface.
 
     python3 run_voice.py --config configs/desktop.toml --project <id>
 
@@ -17,13 +17,13 @@ import asyncio
 import json
 import logging
 
-from alfred.bus import build_bus
-from alfred.capabilities import eligible_for
-from alfred.config import load
-from alfred.contracts import Assignment
-from alfred.core.alfred import Alfred
-from alfred.voice import Ears, Mouth, say_async
-from alfred.worker.runtime import WorkerRuntime
+from flint.bus import build_bus
+from flint.capabilities import eligible_for
+from flint.config import load
+from flint.contracts import Assignment
+from flint.core.flint import Flint
+from flint.voice import Ears, Mouth, say_async
+from flint.worker.runtime import WorkerRuntime
 from run_core import handle_command
 
 
@@ -45,27 +45,27 @@ async def main() -> None:
     bus = build_bus(cfg)
     await bus.connect()
 
-    alfred = Alfred(bus, cfg)
+    flint = Flint(bus, cfg)
     project_id = args.project
     if args.new_project:
-        project_id = alfred.state.create_project(args.new_project)
+        project_id = flint.state.create_project(args.new_project)
         print(f"created project {project_id}")
 
-    background = [asyncio.create_task(alfred.supervise())]
+    background = [asyncio.create_task(flint.supervise())]
     if cfg["worker"]["capabilities"]:
         background.append(asyncio.create_task(WorkerRuntime(bus, cfg).run()))
 
     ears = Ears(model_size=args.whisper)
     mouth = Mouth(voice=args.voice)
 
-    print("Alfred is listening. Enter = talk, or just type. /help for commands.\n")
+    print("Flint is listening. Enter = talk, or just type. /help for commands.\n")
     try:
         while True:
             typed = (await asyncio.to_thread(input, "[enter to talk] > ")).strip()
             if typed.lower() in {"quit", "exit"}:
                 break
             if typed.startswith("/"):
-                print("\n" + await handle_command(alfred, typed) + "\n")
+                print("\n" + await handle_command(flint, typed) + "\n")
                 continue
 
             if typed:
@@ -83,7 +83,7 @@ async def main() -> None:
                 print(f"  you: {message}")
 
             print()
-            reply = await alfred.converse(message, project_id)
+            reply = await flint.converse(message, project_id)
             print(reply + "\n")
             if not args.mute:
                 await say_async(mouth, reply)
@@ -96,4 +96,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    import flint
+    flint.carry_over()     # his saved data and settings from before the rename
     asyncio.run(main())

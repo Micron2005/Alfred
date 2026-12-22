@@ -11,7 +11,7 @@ kind = "nats"
 url  = "nats://127.0.0.1:4222"
 
 [core]
-artifact_dir = "/srv/alfred"          # exported over NFS as /mnt/alfred
+artifact_dir = "/srv/flint"          # exported over NFS as /mnt/flint
 
 [worker]
 id = "pi"

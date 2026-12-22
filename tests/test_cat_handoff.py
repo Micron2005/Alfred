@@ -10,14 +10,14 @@ from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred
-from alfred.core.cat import CatDesk, CatError
-from alfred.core.state import State
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint
+from flint.core.cat import CatDesk, CatError
+from flint.core.state import State
 
 
 def make_core(temp_dir):
-    return Alfred(LocalBus(), {
+    return Flint(LocalBus(), {
         "core": {
             "state_db": str(Path(temp_dir) / "state.db"),
             "ollama_url": "http://127.0.0.1:9",
@@ -35,7 +35,7 @@ class ManualTransportTests(unittest.TestCase):
         state = State(str(Path(temp_dir.name) / "state.db"))
         desk = CatDesk(state)
         matching = (
-            "Alfred, ask Cat what battery fits the ESP32",
+            "Flint, ask Cat what battery fits the ESP32",
             "ask C.A.T. about the parts list",
             "get Cat's help with the spreadsheet",
             "Ask cat: is this right?",
@@ -244,7 +244,7 @@ class ManualTransportTests(unittest.TestCase):
             self.assertEqual(core.state.facts_detail(), facts_before)
             self.assertEqual(core.state.pending_actions(), [])
             self.assertEqual(core.state.count_turns("User"), 0)
-            self.assertEqual(core.state.count_turns("Alfred"), 0)
+            self.assertEqual(core.state.count_turns("Flint"), 0)
         finally:
             core.state.db.close()
             temp_dir.cleanup()
@@ -260,7 +260,7 @@ class ManualTransportTests(unittest.TestCase):
             temp_dir.cleanup()
 
 
-class AlfredCatTests(unittest.IsolatedAsyncioTestCase):
+class FlintCatTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.core = make_core(self.temp_dir.name)
@@ -271,15 +271,15 @@ class AlfredCatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_converse_ask_creates_request_without_llm_planner_or_bus(self):
         with (
-            patch("alfred.core.alfred.llm.complete",
+            patch("flint.core.flint.llm.complete",
                   new_callable=AsyncMock, side_effect=AssertionError("LLM called")),
-            patch("alfred.core.alfred.planner.plan",
+            patch("flint.core.flint.planner.plan",
                   new_callable=AsyncMock, side_effect=AssertionError("planner called")),
             patch.object(self.core.bus, "workers",
                         side_effect=AssertionError("bus called")),
         ):
             reply = await self.core.converse(
-                "Alfred, ask Cat what battery fits")
+                "Flint, ask Cat what battery fits")
         handoffs = self.core.cat.list()
         self.assertIn(handoffs[0]["id"], reply)
         self.assertEqual(handoffs[0]["status"], "pending")
@@ -298,7 +298,7 @@ class AlfredCatTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_request_does_not_block_normal_conversation(self):
         handoff = self.core.cat.ask("A question for C.A.T.", None)
         with (
-            patch("alfred.core.alfred.llm.complete",
+            patch("flint.core.flint.llm.complete",
                   new_callable=AsyncMock, return_value="hi") as complete,
             patch.object(self.core, "_learn_in_background"),
         ):

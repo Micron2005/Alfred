@@ -11,10 +11,10 @@ from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, Mock, patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred, VOICE_STYLE
-from alfred.core.state import State
-from alfred.speech_text import split_spoken
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint, VOICE_STYLE
+from flint.core.state import State
+from flint.speech_text import split_spoken
 
 
 class SplitSpokenTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = str(Path(self.temp_dir.name) / "state.db")
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": self.db_path,
                 "ollama_url": "http://127.0.0.1:9",
@@ -68,7 +68,7 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_voice_style_is_appended_to_both_speak_prompt_branches(self):
         with (
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete,
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock) as complete,
             patch.object(self.core, "_learn_in_background"),
         ):
             complete.return_value = "Reply."
@@ -85,7 +85,7 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_voice_and_typed_turns_share_project_history(self):
         with (
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete,
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock) as complete,
             patch.object(self.core, "_learn_in_background"),
         ):
             complete.side_effect = ["Spoken reply.", "Typed reply."]
@@ -96,9 +96,9 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
             self.core.state.recent_turns(self.project_id),
             [
                 ("User", "Thanks!"),
-                ("Alfred", "Spoken reply."),
+                ("Flint", "Spoken reply."),
                 ("User", "Thank you."),
-                ("Alfred", "Typed reply."),
+                ("Flint", "Typed reply."),
             ],
         )
         self.assertEqual(
@@ -109,7 +109,7 @@ class VoiceConversationTests(unittest.IsolatedAsyncioTestCase):
     async def test_voice_reply_history_omits_separator_without_changing_return(self):
         reply = "Short gist.\n---\nFull detail."
         with (
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock) as complete,
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock) as complete,
             patch.object(self.core, "_learn_in_background"),
         ):
             complete.return_value = reply
@@ -205,7 +205,7 @@ class VoiceAPITests(unittest.TestCase):
         state.log_turn("User", "Spoken turn", "project-a", at=1.0, via="voice")
         self.addCleanup(state.db.close)
         bridge = SimpleNamespace(
-            alfred=SimpleNamespace(state=state),
+            flint=SimpleNamespace(state=state),
             default_project="project-a",
         )
         url = self.start_server(bridge)
@@ -232,7 +232,7 @@ class VoiceAPITests(unittest.TestCase):
         reply = "# Hello **there**.\n\nFull detail follows."
 
         _headers, response = self.post_json(url, "/api/chat", {
-            "message": "Hello Alfred",
+            "message": "Hello Flint",
             "project_id": "project-a",
             "via": "voice",
         })
@@ -240,7 +240,7 @@ class VoiceAPITests(unittest.TestCase):
             json.loads(response),
             {"reply": reply, "spoken": "Hello there."},
         )
-        self.assertEqual(bridge.calls[-1], ("Hello Alfred", "project-a", None, "voice"))
+        self.assertEqual(bridge.calls[-1], ("Hello Flint", "project-a", None, "voice"))
 
         self.post_json(url, "/api/chat", {
             "message": "Hello again",
@@ -312,7 +312,7 @@ class VoiceAPITests(unittest.TestCase):
             undelivered=lambda: [],
             recent_notices=lambda: [],
         )
-        alfred = SimpleNamespace(
+        flint = SimpleNamespace(
             live_workers_by_node=AsyncMock(return_value={}),
             bus=SimpleNamespace(
                 seen_nodes=AsyncMock(return_value=[]),
@@ -327,7 +327,7 @@ class VoiceAPITests(unittest.TestCase):
             companion=SimpleNamespace(status=lambda: {}),
             local_node_id="voice-test",
         )
-        bridge = run_server.Bridge(alfred, loop)
+        bridge = run_server.Bridge(flint, loop)
         bridge.speech_available = Mock(return_value=set())
         url = self.start_server(bridge)
 

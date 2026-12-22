@@ -4,10 +4,10 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred, _quoted_phrases
-from alfred.worker.handlers.email import email_draft
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint, _quoted_phrases
+from flint.worker.handlers.email import email_draft
 
 
 class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
@@ -28,7 +28,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
             "sight": {"enabled": False},
             "presence": {"enabled": False},
         }
-        self.core = Alfred(LocalBus(), self.cfg)
+        self.core = Flint(LocalBus(), self.cfg)
         self.last_tasks = []
         self.last_records = []
 
@@ -52,7 +52,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
     ):
         with ExitStack() as stack:
             plan = stack.enter_context(patch(
-                "alfred.core.alfred.planner.plan",
+                "flint.core.flint.planner.plan",
                 new_callable=AsyncMock,
                 return_value=planned_tasks,
             ))
@@ -107,7 +107,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (plan, run, speak),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value=generated,
             ) as complete,
         ):
@@ -133,7 +133,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(saved.is_file())
         self.assertIn("Status: NOT SENT (draft)", saved.read_text())
         self.assertEqual(self.core.state.count_turns("User"), 1)
-        self.assertEqual(self.core.state.count_turns("Alfred"), 1)
+        self.assertEqual(self.core.state.count_turns("Flint"), 1)
 
     async def test_email_fallback_extracts_only_a_recipient_after_email_noun(self):
         cases = (
@@ -148,7 +148,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     self._mock_conversation([]) as (plan, run, _),
                     patch(
-                        "alfred.worker.handlers.email.llm.complete",
+                        "flint.worker.handlers.email.llm.complete",
                         new_callable=AsyncMock, return_value="A draft.",
                     ),
                 ):
@@ -174,7 +174,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([]) as (plan, run, _),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value="A draft.",
             ),
         ):
@@ -198,7 +198,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]) as (_, run, _),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value="A shorter draft.",
             ),
         ):
@@ -225,7 +225,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     self._mock_conversation([task]) as (_, run, _),
                     patch(
-                        "alfred.worker.handlers.email.llm.complete",
+                        "flint.worker.handlers.email.llm.complete",
                         new_callable=AsyncMock, return_value="A draft.",
                     ),
                 ):
@@ -245,7 +245,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]) as (_, run, speak),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock,
                 return_value="use this wording",
             ),
@@ -276,7 +276,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]) as (_, run, _),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value="Draft body",
             ),
         ):
@@ -314,7 +314,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     self._mock_conversation([task]),
                     patch(
-                        "alfred.worker.handlers.email.llm.complete",
+                        "flint.worker.handlers.email.llm.complete",
                         new_callable=AsyncMock,
                         return_value="Draft body",
                     ),
@@ -337,7 +337,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]) as (_, run, _),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value="Draft body",
             ),
         ):
@@ -359,7 +359,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
         with (
             self._mock_conversation([task]),
             patch(
-                "alfred.worker.handlers.email.llm.complete",
+                "flint.worker.handlers.email.llm.complete",
                 new_callable=AsyncMock, return_value="Draft body",
             ),
         ):
@@ -410,7 +410,7 @@ class EmailRouteTests(unittest.IsolatedAsyncioTestCase):
 class QuotedRecipientTests(unittest.TestCase):
     def test_recipient_ignores_quoted_text(self):
         import re
-        from alfred.core import alfred as core
+        from flint.core import flint as core
         message = 'Draft an email that says "Note to Self is out" to Sam'
         match = re.search(
             r"\b(?i:e-?mail|reply|message|note)\s+(?:(?i:back)\s+)?(?i:to)\s+"

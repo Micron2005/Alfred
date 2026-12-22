@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from alfred import voice
+from flint import voice
 
 
 def test_voice_download_uses_running_python(tmp_path, monkeypatch):

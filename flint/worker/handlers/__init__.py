@@ -1,0 +1,96 @@
+"""Handler registry.
+
+A handler is one async function bound to one capability. Every machine ships
+every handler; a machine simply never claims work for capabilities it did not
+declare. That keeps deployment to a single `git pull` rather than five
+divergent codebases you have to remember to update in lockstep.
+
+Handler modules that need an optional dependency (paho-mqtt on the Pi,
+pypdf on the MacBook) are imported defensively — a missing library removes
+one capability instead of taking down the worker.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+from typing import Any, Awaitable, Callable
+
+from flint.contracts import Task, TaskResult
+
+log = logging.getLogger("flint.handlers")
+
+Handler = Callable[[Task, dict], Awaitable[TaskResult]]
+_REGISTRY: dict[str, Handler] = {}
+_LOADED = False
+
+HANDLER_MODULES = [
+    "flint.worker.handlers.code",
+    "flint.worker.handlers.research",
+    "flint.worker.handlers.docs",
+    "flint.worker.handlers.marketing",
+    "flint.worker.handlers.email",
+    "flint.worker.handlers.hardware",
+    "flint.worker.handlers.cad_onshape",
+    "flint.worker.handlers.cad_freecad",
+    "flint.worker.handlers.oscontrol",
+    "flint.worker.handlers.files",
+    "flint.worker.handlers.media",
+    "flint.worker.handlers.web",
+    "flint.worker.handlers.gdocs",
+    "flint.worker.handlers.screen",
+    "flint.worker.handlers.hands",
+    "flint.worker.handlers.speech",
+    "flint.worker.handlers.security",
+    "flint.worker.handlers.codesetup",
+]
+
+
+def handler(capability: str) -> Callable[[Handler], Handler]:
+    def decorate(fn: Handler) -> Handler:
+        _REGISTRY[capability] = fn
+        return fn
+    return decorate
+
+
+def _load_all() -> None:
+    # A loaded FLAG, not an emptiness check. Direct imports of a single
+    # handler module (which the core does for describe_action) pre-fill the
+    # registry; deciding "already loaded" from non-emptiness would then skip
+    # every other module and silently strip the worker of its capabilities.
+    global _LOADED
+    if _LOADED:
+        return
+    _LOADED = True
+    for module in HANDLER_MODULES:
+        try:
+            importlib.import_module(module)
+        except ImportError as exc:
+            log.info("skipping %s (%s)", module, exc)
+
+
+def get_handler(capability: str) -> Handler | None:
+    _load_all()
+    return _REGISTRY.get(capability)
+
+
+def registered_capabilities() -> set[str]:
+    _load_all()
+    return set(_REGISTRY)
+
+
+def ok(task: Task, summary: str, **kw: Any) -> TaskResult:
+    """Success. `summary` is the compressed thing Flint actually reads —
+    keep it under a few hundred words and put bulk output in artifacts."""
+    return TaskResult(task_id=task.id, worker_id="", summary=summary, **kw)
+
+
+def fail(task: Task, error: str) -> TaskResult:
+    return TaskResult(task_id=task.id, worker_id="", status="error", error=error)
+
+
+def refuse(task: Task, error: str) -> TaskResult:
+    """The task can never succeed as specified — bad inputs, missing
+    configuration, not in the catalog. Unlike `fail`, the core does not
+    retry it; the same request would meet the same wall."""
+    return TaskResult(task_id=task.id, worker_id="", status="rejected", error=error)

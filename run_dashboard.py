@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Alfred's household status board — the cockpit beside the conversation.
+"""Flint's household status board — the cockpit beside the conversation.
 
 Open a SECOND terminal and run:
 
     python3 run_dashboard.py
 
-It reads the heartbeat the core writes each tick (~/.alfred/status.json) and
-redraws a live view: Alfred's own vitals, every machine (online / offline /
+It reads the heartbeat the core writes each tick (~/.flint/status.json) and
+redraws a live view: Flint's own vitals, every machine (online / offline /
 working, with how long since last heard), and jobs in flight right now.
 Purely a viewer — it changes nothing, so it is safe to open and close anytime.
 """
@@ -16,7 +16,7 @@ import time
 import pathlib
 import sys
 
-STATUS = pathlib.Path.home() / ".alfred" / "status.json"
+STATUS = pathlib.Path.home() / ".flint" / "status.json"
 
 R = "\033[0m"; DIM = "\033[2m"; B = "\033[1m"
 GREEN = "\033[32m"; RED = "\033[31m"; YEL = "\033[33m"; CYAN = "\033[36m"
@@ -31,13 +31,13 @@ def dot(online, working):
 
 def draw(s):
     out = [CLEAR]
-    out.append(f"{B}{CYAN}  ALFRED \u2014 HOUSEHOLD STATUS{R}")
+    out.append(f"{B}{CYAN}  FLINT \u2014 HOUSEHOLD STATUS{R}")
     age = time.time() - s.get("ts", 0)
     fresh = f"{GREEN}live{R}" if age < 10 else f"{YEL}{int(age)}s old{R}"
     out.append(f"  {DIM}heartbeat: {fresh}{R}\n")
 
-    a = s.get("alfred", {})
-    out.append(f"  {B}Alfred{R}")
+    a = s.get("flint", {})
+    out.append(f"  {B}Flint{R}")
     out.append(f"    model     {a.get('model','?')}")
     out.append(f"    bus       {a.get('bus','?')}")
     out.append(f"    projects  {a.get('projects',0)}")
@@ -67,7 +67,7 @@ def draw(s):
         who = t.get("assigned_to") or "?"
         out.append(f"    {CYAN}\u2192{R} {t.get('capability','?')}  {DIM}on {who} ({t.get('status')}){R}")
 
-    out.append(f"\n  {DIM}Ctrl+C to close this board. Alfred keeps running.{R}")
+    out.append(f"\n  {DIM}Ctrl+C to close this board. Flint keeps running.{R}")
     sys.stdout.write("\n".join(out) + "\n")
     sys.stdout.flush()
 
@@ -78,7 +78,7 @@ def main():
             if STATUS.exists():
                 draw(json.loads(STATUS.read_text()))
             else:
-                sys.stdout.write(CLEAR + f"{DIM}  waiting for Alfred to start\u2026{R}\n"
+                sys.stdout.write(CLEAR + f"{DIM}  waiting for Flint to start\u2026{R}\n"
                                  f"  {DIM}(run him in another terminal: python3 run_core.py){R}\n")
                 sys.stdout.flush()
         except Exception as e:
@@ -90,4 +90,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import flint
+    flint.carry_over()     # his saved data and settings from before the rename
     main()

@@ -9,8 +9,8 @@ from urllib.request import urlopen
 from unittest.mock import patch
 
 import run_server
-from alfred.contracts import Task
-from alfred.core.state import State
+from flint.contracts import Task
+from flint.core.state import State
 
 
 class PanelHistoryTests(unittest.TestCase):
@@ -27,8 +27,8 @@ class PanelHistoryTests(unittest.TestCase):
             ("User", "A first", "A", 1.0),
             ("User", "B first", "B", 2.0),
             ("User", "Unscoped", None, 3.0),
-            ("Alfred", "A second", "A", 4.0),
-            ("Alfred", "B second", "B", 5.0),
+            ("Flint", "A second", "A", 4.0),
+            ("Flint", "B second", "B", 5.0),
             ("User", "A third", "A", 6.0),
         ):
             self.state.log_turn(role, body, project_id, at=at)
@@ -40,17 +40,17 @@ class PanelHistoryTests(unittest.TestCase):
             self.state.recent_turns_at("A"),
             [
                 ("User", "A first", 1.0, None),
-                ("Alfred", "A second", 4.0, None),
+                ("Flint", "A second", 4.0, None),
                 ("User", "A third", 6.0, None),
             ],
         )
         self.assertEqual(
             self.state.recent_turns_at("A", limit=2),
-            [("Alfred", "A second", 4.0, None), ("User", "A third", 6.0, None)],
+            [("Flint", "A second", 4.0, None), ("User", "A third", 6.0, None)],
         )
         self.assertEqual(
             self.state.recent_turns_at("B"),
-            [("User", "B first", 2.0, None), ("Alfred", "B second", 5.0, None)],
+            [("User", "B first", 2.0, None), ("Flint", "B second", 5.0, None)],
         )
         self.assertEqual(
             self.state.recent_turns_at(None),
@@ -60,7 +60,7 @@ class PanelHistoryTests(unittest.TestCase):
     def test_history_endpoint_uses_the_default_project(self):
         self.add_turns()
         bridge = SimpleNamespace(
-            alfred=SimpleNamespace(state=self.state),
+            flint=SimpleNamespace(state=self.state),
             default_project="A",
         )
         server = ThreadingHTTPServer(
@@ -77,7 +77,7 @@ class PanelHistoryTests(unittest.TestCase):
                 get_turns(),
                 [
                     ["User", "A first", 1.0, None],
-                    ["Alfred", "A second", 4.0, None],
+                    ["Flint", "A second", 4.0, None],
                     ["User", "A third", 6.0, None],
                 ],
             )
@@ -86,7 +86,7 @@ class PanelHistoryTests(unittest.TestCase):
                 get_turns(),
                 [
                     ["User", "B first", 2.0, None],
-                    ["Alfred", "B second", 5.0, None],
+                    ["Flint", "B second", 5.0, None],
                 ],
             )
         finally:
@@ -124,7 +124,7 @@ class PanelHistoryTests(unittest.TestCase):
             )
         self.state.db.commit()
         bridge = SimpleNamespace(
-            alfred=SimpleNamespace(state=self.state),
+            flint=SimpleNamespace(state=self.state),
             default_project=current,
         )
         server = ThreadingHTTPServer(

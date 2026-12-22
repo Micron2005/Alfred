@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alfred's practice lab: hard coding problems and Onshape parts.
+"""Flint's practice lab: hard coding problems and Onshape parts.
 
     python run_lab.py coding                 next unlocked coding challenge
     python run_lab.py coding --task regex    one challenge
@@ -11,12 +11,12 @@
     python run_lab.py lesson --track coding --title ... --advice ... [--example FILE]
 
 Every role in a run (writer, tester, reviewer, fixer) is the model being
-trained: Alfred's own model unless --model names another. Nothing here
-speaks or plays sound, and nothing touches Alfred's own memory or settings.
+trained: Flint's own model unless --model names another. Nothing here
+speaks or plays sound, and nothing touches Flint's own memory or settings.
 
 Settings, all optional, under [cadlab] in the config:
 
-    notebook     = "~/.alfred/cadlab"   lessons and attempts (any model)
+    notebook     = "~/.flint/cadlab"   lessons and attempts (any model)
     model        = ""                   default: the [core] model
     budget       = 5                    attempts per run
     document_id  = ""                   the Onshape training document
@@ -32,10 +32,10 @@ import sys
 import time
 from pathlib import Path
 
-from alfred import config as config_mod
-from alfred import llm
-from alfred.cadlab.crew import Crew
-from alfred.cadlab.notebook import Lesson, Notebook
+from flint import config as config_mod
+from flint import llm
+from flint.cadlab.crew import Crew
+from flint.cadlab.notebook import Lesson, Notebook
 
 ROOT = Path(__file__).resolve().parent
 SEEDS = ROOT / "training"
@@ -44,7 +44,7 @@ SEEDS = ROOT / "training"
 def settings(cfg: dict) -> dict:
     lab = dict(cfg.get("cadlab") or {})
     onshape = cfg.get("onshape") or {}
-    lab.setdefault("notebook", "~/.alfred/cadlab")
+    lab.setdefault("notebook", "~/.flint/cadlab")
     lab.setdefault("budget", 5)
     lab.setdefault("document_id", onshape.get("document_id", ""))
     lab.setdefault("workspace_id", onshape.get("workspace_id", ""))
@@ -62,10 +62,10 @@ def make_ask(cfg: dict, model: str):
 
 def track_for(name: str, cfg: dict, lab: dict):
     if name == "coding":
-        from alfred.cadlab.coding import CodingTrack
+        from flint.cadlab.coding import CodingTrack
         return CodingTrack(Path(lab["notebook"]) / "scratch"), None
-    from alfred.cadlab.cad import CadTrack
-    from alfred.cadlab.link import OnshapeLink
+    from flint.cadlab.cad import CadTrack
+    from flint.cadlab.link import OnshapeLink
     link = OnshapeLink(lab["document_id"], lab["workspace_id"])
     track = CadTrack(link)
     return track, track.ladder.get("pass_to_unlock", 2)
@@ -113,9 +113,9 @@ async def practise(args, cfg, lab) -> int:
 async def smoke(cfg, lab) -> int:
     """The first live run: one known-good block, no model involved. Proves
     every Onshape call the lab uses, including the ones not in the docs."""
-    from alfred.cadlab import stl
-    from alfred.cadlab.cad import CadTrack, grade, explain
-    from alfred.cadlab.link import OnshapeLink
+    from flint.cadlab import stl
+    from flint.cadlab.cad import CadTrack, grade, explain
+    from flint.cadlab.link import OnshapeLink
     body = ('fCuboid(context, id + "base", { "corner1" : vector(0, 0, 0) * millimeter,\n'
             '                                "corner2" : vector(40, 30, 10) * millimeter });')
     link = OnshapeLink(lab["document_id"], lab["workspace_id"])
@@ -163,10 +163,10 @@ def export(args, lab) -> int:
     notebook = Notebook(lab["notebook"], SEEDS)
     prompts = {}
     try:
-        from alfred.cadlab.coding import CodingTrack, RULES as CODE_RULES
+        from flint.cadlab.coding import CodingTrack, RULES as CODE_RULES
         for t in CodingTrack(Path(lab["notebook"]) / "scratch").tasks():
             prompts[t.id] = f"{CODE_RULES}\n\nTask: {t.title}\n{t.brief}"
-        from alfred.cadlab.cad import RULES as CAD_RULES, load_ladder
+        from flint.cadlab.cad import RULES as CAD_RULES, load_ladder
         ladder = load_ladder()
         for r in ladder["rungs"]:
             prompts[r["id"]] = f"{CAD_RULES}\n\nTask: {r['title']}\n{r['brief']}\n\n{ladder['conventions']}"
@@ -227,4 +227,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    import flint
+    flint.carry_over()     # his saved data and settings from before the rename
     sys.exit(main())

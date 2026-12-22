@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from alfred.core import voiceprint as vp
-from alfred.core.state import State
-from alfred.core.voiceprint import Voiceprint
+from flint.core import voiceprint as vp
+from flint.core.state import State
+from flint.core.voiceprint import Voiceprint
 
 rng = np.random.default_rng(7)
 
@@ -56,7 +56,7 @@ class VoiceprintLogicTests(unittest.TestCase):
         self.assertEqual(self.print.judge(voice(self.sister))["speaker"], "someone else")
 
     def test_a_few_clips_of_someone_else_never_take_over(self):
-        # The sister's voice gets in first, then he talks to Alfred for a while.
+        # The sister's voice gets in first, then he talks to Flint for a while.
         self.teach(2, center=self.sister)
         self.teach(vp.READY_SAMPLES + 2)
         self.assertEqual(self.print.judge(voice(self.owner))["speaker"], "owner")
@@ -79,10 +79,10 @@ class VoiceprintLogicTests(unittest.TestCase):
         self.assertFalse(self.print.learn(voice(self.owner), 0.4, "message", {"speaker": "learning", "score": None}))
 
     def test_his_own_voice_from_the_speakers_is_known_as_his(self):
-        alfred = person()
-        self.print._self_print = alfred
+        flint = person()
+        self.print._self_print = flint
         self.teach(vp.READY_SAMPLES)
-        self.assertEqual(self.print.judge(voice(alfred, 0.2))["speaker"], "alfred")
+        self.assertEqual(self.print.judge(voice(flint, 0.2))["speaker"], "flint")
 
     def test_forget_my_voice_sets_every_sample_aside(self):
         self.teach(vp.READY_SAMPLES)
@@ -109,7 +109,7 @@ class VoiceprintLogicTests(unittest.TestCase):
 
 class TalkingToSomeoneElseTests(unittest.TestCase):
     """The server's verdict: hands-free, his voice, someone else heard lately,
-    and he didn't say "Alfred": not for Alfred."""
+    and he didn't say "Flint": not for Flint."""
 
     def setUp(self):
         import run_server
@@ -121,7 +121,7 @@ class TalkingToSomeoneElseTests(unittest.TestCase):
             v = voice(self.owner)
             self.print.learn(v, 2.0, "message", self.print.judge(v))
         bridge = run_server.Bridge.__new__(run_server.Bridge)
-        bridge.alfred = type("A", (), {"voiceprint": self.print})()
+        bridge.flint = type("A", (), {"voiceprint": self.print})()
         self.bridge = bridge
 
     def tearDown(self):
@@ -134,17 +134,17 @@ class TalkingToSomeoneElseTests(unittest.TestCase):
              patch.object(self.print, "embed", return_value=voice(who)):
             return self.bridge.hear_voice(b"audio", "webm", purpose, text)
 
-    def test_talking_with_someone_else_is_not_for_alfred(self):
+    def test_talking_with_someone_else_is_not_for_flint(self):
         self.assertEqual(self.heard(self.sister, "Are you coming down for dinner?")["speaker"], "someone else")
         reply = self.heard(self.owner, "Yeah, give me five minutes.")
         self.assertTrue(reply.get("to_someone_else"))
 
-    def test_saying_his_name_is_for_alfred(self):
+    def test_saying_his_name_is_for_flint(self):
         self.heard(self.sister, "Are you coming down for dinner?")
-        reply = self.heard(self.owner, "Alfred, pause the music.")
+        reply = self.heard(self.owner, "Flint, pause the music.")
         self.assertFalse(reply.get("to_someone_else", False))
 
-    def test_on_his_own_everything_is_for_alfred(self):
+    def test_on_his_own_everything_is_for_flint(self):
         self.assertFalse(self.heard(self.owner, "What's on tomorrow?").get("to_someone_else", False))
 
     def test_a_voice_grants_nothing(self):
@@ -155,10 +155,10 @@ class TalkingToSomeoneElseTests(unittest.TestCase):
 
 class VoiceCommandTests(unittest.TestCase):
     def setUp(self):
-        from alfred.core.alfred import Alfred
+        from flint.core.flint import Flint
         self.tmp = tempfile.TemporaryDirectory()
         self.state = State(str(Path(self.tmp.name) / "state.db"))
-        self.core = Alfred.__new__(Alfred)
+        self.core = Flint.__new__(Flint)
         self.core.voiceprint = Voiceprint(self.state)
 
     def tearDown(self):
@@ -175,7 +175,7 @@ class VoiceCommandTests(unittest.TestCase):
         for _ in range(3):
             v = voice(owner)
             self.core.voiceprint.learn(v, 2.0, "message", self.core.voiceprint.judge(v))
-        reply = self.core._voiceprint_command("Alfred, forget my voice")
+        reply = self.core._voiceprint_command("Flint, forget my voice")
         self.assertIn("3 samples", reply)
         self.assertEqual(self.core.voiceprint.status()["samples"], 0)
 
@@ -183,7 +183,7 @@ class VoiceCommandTests(unittest.TestCase):
         self.assertIsNone(self.core._voiceprint_command("my voice is hoarse today"))
 
 
-@unittest.skipUnless(vp.available() and (Path(os.path.expanduser("~/.alfred/voices/kokoro")) / "kokoro-v1.0.onnx").is_file(),
+@unittest.skipUnless(vp.available() and (Path(os.path.expanduser("~/.flint/voices/kokoro")) / "kokoro-v1.0.onnx").is_file(),
                      "needs the voiceprint model and Kokoro")
 class RealModelTests(unittest.TestCase):
     """The real model on synthetic voices made with Kokoro (silently).
@@ -193,7 +193,7 @@ class RealModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from kokoro_onnx import Kokoro
-        home = Path(os.path.expanduser("~/.alfred/voices/kokoro"))
+        home = Path(os.path.expanduser("~/.flint/voices/kokoro"))
         cls.kokoro = Kokoro(str(home / "kokoro-v1.0.onnx"), str(home / "voices-v1.0.bin"))
 
     def say(self, line, who):
@@ -217,7 +217,7 @@ class RealModelTests(unittest.TestCase):
             self.assertEqual(heard.hear(self.say("Is dinner ready?", "am_michael"), "interrupt")["speaker"], "owner")
             self.assertEqual(heard.hear(self.say("Is dinner ready?", "af_heart"), "interrupt")["speaker"], "someone else")
             self.assertEqual(heard.hear(self.say("Is dinner ready?", "am_adam"), "interrupt")["speaker"], "someone else")
-            self.assertEqual(heard.hear(self.say("The button gap is narrower than we agreed.", "bm_george"), "interrupt")["speaker"], "alfred")
+            self.assertEqual(heard.hear(self.say("The button gap is narrower than we agreed.", "bm_george"), "interrupt")["speaker"], "flint")
         finally:
             state.db.close()
             tmp.cleanup()

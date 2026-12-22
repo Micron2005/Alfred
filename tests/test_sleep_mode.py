@@ -6,10 +6,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, PropertyMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred
-from alfred.core.companion import Companion
-from alfred.core.state import State
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint
+from flint.core.companion import Companion
+from flint.core.state import State
 
 
 class Clock:
@@ -47,9 +47,9 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
     async def test_sleep_phrases_persist_and_suppress_remarks(self):
         for phrase, expected in (
             ("I'm going to bed", "Sleep well."),
-            ("Alfred, taking a nap.", "Enjoy the nap."),
+            ("Flint, taking a nap.", "Enjoy the nap."),
             ("good night", "Sleep well."),
-            ("alfred: good night", "Sleep well."),
+            ("flint: good night", "Sleep well."),
             ("I’m going to bed", "Sleep well."),
         ):
             with self.subTest(phrase=phrase):
@@ -82,7 +82,7 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wake_phrases_clear_sleep_and_allow_remarks(self):
         for phrase in (
-            "I'm up", "I’m up", "Alfred I'm up", "good morning",
+            "I'm up", "I’m up", "Flint I'm up", "good morning",
             "back from my nap", "I'm back",
         ):
             with self.subTest(phrase=phrase):
@@ -159,11 +159,11 @@ class CompanionSleepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.setting("companion_asleep_since"), "")
 
 
-class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
+class FlintSleepTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         base = Path(self.temp_dir.name)
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(base / "state.db"),
                 "artifact_dir": str(base / "artifacts"),
@@ -192,16 +192,16 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
         await self.core.converse("I'm going to bed", project_id)
         self.assertTrue(self.core.companion.asleep)
         self.core.state.log_turn(
-            "Alfred", "SECRET_WATCH_RESULT", project_id)
+            "Flint", "SECRET_WATCH_RESULT", project_id)
 
         with (
             patch(
-                "alfred.core.alfred.llm.complete",
+                "flint.core.flint.llm.complete",
                 new_callable=AsyncMock,
                 return_value="He's asleep at the moment.",
             ) as complete,
             patch(
-                "alfred.core.alfred.planner.plan",
+                "flint.core.flint.planner.plan",
                 new_callable=AsyncMock,
                 side_effect=AssertionError("sleeping guests are not planned"),
             ) as plan,
@@ -267,14 +267,14 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
             for role, body, _at, via in turns
         ))
         self.assertTrue(any(
-            role == "Alfred" and body == "He's asleep at the moment."
+            role == "Flint" and body == "He's asleep at the moment."
             and via == "guest"
             for role, body, _at, via in turns
         ))
 
         await self.core.converse("I'm up", project_id)
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="Welcome back.",
         ) as complete:
@@ -325,7 +325,7 @@ class AlfredSleepTests(unittest.IsolatedAsyncioTestCase):
         saved_snooze = self.core.state.setting("companion_snooze_until")
 
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="Good morning.",
         ) as complete:

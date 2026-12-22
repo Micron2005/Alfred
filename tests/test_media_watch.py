@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.contracts import Task
-from alfred.worker.handlers import media
+from flint.contracts import Task
+from flint.worker.handlers import media
 
 
 class MediaWatchPrivacyTests(unittest.IsolatedAsyncioTestCase):

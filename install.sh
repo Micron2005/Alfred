@@ -1,20 +1,25 @@
 #!/bin/bash
-# Installing Alfred ONTO Micron OS (or any Linux). This is the owner's own
+# Installing Flint ONTO Micron OS (or any Linux). This is the owner's own
 # deliberate act -- the OS never does it for you.
-#   ~/Alfred/install.sh          install the assistant on this machine
-#   ~/Alfred/install.sh worker   this machine offers its hands to the household
+#   ~/Flint/install.sh          install the assistant on this machine
+#   ~/Flint/install.sh worker   this machine offers its hands to the household
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROLE="${1:-assistant}"
 
-echo "== Alfred: installing dependencies =="
+echo "== Flint: installing dependencies =="
 pip install -r "$HERE/requirements.txt" --break-system-packages
 
 if [ "$ROLE" = "worker" ]; then
-  sudo cp "$HERE/alfred-worker.service" /etc/systemd/system/alfred-worker@.service
+  # His name before December 2026: switch the old worker off so two never run.
+  if [ -f /etc/systemd/system/alfred-worker@.service ]; then
+    sudo systemctl disable --now "alfred-worker@$USER.service" || true
+    sudo rm -f /etc/systemd/system/alfred-worker@.service
+  fi
+  sudo cp "$HERE/flint-worker.service" /etc/systemd/system/flint-worker@.service
   sudo systemctl daemon-reload
-  sudo systemctl enable "alfred-worker@$USER.service"
-  sudo systemctl restart "alfred-worker@$USER.service"
+  sudo systemctl enable "flint-worker@$USER.service"
+  sudo systemctl restart "flint-worker@$USER.service"
   echo "== This machine now offers its hands to the household. =="
   exit 0
 fi
@@ -51,8 +56,8 @@ ollama pull qwen2.5:7b
 # If Micron OS runs here, it hosts him: restart moves him in.
 if systemctl list-unit-files 2>/dev/null | grep -q "micronos@"; then
   sudo systemctl restart "micronos@$USER.service" || true
-  echo "== Alfred is in service. Micron OS will show him in the bar. =="
+  echo "== Flint is in service. Micron OS will show him in the bar. =="
 else
-  echo "== Alfred installed. Start him with run_core.py, or install"
+  echo "== Flint installed. Start him with run_core.py, or install"
   echo "   Micron OS to give him a house. =="
 fi

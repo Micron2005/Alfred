@@ -1,6 +1,6 @@
-# Making Alfred fast, all local
+# Making Flint fast, all local
 
-The goal: the quickest possible fully-local Alfred on an 8GB card. Speed here
+The goal: the quickest possible fully-local Flint on an 8GB card. Speed here
 is not one trick — it is refusing to make him wait for things he does not
 need, and respecting the VRAM ceiling.
 
@@ -8,7 +8,7 @@ need, and respecting the VRAM ceiling.
 
 1. **keep_alive — the biggest single win.** Ollama unloads a model after 5
    minutes idle by default, so the first message after any pause paid a full
-   model reload (10-30s on this card). Alfred now sets keep_alive (30m by
+   model reload (10-30s on this card). Flint now sets keep_alive (30m by
    default; "-1" pins it forever) so his voice never goes cold between
    messages. Configured in desktop.toml.
 
@@ -19,7 +19,7 @@ need, and respecting the VRAM ceiling.
    refer to a previous turn.
 
 3. **Learning moved to the background.** Noticing durable facts about you no
-   longer blocks the reply. You get the answer; Alfred files what he learned
+   longer blocks the reply. You get the answer; Flint files what he learned
    a moment later, off the critical path.
 
 4. **Context and output caps.** num_ctx=4096 and num_predict=1024 in

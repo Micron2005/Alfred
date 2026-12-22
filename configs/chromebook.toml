@@ -8,7 +8,7 @@ kind = "nats"
 url  = "nats://alfredpi.local:4222"
 
 [core]
-artifact_dir = "/mnt/alfred"
+artifact_dir = "/mnt/flint"
 provider   = "ollama"
 model      = "qwen2.5:7b"                     # same as desktop, deliberately
 ollama_url = "http://alfreddesktop.local:11434"

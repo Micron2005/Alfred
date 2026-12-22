@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult
-from alfred.core import planner
-from alfred.core.alfred import Alfred
-from alfred.core.state import State
-from alfred.worker.handlers.code import code_test
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult
+from flint.core import planner
+from flint.core.flint import Flint
+from flint.core.state import State
+from flint.worker.handlers.code import code_test
 from run_server import Bridge
 
 
@@ -47,7 +47,7 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
             "worker": {"id": "project-continuity-test"},
             "sight": {"enabled": False},
         }
-        core = Alfred(LocalBus(), cfg)
+        core = Flint(LocalBus(), cfg)
         self.states.append(core.state)
         return core
 
@@ -316,7 +316,7 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
                          return_value=["code.test"]),
             patch.object(core, "_offline_hands", new_callable=AsyncMock,
                          return_value={}),
-            patch("alfred.core.planner.llm.complete_json",
+            patch("flint.core.planner.llm.complete_json",
                   new_callable=AsyncMock, return_value=entries) as complete,
             patch.object(core, "_dispatch_now", new_callable=AsyncMock,
                          return_value=result) as dispatch,
@@ -858,7 +858,7 @@ class ProjectContinuityTests(unittest.IsolatedAsyncioTestCase):
         core = self.make_core()
         pid = core.state.create_project("Command Project", "Test commands")
 
-        confirmation = await core.converse("Alfred, next step: Build a widget", pid)
+        confirmation = await core.converse("Flint, next step: Build a widget", pid)
         self.assertIn("1. Build a widget", confirmation)
         await core.converse("problem: Waiting on a design", pid)
         await core.converse(

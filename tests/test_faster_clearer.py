@@ -8,18 +8,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred import voice
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task
-from alfred.core import planner
-from alfred.core.alfred import Alfred, simple_arithmetic
+from flint import voice
+from flint.bus.local import LocalBus
+from flint.contracts import Task
+from flint.core import planner
+from flint.core.flint import Flint, simple_arithmetic
 
 
 class SimpleArithmeticTests(unittest.TestCase):
     def test_two_numbers_and_one_operator_are_worked_out(self):
         cases = {
             "what's 12 times 7?": "= 84",
-            "Alfred, what is 10 / 4": "= 2.5",
+            "Flint, what is 10 / 4": "= 2.5",
             "3.5 + 1.25": "= 4.75",
             "how much is 100 minus 1": "= 99",
             "what is 6 x 7": "= 42",
@@ -41,7 +41,7 @@ class HearingTests(unittest.TestCase):
         options = voice.whisper_options()
         self.assertEqual(options["beam_size"], 5)
         self.assertEqual(options["language"], "en")
-        for word in ("Alfred", "Zenbook", "Onshape", "Creality", "Pi"):
+        for word in ("Flint", "Zenbook", "Onshape", "Creality", "Pi"):
             self.assertIn(word, options["initial_prompt"])
 
     def test_piper_runs_through_python_when_its_cli_is_not_on_path(self):
@@ -62,7 +62,7 @@ class HearingTests(unittest.TestCase):
 class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {"state_db": str(Path(self.tmp.name) / "state.db"),
                      "ollama_url": "http://127.0.0.1:9"},
             "worker": {"id": "test-worker"},
@@ -107,7 +107,7 @@ class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_old_conversation_does_not_open_a_new_hello(self):
         long_ago = __import__("time").time() - 36 * 3600
         self.core.state.log_turn("User", "open youtube", self.pid, at=long_ago)
-        self.core.state.log_turn("Alfred", "We still can't open YouTube.", self.pid, at=long_ago + 5)
+        self.core.state.log_turn("Flint", "We still can't open YouTube.", self.pid, at=long_ago + 5)
         await self.core.converse("hello", self.pid)
         recent = self.speak.await_args.args[2]
         self.assertNotIn("YouTube", recent)
@@ -115,15 +115,15 @@ class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_conversation_still_going_is_kept(self):
         now = __import__("time").time()
         self.core.state.log_turn("User", "the bracket is 40 mm", self.pid, at=now - 600)
-        self.core.state.log_turn("Alfred", "Noted, 40 mm.", self.pid, at=now - 590)
+        self.core.state.log_turn("Flint", "Noted, 40 mm.", self.pid, at=now - 590)
         await self.core.converse("make it 45 instead", self.pid)
         recent = self.speak.await_args.args[2]
         self.assertIn("40 mm", recent)
 
     async def test_small_talk_sees_only_the_last_two_turns(self):
         now = __import__("time").time()
-        for i, (role, text) in enumerate([("User", "open youtube"), ("Alfred", "YouTube failed."),
-                                          ("User", "ok"), ("Alfred", "Right.")]):
+        for i, (role, text) in enumerate([("User", "open youtube"), ("Flint", "YouTube failed."),
+                                          ("User", "ok"), ("Flint", "Right.")]):
             self.core.state.log_turn(role, text, self.pid, at=now - 300 + i)
         await self.core.converse("thanks", self.pid)
         recent = self.speak.await_args.args[2]
@@ -133,18 +133,18 @@ class SmallTalkPromptTests(unittest.IsolatedAsyncioTestCase):
 
 class KeepLoadedTests(unittest.TestCase):
     def test_keep_alive_written_as_text_is_sent_as_a_number(self):
-        from alfred import llm
+        from flint import llm
         for given, sent in (("-1", -1), (" 300 ", 300), (-1, -1), ("30m", "30m")):
             _url, payload, _h, _x = llm._ollama("hi", "sys", "m", {"keep_alive": given}, 5, False)
             self.assertEqual(payload["keep_alive"], sent)
 
     def test_the_model_stays_loaded_by_default(self):
-        from alfred import llm
+        from flint import llm
         _url, payload, _h, _x = llm._ollama("hi", "sys", "m", {}, 5, False)
         self.assertEqual(payload["keep_alive"], -1)
 
     def test_warming_asks_for_one_token_with_the_persona(self):
-        from alfred import llm
+        from flint import llm
         sent = {}
         def fake_post(url, payload, timeout, headers):
             sent.update(payload)
@@ -156,20 +156,20 @@ class KeepLoadedTests(unittest.TestCase):
 
 class UnquoteReplyTests(unittest.TestCase):
     def test_a_reply_wrapped_in_quotes_loses_them(self):
-        from alfred.core.alfred import unquote_reply
+        from flint.core.flint import unquote_reply
         self.assertEqual(unquote_reply('"Long day, huh? Want to talk about it?"'),
                          "Long day, huh? Want to talk about it?")
         self.assertEqual(unquote_reply("“Good evening, sir.”"), "Good evening, sir.")
 
     def test_quotes_inside_a_reply_stay(self):
-        from alfred.core.alfred import unquote_reply
+        from flint.core.flint import unquote_reply
         for kept in ('He said "fine" and left.', '"Fine," he said. "Go on."', "Hello."):
             self.assertEqual(unquote_reply(kept), kept)
 
 
 class SentenceFeedTests(unittest.TestCase):
     def _run(self, pieces, stop_after=None):
-        from alfred.speech_text import SentenceFeed
+        from flint.speech_text import SentenceFeed
         said = []
         def emit(text):
             said.append(text)
@@ -202,7 +202,7 @@ class SentenceFeedTests(unittest.TestCase):
 
 class StreamedReplyTests(unittest.TestCase):
     def test_a_streamed_reply_hands_over_sentences_and_stops_when_told(self):
-        from alfred import llm
+        from flint import llm
         pieces = ["One. ", "Two. ", "Three. ", "Four."]
 
         class FakeResponse:
@@ -224,7 +224,7 @@ class StreamedReplyTests(unittest.TestCase):
 
 class LearningWaitsItsTurnTests(unittest.TestCase):
     def test_background_learning_waits_while_the_owner_is_talking(self):
-        from alfred.core.alfred import Alfred
+        from flint.core.flint import Flint
 
         class FakeDb:
             def __init__(self):
@@ -235,7 +235,7 @@ class LearningWaitsItsTurnTests(unittest.TestCase):
                     def fetchone(self): return {"at": self.at}
                 return Row(self.at)
 
-        core = Alfred.__new__(Alfred)
+        core = Flint.__new__(Flint)
         core.state = type("S", (), {"db": FakeDb()})()
         core._talking = False
         core.LEARN_AFTER_QUIET_S = 0.3

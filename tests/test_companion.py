@@ -13,13 +13,13 @@ from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, Mock, patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task
-from alfred.core.alfred import Alfred
-from alfred.core.companion import (
+from flint.bus.local import LocalBus
+from flint.contracts import Task
+from flint.core.flint import Flint
+from flint.core.companion import (
     EVENT_LINE, REMARK_ASK, REMARK_RULES, TEST_PROJECT, TEST_RECENT, Companion,
 )
-from alfred.core.state import State
+from flint.core.state import State
 
 
 class Clock:
@@ -94,13 +94,13 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             busy=busy or (lambda: False),
         )
 
-    def test_parse_command_normalizes_apostrophes_and_alfred_prefixes(self):
+    def test_parse_command_normalizes_apostrophes_and_flint_prefixes(self):
         parse = self.companion._parse_command
         self.assertEqual(parse("I’m up"), "i'm up")
-        self.assertEqual(parse("Alfred I'm up"), "i'm up")
-        self.assertEqual(parse("alfred: good night"), "good night")
+        self.assertEqual(parse("Flint I'm up"), "i'm up")
+        self.assertEqual(parse("flint: good night"), "good night")
         self.assertEqual(parse("I’m going to bed"), "i'm going to bed")
-        self.assertEqual(parse("Alfred's quiet mode"), "alfred's quiet mode")
+        self.assertEqual(parse("Flint's quiet mode"), "flint's quiet mode")
 
     async def test_modes_cooldowns_daily_limit_and_blocking_order(self):
         busy = [False]
@@ -261,7 +261,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             project_id, at=self.clock() - 200,
         )
         self.state.log_turn(
-            "Alfred", "The brace still needs a place.",
+            "Flint", "The brace still needs a place.",
             project_id, at=self.clock() - 150,
         )
         self.llm.reply = (
@@ -512,7 +512,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("favorite_color", prompt)
         self.assertNotIn("teal", prompt)
         self.assertTrue(companion.take(remark["id"], delivered=True))
-        self.assertEqual(self.state.count_turns("Alfred"), 0)
+        self.assertEqual(self.state.count_turns("Flint"), 0)
         after = [
             tuple(row) for row in self.state.db.execute(
                 "SELECT key,value FROM settings ORDER BY key")
@@ -549,13 +549,13 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             ],
             before_settings,
         )
-        self.assertEqual(self.state.count_turns("Alfred"), 0)
+        self.assertEqual(self.state.count_turns("Flint"), 0)
 
     async def test_commands_are_anchored_and_settings_reload(self):
         for phrase in (
             "quiet for a bit", "be quiet", "shh", "hush",
             "give me some quiet", "leave me alone for a while",
-            "not now", "Alfred, shh",
+            "not now", "Flint, shh",
         ):
             with self.subTest(phrase=phrase):
                 self.companion.set(snooze_minutes=0)
@@ -607,7 +607,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
             "No, not at the moment. Please stop talking.",
             "stop talking",
             "that's enough",
-            "Alfred, shut up",
+            "Flint, shut up",
         ):
             with self.subTest(phrase=phrase):
                 self.companion.set(snooze_minutes=0)
@@ -648,7 +648,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.companion.take(delivered["id"], delivered=True))
         self.assertEqual(
             self.state.recent_turns(project_id, 1),
-            [("Alfred", delivered["text"])],
+            [("Flint", delivered["text"])],
         )
 
         self.clock.advance(46 * 60)
@@ -658,7 +658,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
         self.companion.event("task_finished", project_id=project_id)
         dismissed = await self.companion.maybe_remark()
         self.assertTrue(self.companion.take(dismissed["id"], delivered=False))
-        self.assertEqual(self.state.count_turns("Alfred"), 1)
+        self.assertEqual(self.state.count_turns("Flint"), 1)
 
         self.clock.advance(46 * 60)
         self.state.log_turn(
@@ -708,7 +708,7 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(self.companion.status()["pending"])
         self.assertFalse(self.companion.take(remark["id"], delivered=True))
-        self.assertEqual(self.state.count_turns("Alfred"), 0)
+        self.assertEqual(self.state.count_turns("Flint"), 0)
 
     async def test_quiet_mode_drops_pending_companion_remark(self):
         self.companion.event("task_finished", detail="code.write ok")
@@ -719,10 +719,10 @@ class CompanionUnitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(self.companion.status()["pending"])
         self.assertFalse(self.companion.take(remark["id"], delivered=True))
-        self.assertEqual(self.state.count_turns("Alfred"), 0)
+        self.assertEqual(self.state.count_turns("Flint"), 0)
 
 
-class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
+class FlintCompanionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.base = Path(self.temp_dir.name)
@@ -738,7 +738,7 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
                 "mode": "normal", "quiet_hours": "", "test_mode": False,
             },
         }
-        self.core = Alfred(LocalBus(), self.cfg)
+        self.core = Flint(LocalBus(), self.cfg)
 
     def tearDown(self):
         self.core.state.db.close()
@@ -746,11 +746,11 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_companion_commands_are_model_free_and_project_open_fires_event(self):
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             side_effect=AssertionError("the command must not call the model"),
         ) as complete, patch(
-            "alfred.core.alfred.planner.plan",
+            "flint.core.flint.planner.plan",
             new_callable=AsyncMock,
             side_effect=AssertionError("the command must not call the planner"),
         ) as plan:
@@ -762,7 +762,7 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
         project_id = self.core.state.create_project(
             "Companion project", "A project for this test.")
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="A concise greeting.",
         ):
@@ -775,11 +775,11 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_cat_handoff_does_not_block_regular_conversation(self):
         self.core.cat.ask("Which parts should I use?", None)
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="hi",
         ) as complete, patch(
-            "alfred.core.alfred.planner.plan",
+            "flint.core.flint.planner.plan",
             new_callable=AsyncMock,
             side_effect=AssertionError("hello needs no plan"),
         ) as plan:
@@ -799,7 +799,7 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
             "test": False,
         }
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="hi",
         ):
@@ -830,13 +830,13 @@ class AlfredCompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.companion._event["detail"], "code.write ok")
         self.assertIsNone(self.core.companion._event["project_id"])
 
-    async def test_remarks_through_alfred_never_create_tasks_or_actions(self):
+    async def test_remarks_through_flint_never_create_tasks_or_actions(self):
         clock = Clock(1_700_000_000)
         self.core.companion.clock = clock
         self.core.companion.quiet_hours = ""
         self.core.companion.mode = "company"
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="A worthwhile thought.",
         ), patch.object(
@@ -874,7 +874,7 @@ class CompanionHTTPTests(unittest.TestCase):
                 "mode": "normal", "quiet_hours": "", "test_mode": False,
             },
         }
-        self.core = Alfred(LocalBus(), cfg)
+        self.core = Flint(LocalBus(), cfg)
         self.loop = asyncio.new_event_loop()
         self.loop_thread = threading.Thread(
             target=self._run_loop, daemon=True)
@@ -959,7 +959,7 @@ class CompanionHTTPTests(unittest.TestCase):
         self.assertTrue(status["test_mode"])
 
         complete = patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             new_callable=AsyncMock,
             return_value="A test remark.",
         )
@@ -974,7 +974,7 @@ class CompanionHTTPTests(unittest.TestCase):
             f"/api/companion/{remark['id']}/delivered", {})
         self.assertEqual(code, 200)
         self.assertTrue(result["ok"])
-        self.assertEqual(self.core.state.count_turns("Alfred"), 0)
+        self.assertEqual(self.core.state.count_turns("Flint"), 0)
         self.assertEqual(self.request(
             "/api/companion/00000000/dismissed", {})[0], 404)
 

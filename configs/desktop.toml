@@ -1,7 +1,7 @@
-# DESKTOP — Alfred core + fallback worker. The only machine running run_core.py.
+# DESKTOP — Flint core + fallback worker. The only machine running run_core.py.
 #
 # 8GB VRAM. That fits a 7B model at Q4 and nothing larger without spilling to
-# CPU. Alfred's model does planning and synthesis — the two jobs that cannot
+# CPU. Flint's model does planning and synthesis — the two jobs that cannot
 # be delegated — so this is where the constraint bites hardest.
 
 [bus]
@@ -14,9 +14,9 @@ url  = "nats://127.0.0.1:4222"   # the bus runs on this machine (no Pi yet)
 # kind = "local"                 # single machine only; nothing else can join
 
 [core]
-state_db     = "~/.alfred/state.db"
-artifact_dir = "~/.alfred/artifacts"  # phase 1: local
-# artifact_dir = "/mnt/alfred"        # phase 2: NFS mount from the Pi
+state_db     = "~/.flint/state.db"
+artifact_dir = "~/.flint/artifacts"  # phase 1: local
+# artifact_dir = "/mnt/flint"        # phase 2: NFS mount from the Pi
 fallback_after_s = 20
 supervisor_tick_s = 30
 
@@ -24,7 +24,7 @@ supervisor_tick_s = 30
 # poor decomposition. The planner validates and retries, so this degrades
 # into "handled without delegation" rather than into nonsense.
 provider   = "ollama"
-# Models this desktop actually has (`ollama list`). Alfred never pulls a
+# Models this desktop actually has (`ollama list`). Flint never pulls a
 # model; if this one is missing he says so and names the installed ones.
 # qwen2.5:7b was the original pick; pull it yourself to switch back.
 model      = "llama3.1:8b-instruct-q4_K_M"
@@ -45,7 +45,7 @@ num_predict = 1024     # cap reply length; raise for long technical answers
 # provider     = "openai"
 # api_base     = "https://api.openai.com/v1"
 # model        = "gpt-4o-mini"
-# api_key_env  = "ALFRED_API_KEY"
+# api_key_env  = "FLINT_API_KEY"
 
 # His eyes on this screen (SIGHT.md).
 # Live sight keeps the latest frame in memory and describes screen changes
@@ -70,7 +70,7 @@ away_s = 300
 gone_s = 45
 enroll_samples = 8
 fresh_frame_s = 3 # a camera frame older than this is "can't see you right now"
-model_dir = "~/.alfred/models"
+model_dir = "~/.flint/models"
 
 [worker]
 id = "desktop"
@@ -104,9 +104,9 @@ searxng_url = "http://alfredpi.local:8888"
 # Product briefs for marketing.*: one markdown file per product. Defaults to
 # configs/briefs/ in this repo; point elsewhere to keep briefs out of git.
 # [marketing]
-# briefs_dir = "~/.alfred/briefs"
+# briefs_dir = "~/.flint/briefs"
 
-# Ids Alfred should assume unless a task overrides them.
+# Ids Flint should assume unless a task overrides them.
 # Find them in the Onshape URL:
 #   /documents/{document_id}/w/{workspace_id}/e/{element_id}
 [onshape]

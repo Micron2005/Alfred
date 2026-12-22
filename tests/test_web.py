@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from alfred.contracts import Task
-from alfred.worker.handlers import web
+from flint.contracts import Task
+from flint.worker.handlers import web
 
 
 class WebHandlerTests(unittest.IsolatedAsyncioTestCase):

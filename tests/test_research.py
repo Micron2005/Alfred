@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from alfred.contracts import Task
-from alfred.worker.handlers import research
+from flint.contracts import Task
+from flint.worker.handlers import research
 
 
 class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
@@ -852,7 +852,7 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertEqual(
-            requests[0].headers["User-Agent"], research.ALFRED_USER_AGENT)
+            requests[0].headers["User-Agent"], research.FLINT_USER_AGENT)
 
     async def test_stackexchange_parser_returns_unescaped_url_and_title(self):
         async with httpx.AsyncClient(transport=httpx.MockTransport(
@@ -1198,7 +1198,7 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(
             "hn.algolia.com", {request.url.host for request in requests})
 
-    async def test_page_fetch_uses_alfred_agent_for_wikipedia_only(self):
+    async def test_page_fetch_uses_flint_agent_for_wikipedia_only(self):
         requests = []
 
         def respond(request):
@@ -1228,7 +1228,7 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("text", wikipedia_text)
         self.assertIn("Page", other_text)
         self.assertEqual(
-            requests[0].headers["User-Agent"], research.ALFRED_USER_AGENT)
+            requests[0].headers["User-Agent"], research.FLINT_USER_AGENT)
         self.assertEqual(
             requests[1].headers["User-Agent"], research.USER_AGENT)
 
@@ -1292,7 +1292,7 @@ class ResearchSearchTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertTrue(all(
-            request.headers["User-Agent"] == research.ALFRED_USER_AGENT
+            request.headers["User-Agent"] == research.FLINT_USER_AGENT
             for request in requests
         ))
         self.assertEqual(requests[0].url.params["filter"], "withbody")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Double-click (or run) this on the configured brain machine: starts Alfred in his app window.
+# Double-click (or run) this on the configured brain machine: starts Flint in his app window.
 # Everything else -- machines, jobs, approvals -- happens in the browser.
 # Pass a config name to use configs/<name>.toml; defaults to desktop.
 # A second argument picks the page's port; defaults to 8720 (8710 is MicronOS's).

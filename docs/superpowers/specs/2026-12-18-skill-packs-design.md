@@ -1,11 +1,11 @@
-# Built-in skill packs and Alfred's own helpers
+# Built-in skill packs and Flint's own helpers
 
 ## Why
 
-The owner wants Alfred to have what Claude gets from its plugins, built in so
+The owner wants Flint to have what Claude gets from its plugins, built in so
 nothing has to be installed: know-how packs (superpowers, security, code setup)
 and his own agents that help him work with himself: plan, test, review, check
-security and fix his own work. The goal is that Alfred gets a real job right on
+security and fix his own work. The goal is that Flint gets a real job right on
 his own, without the owner checking every step.
 
 ## Goals
@@ -23,15 +23,15 @@ his own, without the owner checking every step.
 
 ## Non-goals
 
-- No marketplace and nothing downloaded. Packs ship with Alfred; the owner can
-  drop extra ones in `~/.alfred/skills/`.
+- No marketplace and nothing downloaded. Packs ship with Flint; the owner can
+  drop extra ones in `~/.flint/skills/`.
 - No automatic changes to PC security settings in this version.
 - No change to approvals, permissions or what needs the owner's OK.
 
 ## Anti-goals (a failure even if it works)
 
 - Packs so long they crowd out the job for an 8B model.
-- A job reported "verified" because Alfred's own tests passed. His tests are
+- A job reported "verified" because Flint's own tests passed. His tests are
   his opinion; the card must still say "unverified" until a real suite passes.
 - A security check that changes anything, or that prints a secret it found.
 - Sound or voice from any of this.
@@ -61,9 +61,9 @@ and the PC.
 
 ## Design
 
-**Packs** (`alfred/skills/builtin/<name>/pack.md`): a header with `name`,
+**Packs** (`flint/skills/builtin/<name>/pack.md`): a header with `name`,
 `title`, `when` (one line), `capabilities` (the job kinds it applies to), then
-short steps. A loader reads the built-in folder and `~/.alfred/skills/`. A
+short steps. A loader reads the built-in folder and `~/.flint/skills/`. A
 picker scores packs by capability match and word overlap with the job prompt
 and returns the best one or two, trimmed to the size budget.
 
@@ -87,7 +87,7 @@ text only.
 **`security.check`** (new, read-only): firewall profiles, Defender real-time
 protection and signature age, ports listening to the whole network (with the
 program's name), days since the last Windows update, UAC, and a secret scan of
-a folder (default: Alfred's own folder). Each result is pass, warning, problem
+a folder (default: Flint's own folder). Each result is pass, warning, problem
 or not checked, with a plain fix. Secret values are masked.
 
 **`code.setup`** (new): makes a project under the artifact folder: README,
@@ -99,7 +99,7 @@ result, for example "Packs: superpowers, security. Helpers: planner, tester,
 reviewer, fixer, security. Passed his own 6 tests on attempt 2; security clean.
 Unverified by an independent test suite."
 
-**Lessons:** real-job attempts and lessons go to `~/.alfred/skills/notebook`,
+**Lessons:** real-job attempts and lessons go to `~/.flint/skills/notebook`,
 apart from the practice lab's.
 
 ## Left to the builder

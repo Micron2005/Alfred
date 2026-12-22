@@ -1,6 +1,6 @@
 import unittest
 
-from alfred import spell
+from flint import spell
 
 
 @unittest.skipUnless(spell.available(), "pyspellchecker not installed")
@@ -15,7 +15,7 @@ class SpellTest(unittest.TestCase):
         self.assertIn("receive", out[1]["suggestions"])
 
     def test_correct_text_acronyms_and_contractions_pass(self):
-        self.assertEqual(spell.check("I don't think the GPU and ESP are fine, Alfred's"), [])
+        self.assertEqual(spell.check("I don't think the GPU and ESP are fine, Flint's"), [])
 
     def test_own_words_are_accepted(self):
         self.assertEqual(spell.check("that's bussin", own_words={"bussin"}), [])

@@ -12,14 +12,14 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.capabilities import MANIFEST
-from alfred.contracts import NodeProfile, Task
-from alfred.core import planner
-from alfred.core.alfred import GATED
-from alfred.core.state import State
-from alfred.worker.handlers import files
-from alfred.worker.runtime import WorkerRuntime
+from flint.bus.local import LocalBus
+from flint.capabilities import MANIFEST
+from flint.contracts import NodeProfile, Task
+from flint.core import planner
+from flint.core.flint import GATED
+from flint.core.state import State
+from flint.worker.handlers import files
+from flint.worker.runtime import WorkerRuntime
 
 
 class FileCapabilityTests(unittest.TestCase):
@@ -255,7 +255,7 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         path.write_text("one match")
 
         with patch(
-            "alfred.worker.handlers.files.os.fdopen",
+            "flint.worker.handlers.files.os.fdopen",
             side_effect=OSError("simulated write failure"),
         ):
             result = await files.files_change(
@@ -371,9 +371,9 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
 
         result = await files.files_change(
             self.change_task(
-                "replace", path=str(path), old="world", new="alfred"), {})
+                "replace", path=str(path), old="world", new="flint"), {})
         self.assertTrue(result.ok, result.error)
-        self.assertEqual(path.read_text(encoding="utf-8"), "hello alfred")
+        self.assertEqual(path.read_text(encoding="utf-8"), "hello flint")
         self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
 
         result = await files.files_change(
@@ -384,7 +384,7 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os.getxattr(path, "user.project"), b"Invoices")
 
         with patch(
-            "alfred.worker.handlers.files.os.setxattr",
+            "flint.worker.handlers.files.os.setxattr",
             side_effect=OSError(errno.ENOSPC, "no space for xattr"),
         ):
             result = await files.files_change(
@@ -423,7 +423,7 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result.error,
-            f"{link} is a symlink; Alfred won't delete or rename links",
+            f"{link} is a symlink; Flint won't delete or rename links",
         )
         self.assertTrue(link.is_symlink())
         self.assertEqual(target.read_text(), "safe")
@@ -462,7 +462,7 @@ class LocalFilesTests(unittest.IsolatedAsyncioTestCase):
             }
         }
         with patch(
-            "alfred.worker.runtime.probe",
+            "flint.worker.runtime.probe",
             return_value=NodeProfile(node_id="file-change-test", hostname="test"),
         ):
             worker = WorkerRuntime(LocalBus(), cfg)
@@ -489,7 +489,7 @@ class ApprovedFoldersAPITests(unittest.TestCase):
         self.base = Path(self.temp_dir.name)
         self.state = State(str(self.base / "state.db"))
         bridge = SimpleNamespace(
-            alfred=SimpleNamespace(state=self.state),
+            flint=SimpleNamespace(state=self.state),
             _presence_call=lambda action: action(),
         )
         self.server = ThreadingHTTPServer(

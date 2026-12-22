@@ -7,9 +7,9 @@ import check_pc
 
 class HelperTests(unittest.TestCase):
     def test_heard_fraction(self):
-        said = "Alfred, where were we on the workshop shelf?"
-        self.assertEqual(check_pc.heard_fraction(said, "alfred where were we on the workshop shelf"), 1.0)
-        self.assertLess(check_pc.heard_fraction(said, "Alfred, hello"), 0.5)
+        said = "Flint, where were we on the workshop shelf?"
+        self.assertEqual(check_pc.heard_fraction(said, "flint where were we on the workshop shelf"), 1.0)
+        self.assertLess(check_pc.heard_fraction(said, "Flint, hello"), 0.5)
 
     def test_only_connections_off_this_pc_count(self):
         seen = ["::1:11434", "127.0.0.1:50183", "0.0.0.0:0", ":::0",
@@ -26,14 +26,14 @@ class HelperTests(unittest.TestCase):
 
     def test_throwaway_config_keeps_model_and_nothing_personal(self):
         real = {"core": {"model": "llama3.1:8b", "ollama_url": "http://[::1]:11434",
-                         "num_ctx": 4096, "state_db": "~/.alfred/state.db"},
+                         "num_ctx": 4096, "state_db": "~/.flint/state.db"},
                 "sight": {"enabled": True}, "presence": {"enabled": True},
                 "worker": {"capabilities": ["os.control"]}}
-        home = Path("C:/temp/alfred check")
+        home = Path("C:/temp/flint check")
         cfg = tomllib.loads(check_pc.throwaway_config(real, home))
         self.assertEqual(cfg["core"]["model"], "llama3.1:8b")
         self.assertEqual(cfg["core"]["num_ctx"], 4096)
-        self.assertEqual(Path(cfg["core"]["state_db"]), home / ".alfred" / "state.db")
+        self.assertEqual(Path(cfg["core"]["state_db"]), home / ".flint" / "state.db")
         self.assertEqual(cfg["bus"]["kind"], "local")
         self.assertFalse(cfg["sight"]["enabled"])
         self.assertFalse(cfg["presence"]["enabled"])

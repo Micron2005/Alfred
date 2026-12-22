@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from alfred.bus.local import LocalBus
-from alfred.contracts import Task, TaskResult
-from alfred.core.alfred import Alfred, _drop_camera_opener
-from alfred.core import planner
-from alfred.core.state import State
-from alfred.worker.handlers import files
+from flint.bus.local import LocalBus
+from flint.contracts import Task, TaskResult
+from flint.core.flint import Flint, _drop_camera_opener
+from flint.core import planner
+from flint.core.state import State
+from flint.worker.handlers import files
 
 
 class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +32,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             "worker": {"id": "test-worker"},
             "sight": {"enabled": False},
         }
-        core = Alfred(LocalBus(), cfg)
+        core = Flint(LocalBus(), cfg)
         self.states.append(core.state)
         return core
 
@@ -110,24 +110,24 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             ("User", "A first", "A"),
             ("User", "B first", "B"),
             ("User", "Unscoped first", None),
-            ("Alfred", "A second", "A"),
-            ("Alfred", "B second", "B"),
-            ("Alfred", "Unscoped second", None),
+            ("Flint", "A second", "A"),
+            ("Flint", "B second", "B"),
+            ("Flint", "Unscoped second", None),
             ("User", "A third", "A"),
         ):
             state.log_turn(role, body, project_id)
 
         self.assertEqual(
             state.recent_turns("A"),
-            [("User", "A first"), ("Alfred", "A second"), ("User", "A third")],
+            [("User", "A first"), ("Flint", "A second"), ("User", "A third")],
         )
         self.assertEqual(
             state.recent_turns("B", limit=1),
-            [("Alfred", "B second")],
+            [("Flint", "B second")],
         )
         self.assertEqual(
             state.recent_turns(None),
-            [("User", "Unscoped first"), ("Alfred", "Unscoped second")],
+            [("User", "Unscoped first"), ("Flint", "Unscoped second")],
         )
 
     def test_guest_turns_are_filtered_from_owner_context_but_kept_in_history(self):
@@ -135,7 +135,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.states.append(state)
         state.log_turn("User", "Owner message", "A")
         state.log_turn("User", "Guest message", "A", via="guest")
-        state.log_turn("Alfred", "Guest reply", "A", via="guest")
+        state.log_turn("Flint", "Guest reply", "A", via="guest")
 
         self.assertEqual(
             state.recent_turns("A"), [("User", "Owner message")])
@@ -148,7 +148,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             [
                 ("User", "Owner message", None),
                 ("User", "Guest message", "guest"),
-                ("Alfred", "Guest reply", "guest"),
+                ("Flint", "Guest reply", "guest"),
             ],
         )
         context_history = state.recent_turns_at("A", include_guests=False)
@@ -183,13 +183,13 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
     def test_restart_retains_history_for_the_current_project(self):
         first = self.make_core()
         first.state.log_turn("User", "Remember this for project A.", "A")
-        first.state.log_turn("Alfred", "I will.", "A")
+        first.state.log_turn("Flint", "I will.", "A")
         self.close_core(first)
 
         restarted = self.make_core()
         self.assertEqual(
             restarted._recent_conversation("A"),
-            "User: Remember this for project A.\nAlfred: I will.",
+            "User: Remember this for project A.\nFlint: I will.",
         )
         self.assertEqual(restarted._recent_conversation("B"), "")
 
@@ -205,14 +205,14 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             core.state.recent_turns("sight-project"),
             [
                 ("User", "eyes off"),
-                ("Alfred", sight_reply),
+                ("Flint", sight_reply),
             ],
         )
         self.assertEqual(
             core.state.recent_turns("hands-project"),
             [
                 ("User", "drive for 1 minute"),
-                ("Alfred", hands_reply),
+                ("Flint", hands_reply),
             ],
         )
 
@@ -223,7 +223,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             patch.object(planner, "plan", new_callable=AsyncMock)
         )
         speak = self.enterContext(
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock)
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock)
         )
         speak.return_value = "You're welcome."
 
@@ -242,7 +242,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             patch.object(planner, "plan", new_callable=AsyncMock, return_value=[])
         )
         speak = self.enterContext(
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock)
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock)
         )
         speak.return_value = "Could you clarify?"
 
@@ -256,7 +256,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         core = self.make_core()
         self.mock_conversation_environment(core)
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
         planner_json.side_effect = [
             {"tasks": []},
@@ -273,7 +273,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
             },
         ]
         speak = self.enterContext(
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock)
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock)
         )
         speak.side_effect = [
             "1. Check disk. 2. Check memory.",
@@ -302,7 +302,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task.capability, "os.observe")
         self.assertEqual(task.inputs["what"], "memory")
 
-        history = f"User: {first_message}\nAlfred: 1. Check disk. 2. Check memory."
+        history = f"User: {first_message}\nFlint: 1. Check disk. 2. Check memory."
         planner_prompt = planner_json.await_args_list[1].args[0]
         self.assertIn(f"Recent conversation (reference only):\n{history}", planner_prompt)
         self.assertIn("Latest user request:\ndo the second one", planner_prompt)
@@ -312,13 +312,13 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         core = self.make_core()
         self.mock_conversation_environment(core)
         core.state.log_turn("User", "Project A private context.", "A")
-        core.state.log_turn("Alfred", "1. First A choice. 2. Second A choice.", "A")
+        core.state.log_turn("Flint", "1. First A choice. 2. Second A choice.", "A")
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
         planner_json.return_value = {"tasks": []}
         speak = self.enterContext(
-            patch("alfred.core.alfred.llm.complete", new_callable=AsyncMock)
+            patch("flint.core.flint.llm.complete", new_callable=AsyncMock)
         )
         speak.return_value = "Which item do you mean?"
         dispatched = self.enterContext(
@@ -341,7 +341,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_empty_capabilities_skips_planner_model_call(self):
         core = self.make_core()
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
 
         tasks = await planner.plan(
@@ -358,7 +358,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_approval_flags_are_removed_and_apply_is_parked(self):
         core = self.make_core()
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
         planner_json.return_value = {
             "tasks": [
@@ -413,7 +413,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_file_change_plan_is_idempotent_and_approval_gated(self):
         core = self.make_core()
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
         planner_json.return_value = {
             "tasks": [{
@@ -460,7 +460,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_file_local_read_stays_local(self):
         core = self.make_core()
         planner_json = self.enterContext(
-            patch("alfred.core.planner.llm.complete_json", new_callable=AsyncMock)
+            patch("flint.core.planner.llm.complete_json", new_callable=AsyncMock)
         )
         planner_json.return_value = {
             "tasks": [{
@@ -491,7 +491,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         core = self.make_core()
         approved = Path(self.temp_dir.name) / "approved"
         approved.mkdir()
-        path = approved / "alfred-scratch.txt"
+        path = approved / "flint-scratch.txt"
         path.write_text("scratch")
         core.state.set_setting("approved_folders", json.dumps([str(approved)]))
         plan, run, dispatch_now = self.mock_file_delete_conversation(core)
@@ -519,7 +519,7 @@ class ConversationContextTests(unittest.IsolatedAsyncioTestCase):
         core = self.make_core()
         approved = Path(self.temp_dir.name) / "approved"
         approved.mkdir()
-        path = approved / "alfred-scratch.txt"
+        path = approved / "flint-scratch.txt"
         path.write_text("scratch")
         core.state.set_setting("approved_folders", json.dumps([str(approved)]))
         plan, run, _ = self.mock_file_delete_conversation(core)

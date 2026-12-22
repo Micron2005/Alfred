@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 
-import alfred.core.sight as sight_module
-from alfred.core.sight import Sight
+import flint.core.sight as sight_module
+from flint.core.sight import Sight
 
 
 class MemoryState:
@@ -66,7 +66,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
         sight._described_at = time.monotonic()
         sight._grab = AsyncMock(return_value=((b"same-rgb", (4, 3)), thumb))
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock) as complete:
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock) as complete:
             for _ in range(5):
                 await sight._live_tick()
             complete.assert_not_awaited()
@@ -86,7 +86,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return "a changed screen"
 
-        with patch("alfred.core.sight.llm.complete", new=AsyncMock(
+        with patch("flint.core.sight.llm.complete", new=AsyncMock(
                 side_effect=wait_for_release)) as complete:
             await sight._live_tick()
             await asyncio.wait_for(started.wait(), timeout=1)
@@ -106,7 +106,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
         sight._described_at = time.monotonic() - sight.refresh_s - 1
         sight._grab = AsyncMock(return_value=((b"same-rgb", (4, 3)), thumb))
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="refreshed") as complete:
             await sight._live_tick()
             await self.wait_for_description(sight)
@@ -120,7 +120,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
         changed = np.full((3, 4), 64, dtype=np.uint8)
         sight._grab = AsyncMock(return_value=((b"changed-rgb", (4, 3)), changed))
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="changed") as complete:
             await sight._live_tick()
             complete.assert_not_awaited()
@@ -135,7 +135,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
         sight._frame_at = time.monotonic()
         sight._grab = AsyncMock()
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="the answer") as complete:
             answer = await sight.glance("What is open?")
 
@@ -180,7 +180,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
             path.write_bytes(b"fallback-frame")
             return True, ""
 
-        with patch("alfred.core.sight.capture", new=AsyncMock(
+        with patch("flint.core.sight.capture", new=AsyncMock(
                 side_effect=fake_capture)) as capture:
             frame, thumb = await sight._grab()
         self.assertEqual(frame, b"fallback-frame")
@@ -213,7 +213,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
             np.full((3, 4), 16, dtype=np.uint8),
         ))
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="change note") as complete:
             await sight._live_tick()
             await self.wait_for_description(sight)
@@ -229,7 +229,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
         thumb = np.full((3, 4), 32, dtype=np.uint8)
         sight._grab = AsyncMock(return_value=((b"raw-rgb", (40, 30)), thumb))
 
-        with patch("alfred.core.sight.llm.complete", new_callable=AsyncMock,
+        with patch("flint.core.sight.llm.complete", new_callable=AsyncMock,
                    return_value="a change") as complete:
             await sight._live_tick()
             await self.wait_for_description(sight)
@@ -265,7 +265,7 @@ class LiveSightTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(sight_module, "mss", fake_mss),
-            patch("alfred.core.sight.capture", new_callable=AsyncMock) as fallback,
+            patch("flint.core.sight.capture", new_callable=AsyncMock) as fallback,
         ):
             frame, thumb = await sight._grab()
             self.assertEqual(await sight._png(frame), b"png-frame")

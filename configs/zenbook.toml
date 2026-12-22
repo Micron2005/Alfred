@@ -10,8 +10,8 @@ url  = "auto"       # listen for the desktop's LAN beacon; survives DHCP changes
 #                                       # broadcast is blocked on your Wi-Fi)
 
 [core]
-artifact_dir = "~/.alfred/artifacts"  # finished files land here, on this machine
-# artifact_dir = "/mnt/alfred"        # shared mount, if every machine has one
+artifact_dir = "~/.flint/artifacts"  # finished files land here, on this machine
+# artifact_dir = "/mnt/flint"        # shared mount, if every machine has one
 provider   = "ollama"
 model      = "qwen2.5-coder:7b"       # 7b, not 14b: most Zenbooks are CPU-only
 ollama_url = "http://127.0.0.1:11434"

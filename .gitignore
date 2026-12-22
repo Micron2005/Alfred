@@ -3,7 +3,7 @@ __pycache__/
 .venv/
 *.db
 *.db-journal
-.alfred/
+.flint/
 # Secrets never enter the repo. Onshape keys and API keys live in the
 # environment; configs reference env var NAMES only.
 .env

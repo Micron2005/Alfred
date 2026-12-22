@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from alfred.bus import hosting
+from flint.bus import hosting
 
 
 def _free_port() -> int:

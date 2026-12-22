@@ -1,7 +1,7 @@
 import asyncio
 from unittest import mock
 
-from alfred import wsl
+from flint import wsl
 
 CLIXML = ('#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="x"><Obj S="progress" RefId="0">'
           '<PR N="Record"><AV>Preparing modules for first use.</AV></PR></Obj></Objs>')

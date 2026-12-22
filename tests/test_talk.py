@@ -12,10 +12,10 @@ from urllib.request import Request, urlopen
 from unittest.mock import AsyncMock, patch
 
 import run_server
-from alfred.bus.local import LocalBus
-from alfred.core.alfred import Alfred
-from alfred.core.memory import Memory
-from alfred.core.state import State
+from flint.bus.local import LocalBus
+from flint.core.flint import Flint
+from flint.core.memory import Memory
+from flint.core.state import State
 
 
 class Clock:
@@ -92,7 +92,7 @@ class TalkStateTests(unittest.TestCase):
 
     def test_turn_helpers_count_and_retrieve_across_projects(self):
         self.state.log_turn("User", "first", "project-a")
-        self.state.log_turn("Alfred", "reply", "project-a")
+        self.state.log_turn("Flint", "reply", "project-a")
         self.state.log_turn("User", "second", "project-b")
         self.assertEqual(self.state.count_turns("User"), 2)
         self.assertEqual(
@@ -144,7 +144,7 @@ class MemoryTalkTests(unittest.TestCase):
 
     def test_correction_and_inside_joke_commands_are_exact_and_model_free(self):
         self.assertEqual(
-            self.memory.command('Alfred, don\'t say "Great question"!'),
+            self.memory.command('Flint, don\'t say "Great question"!'),
             "Fair. I'll stop saying that.",
         )
         self.assertEqual(
@@ -212,10 +212,10 @@ class MemoryTalkTests(unittest.TestCase):
         self.assertIsNone(self.memory.command("don't"))
 
 
-class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
+class FlintTalkTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",
@@ -233,9 +233,9 @@ class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_style_correction_uses_last_reply_without_calling_a_model(self):
         self.core.state.log_turn(
-            "Alfred", "I am ready to assist.", self.project_id)
+            "Flint", "I am ready to assist.", self.project_id)
         with patch(
-            "alfred.core.alfred.llm.complete",
+            "flint.core.flint.llm.complete",
             side_effect=AssertionError("style commands must not call a model"),
         ):
             reply = await self.core.converse(
@@ -262,11 +262,11 @@ class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
                 return_value={},
             ),
             patch(
-                "alfred.core.alfred.planner.plan",
+                "flint.core.flint.planner.plan",
                 new_callable=AsyncMock, return_value=[],
             ) as plan,
             patch(
-                "alfred.core.alfred.llm.complete", new_callable=AsyncMock,
+                "flint.core.flint.llm.complete", new_callable=AsyncMock,
                 return_value="I hear you.",
             ) as complete,
             patch.object(self.core, "_learn_in_background"),
@@ -298,7 +298,7 @@ class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         with patch(
-            "alfred.core.alfred.llm.complete_json",
+            "flint.core.flint.llm.complete_json",
             new_callable=AsyncMock, return_value=results,
         ) as complete_json:
             await self.core._learn_from(
@@ -319,7 +319,7 @@ class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
                 f"message {index}", "reply", [], f"project-{index % 2}")
         self.assertEqual(self.core.state.count_turns("User"), 19)
         with patch(
-            "alfred.core.alfred.llm.complete_json",
+            "flint.core.flint.llm.complete_json",
             new_callable=AsyncMock,
             return_value={
                 "length": "short messages",
@@ -345,7 +345,7 @@ class AlfredTalkTests(unittest.IsolatedAsyncioTestCase):
 class TalkMemoryAPITests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.core = Alfred(LocalBus(), {
+        self.core = Flint(LocalBus(), {
             "core": {
                 "state_db": str(Path(self.temp_dir.name) / "state.db"),
                 "ollama_url": "http://127.0.0.1:9",

@@ -5,18 +5,18 @@
     python run_node.py --bus nats://192.168.1.50:4222   # or say where it is
 
 That is the entire setup. The machine probes itself, announces what it is,
-and waits. Alfred will mention it to you on your next turn; you tell him what
+and waits. Flint will mention it to you on your next turn; you tell him what
 it is; he names it and gives it a workload it can actually handle.
 
 A machine already enrolled skips all of that and goes straight back to work —
-the assignment is stored on Alfred's side and keyed to a stable node id, so
+the assignment is stored on Flint's side and keyed to a stable node id, so
 reboots, IP changes and month-long absences do not require re-enrolling.
 
 If you would rather be explicit, --capabilities bypasses enrollment entirely:
 
     python run_node.py --name garage-pi --capabilities hw.mqtt,hw.sensor
 
-Add --hands on a machine the owner wants Alfred to be able to drive:
+Add --hands on a machine the owner wants Flint to be able to drive:
 
     python run_node.py --hands
 """
@@ -25,11 +25,11 @@ import argparse
 import asyncio
 import logging
 
-from alfred.bus import AUTO, build_bus, resolve_url
-from alfred.bus.auth import save_token
-from alfred.config import load
-from alfred.probe import probe
-from alfred.worker.runtime import WorkerRuntime
+from flint.bus import AUTO, build_bus, resolve_url
+from flint.bus.auth import save_token
+from flint.config import load
+from flint.probe import probe
+from flint.worker.runtime import WorkerRuntime
 
 
 async def main() -> None:
@@ -38,15 +38,15 @@ async def main() -> None:
                     help="nats://HOST:4222, or 'auto' to listen for the core's LAN "
                          "beacon (the default when no config names one)")
     ap.add_argument("--token", default=None,
-                    help="machine-network password from Alfred's page")
+                    help="machine-network password from Flint's page")
     ap.add_argument("--config", default=None, help="optional; the flags override it")
     ap.add_argument("--name", default=None, help="skip enrollment, use this id")
     ap.add_argument("--capabilities", default="", help="skip enrollment, comma separated")
     ap.add_argument("--hands", action="store_true",
-                    help="allow this machine to offer Alfred's screen and hands")
+                    help="allow this machine to offer Flint's screen and hands")
     ap.add_argument("--artifacts", default=None,
-                    help="where finished files go; a shared mount such as /mnt/alfred "
-                         "if you have one, otherwise ~/.alfred/artifacts on this machine")
+                    help="where finished files go; a shared mount such as /mnt/flint "
+                         "if you have one, otherwise ~/.flint/artifacts on this machine")
     ap.add_argument("--model-host", default=None,
                     help="e.g. http://alfreddesktop.local:11434 if this box runs no model")
     ap.add_argument("--probe-only", action="store_true", help="print the profile and exit")
@@ -84,7 +84,7 @@ async def main() -> None:
         print(f"  id        : {profile.node_id}")
         print(f"  binaries  : {', '.join(profile.binaries) or 'none'}")
         print(f"  packages  : {', '.join(profile.python_pkgs) or 'none'}")
-        from alfred.capabilities import eligible_for
+        from flint.capabilities import eligible_for
         print(f"  could run : {', '.join(eligible_for(profile)) or 'nothing yet'}")
         return
 
@@ -96,4 +96,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    import flint
+    flint.carry_over()     # his saved data and settings from before the rename
     asyncio.run(main())

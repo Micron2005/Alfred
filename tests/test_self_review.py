@@ -10,10 +10,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alfred.contracts import Task
-from alfred.core import self_review as sr
-from alfred.core.self_review import SelfReview, clean_proposal, lesson_problem
-from alfred.core.state import State
+from flint.contracts import Task
+from flint.core import self_review as sr
+from flint.core.self_review import SelfReview, clean_proposal, lesson_problem
+from flint.core.state import State
 
 DAY = 86400
 
@@ -85,11 +85,11 @@ class ReviewTests(Base):
         self.state.learn("name", "Alex", source="guess", confidence="inferred")
         self.day(
             ("User", "play the kokoro voice", 0, "voice"),
-            ("Alfred", "Playing the cockerel video.", 4),
+            ("Flint", "Playing the cockerel video.", 4),
             ("User", "no, I said Kokoro, the voice", 30, "voice"),
-            ("Alfred", "Ah, Kokoro. Switched.", 5),
+            ("Flint", "Ah, Kokoro. Switched.", 5),
             ("User", "tell me about evenings", 60),
-            ("Alfred", "Evenings are lovely, sir, the light goes amber and " + sr.INTERRUPTED_MARK, 35),
+            ("Flint", "Evenings are lovely, sir, the light goes amber and " + sr.INTERRUPTED_MARK, 35),
         )
         think = thinker({"summary": "I misheard a word and ran long.", "proposals": [
             {"kind": "hearing_word", "word": "Kokoro", "why": "I heard cockerel"},
@@ -121,7 +121,7 @@ class ReviewTests(Base):
         self.assertIn("slowest 35s", note)
 
     def test_a_quiet_day_needs_no_model(self):
-        self.day(("User", "hi", 0), ("Alfred", "Good evening.", 2))
+        self.day(("User", "hi", 0), ("Flint", "Good evening.", 2))
         think = thinker({"proposals": [{"kind": "lesson", "text": "Be brief."}]})
         review = SelfReview(self.state, {}, clock=lambda: self.now, think=think)
         self.assertEqual(asyncio.run(review.review())["skipped"], "a quiet day")
@@ -138,18 +138,18 @@ class ReviewTests(Base):
 
     def test_he_doesnt_ask_again_what_you_declined(self):
         self.day(*[("User", f"message {i}", 60) for i in range(4)],
-                 ("Alfred", "Long answer " + sr.INTERRUPTED_MARK, 5))
+                 ("Flint", "Long answer " + sr.INTERRUPTED_MARK, 5))
         answer = {"proposals": [{"kind": "lesson", "text": "Be brief.", "why": ""}]}
         first = asyncio.run(self.review(answer).review())["proposals"]
         self.state.decline_action(first[0])
         self.now += DAY
         self.day(*[("User", f"again {i}", 60) for i in range(4)],
-                 ("Alfred", "Another long one " + sr.INTERRUPTED_MARK, 5), start=self.now - 3600)
+                 ("Flint", "Another long one " + sr.INTERRUPTED_MARK, 5), start=self.now - 3600)
         self.assertEqual(asyncio.run(self.review(answer).review())["proposals"], [])
 
     def test_a_model_failure_is_a_missed_review_not_a_crash(self):
         self.day(*[("User", f"message {i}", 60) for i in range(4)],
-                 ("Alfred", "Long answer " + sr.INTERRUPTED_MARK, 5))
+                 ("Flint", "Long answer " + sr.INTERRUPTED_MARK, 5))
 
         async def broken(prompt):
             raise RuntimeError("model unloaded")
@@ -175,8 +175,8 @@ class WhenTests(Base):
 class ApprovalTests(Base):
     def setUp(self):
         super().setUp()
-        from alfred.core.alfred import Alfred
-        self.core = Alfred.__new__(Alfred)
+        from flint.core.flint import Flint
+        self.core = Flint.__new__(Flint)
         self.core.state = self.state
         self.core.self_review = SelfReview(self.state, {}, on_words=self.heard.append)
         self.before = {key: self.state.setting(key) for key in ("approved_folders",)}
@@ -228,7 +228,7 @@ class ApprovalTests(Base):
 
     def test_the_planner_cant_send_one(self):
         """Proposals come only from the review: the planner refuses the capability."""
-        from alfred.core import planner
+        from flint.core import planner
         caps = ["files.local", "files.change", "code.test", "ui.act"]
         tasks, rejected = planner._build(
             [{"capability": sr.CAPABILITY, "prompt": "add a lesson",
@@ -240,15 +240,15 @@ class ApprovalTests(Base):
 class CommandTests(Base):
     def setUp(self):
         super().setUp()
-        from alfred.core.alfred import Alfred
-        self.core = Alfred.__new__(Alfred)
+        from flint.core.flint import Flint
+        self.core = Flint.__new__(Flint)
         self.core.state = self.state
         self.core.self_review = SelfReview(self.state, {})
         self.started = []
         self.core._review_in_background = lambda: self.started.append(True)
 
     def test_review_your_day_starts_one(self):
-        reply = self.core._review_command("Alfred, review your day")
+        reply = self.core._review_command("Flint, review your day")
         self.assertIn("your OK", reply)
         self.assertEqual(self.started, [True])
 
@@ -274,7 +274,7 @@ class HisOwnFilesTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_files(self, action, path, folder, **extra):
-        from alfred.worker.handlers.files import files_local
+        from flint.worker.handlers.files import files_local
         task = Task(capability="files.local", prompt="x",
                     inputs={"action": action, "path": str(path), "content": "hi\n",
                             "_folders": [str(folder)], **extra})
@@ -282,16 +282,16 @@ class HisOwnFilesTests(unittest.TestCase):
 
     def test_his_settings_folder_is_off_limits(self):
         with patch("pathlib.Path.home", return_value=self.home):
-            result = self.run_files("create", self.home / ".alfred" / "note.txt", self.home)
+            result = self.run_files("create", self.home / ".flint" / "note.txt", self.home)
             self.assertNotEqual(result.status, "ok")
-            self.assertIn("Alfred himself", result.error or result.summary)
-            self.assertFalse((self.home / ".alfred" / "note.txt").exists())
+            self.assertIn("Flint himself", result.error or result.summary)
+            self.assertFalse((self.home / ".flint" / "note.txt").exists())
             fine = self.run_files("create", self.home / "Documents" / "note.txt", self.home)
             self.assertEqual(fine.status, "ok", fine.error)
 
     def test_his_code_is_off_limits(self):
-        from alfred.worker.handlers.files import CODE_ROOT
-        target = CODE_ROOT / "alfred" / "core" / "alfred.py"
+        from flint.worker.handlers.files import CODE_ROOT
+        target = CODE_ROOT / "flint" / "core" / "flint.py"
         before = target.read_bytes()
         result = self.run_files("append", target, CODE_ROOT)
         self.assertNotEqual(result.status, "ok")
@@ -315,7 +315,7 @@ class CodeTestGateTests(unittest.TestCase):
         return Task(capability="code.test", prompt="run the tests", inputs=inputs)
 
     def test_which_runs_need_the_owner(self):
-        from alfred.core.alfred import needs_owner
+        from flint.core.flint import needs_owner
         plain = (self.task(), self.task(command="python  -m pytest -q"),
                  self.task(workdir=str(self.artifacts / "task_1")))
         for task in plain:
@@ -328,10 +328,10 @@ class CodeTestGateTests(unittest.TestCase):
             self.assertTrue(needs_owner(task, self.cfg), task.inputs)
 
     def test_the_core_parks_a_custom_command(self):
-        from alfred.core.alfred import Alfred
+        from flint.core.flint import Flint
         state = State(str(Path(self.tmp.name) / "state.db"))
         try:
-            core = Alfred.__new__(Alfred)
+            core = Flint.__new__(Flint)
             core.state, core.cfg, core.local_worker_id = state, self.cfg, "zenbook"
 
             async def never(task):
@@ -345,7 +345,7 @@ class CodeTestGateTests(unittest.TestCase):
             state.db.close()
 
     def test_the_worker_refuses_one_that_skipped_approval(self):
-        from alfred.worker.handlers.code import code_test
+        from flint.worker.handlers.code import code_test
         marker = Path(self.tmp.name) / "ran.txt"
         command = f'python -c "open(r\'{marker}\', \'w\').write(\'x\')"'
         result = asyncio.run(code_test(
