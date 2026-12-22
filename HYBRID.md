@@ -118,6 +118,16 @@ your 10 minutes. Rehearsal numbers are never used in `ibm` mode.
 7. **When you finish, terminate the pod on Runpod.** Closing Alfred does not
    stop the bill.
 
+## Extremely hard questions, timed
+
+    python check_hard.py
+    python check_hard.py --config configs/hybrid.toml --compare configs/desktop.toml
+
+Five questions with one right answer each. The first line asks him on this PC
+as he is today, any time. The second, on the day, asks the rented GPU and this
+PC at once. Each is timed and marked. `--quantum --config configs/hybrid.toml`
+times one hard quantum search instead.
+
 ## How well, and how fast, does he write code?
 
     python check_coding.py --compare configs/desktop.toml
