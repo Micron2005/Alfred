@@ -444,6 +444,8 @@
                     background: rgba(201,162,74,.06); animation: rise .4s var(--ease) both; }
   #asks .approval .lab { width: 100%; margin: 0; color: var(--amber); font-weight: 400; letter-spacing: var(--track); }
   #asks .approval p { flex: 1 1 240px; margin: 0; }
+  .preview { width: 100%; max-height: 180px; overflow: auto; margin: 0 0 8px; padding: 8px 10px; border-radius: 10px;
+             background: rgba(0,0,0,.28); color: var(--dim); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
   #needs { display: none; align-self: flex-end; margin: 0; background: none; border: 0; border-radius: 8px; padding: 0 8px;
            color: var(--amber); font-size: 12.5px; }
   #needs.on { display: inline-block; }
@@ -1765,6 +1767,7 @@
     const waited = a.created_at ? Date.now() / 1000 - a.created_at : 0;
     if (inline && waited > 12 * 3600) div.classList.add("stale");
     div.innerHTML = `${inline ? `<div class="lab">Needs your OK<span class="age">${a.created_at ? "· asked " + ago(a.created_at) : ""}</span></div>` : ""}<p>${esc(a.description)} <span class="tag">#${a.id}</span></p>
+      ${a.preview ? `<pre class="preview" tabindex="0" aria-label="What he will write">${esc(a.preview)}</pre>` : ""}
       <div class="row"><button class="btn primary" data-ok="${a.id}">Approve</button><button class="btn danger" data-no="${a.id}">Decline</button></div>`;
     div.querySelectorAll("[data-ok],[data-no]").forEach((b) => {
       b.onclick = async () => {

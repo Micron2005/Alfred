@@ -29,7 +29,7 @@ from pathlib import Path
 
 from alfred import llm
 from alfred.contracts import Task, TaskResult
-from alfred.worker.handlers import fail, handler, ok
+from alfred.worker.handlers import fail, handler, ok, plain_filename
 
 DEFAULT_BRIEFS_DIR = Path(__file__).resolve().parents[3] / "configs" / "briefs"
 FETCH_TIMEOUT = 20
@@ -147,7 +147,7 @@ async def marketing_draft(task: Task, cfg: dict) -> TaskResult:
 
     directory = Path(cfg["core"]["artifact_dir"]).expanduser() / task.id
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / task.inputs.get("filename", f"{kind}.md")
+    path = directory / plain_filename(task.inputs.get("filename"), plain_filename(f"{kind}.md", "draft.md"))
     path.write_text(text)
 
     # The owner wants to read the copy, not a description of it. Summaries

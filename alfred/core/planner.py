@@ -287,10 +287,12 @@ def _build(
         if (entry.get("needs_idempotency")
                 or capability in ("os.apply", "ui.act", "files.change")
                 or capability.startswith(("hw.", "cad."))):
-            key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
-            if capability == "files.change":
-                key = f"{key}:{uuid.uuid4().hex}"
-            task.idempotency_key = key
+            # The key protects one request from running twice (a retry, a
+            # redelivery). Asking again later is a new request, so the wording
+            # alone must never match: that skipped the action and reported it done.
+            task.idempotency_key = (
+                f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+                f":{uuid.uuid4().hex}")
         if capability == "ui.act":
             # A click that failed is not re-clicked on Alfred's initiative.
             task.max_retries = 0

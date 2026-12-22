@@ -23,6 +23,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from alfred.core.preview import preview
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT,
@@ -448,6 +450,15 @@ class State:
             "UPDATE tasks SET status=?, summary=?, error=?, finished_at=? WHERE id=?",
             (status, summary, error, time.time(), task_id),
         )
+
+    def latest_code_uri(self, project_id: str | None) -> str | None:
+        """The file his newest successful code.write in this project made."""
+        row = self.db.execute(
+            "SELECT a.uri FROM artifacts a JOIN tasks t ON t.id = a.task_id "
+            "WHERE t.capability='code.write' AND t.status='ok' "
+            "AND t.project_id IS ? AND a.uri LIKE 'file:%' "
+            "ORDER BY a.id DESC LIMIT 1", (project_id,)).fetchone()
+        return row["uri"] if row else None
 
     def recent_tasks(self, project_id: str | None = None,
                      limit: int = 20) -> list[dict]:
@@ -878,9 +889,14 @@ class State:
         return int(cur.lastrowid)
 
     def pending_actions(self) -> list[dict]:
-        return [dict(r) for r in self.db.execute(
-            "SELECT id,project_id,description,status,created_at FROM pending_actions "
-            "WHERE status='pending' ORDER BY created_at")]
+        rows = self.db.execute(
+            "SELECT id,project_id,description,status,created_at,task_json "
+            "FROM pending_actions WHERE status='pending' ORDER BY created_at").fetchall()
+        return [
+            {**{k: r[k] for k in r.keys() if k != "task_json"},
+             "preview": preview(r["task_json"])}
+            for r in rows
+        ]
 
     def take_action(self, action_id: int) -> dict | None:
         """Atomically claim a pending action for execution. Returns the row
