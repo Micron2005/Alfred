@@ -214,6 +214,27 @@ def describe_gated(task: Task) -> str:
     return describe_action(action, args)
 
 
+_SPOKEN_PROJECT_RE = re.compile(
+    r"(?:please\s+)?(?:(?:can|could|will|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:start|create|make|begin|set\s+up)\s+(?:me\s+)?(?:a\s+|the\s+|my\s+)?"
+    r"(?:new\s+)?project\s+(?:called|named)\s+(.+)", re.IGNORECASE)
+_AND_MORE_WORK_RE = re.compile(
+    r"[.;!?]\s|,?\s+(?:and|then)\s+(?:then\s+)?(?:please\s+)?"
+    r"(?:add|ask|build|create|design|draft|find|make|open|plan|put|read|research|"
+    r"run|save|search|set|show|start|tell|test|write)\b", re.IGNORECASE)
+
+
+def _spoken_project_name(plain: str) -> str | None:
+    """The name in "start a project called Drone". None when the message asks
+    for more than that; the planner takes those."""
+    match = _SPOKEN_PROJECT_RE.fullmatch(plain)
+    if not match or _AND_MORE_WORK_RE.search(match.group(1)):
+        return None
+    name = re.sub(r"(?:\s+for\s+me)?(?:,?\s+please)?$", "", match.group(1).strip(),
+                  flags=re.IGNORECASE)
+    return name.strip(" \"'“”‘’") or None
+
+
 def _research_query(message: str) -> str:
     query = _RESEARCH_REQUEST_PREFIX.sub("", message, count=1)
     query = _RESEARCH_LINKS_SUFFIX.sub("", query)
@@ -389,6 +410,17 @@ class Alfred:
             task.inputs["_folders"] = self._approved_folders()
         if task.capability in {"ui.act", "ui.windows"} and not task.target:
             task.target = self.local_worker_id
+        if (task.capability == "code.test"
+                and not task.inputs.get("workdir")
+                and not task.artifacts and not task.depends_on
+                and task.target in (None, self.local_worker_id)):
+            # "Run it": the code came from an earlier message, so no upstream
+            # step says where it is. Name the folder now, so the card does too.
+            uri = self.state.latest_code_uri(task.project_id)
+            folder = Path(url2pathname(urlparse(uri).path)).parent if uri else None
+            if folder is not None and folder.is_dir():
+                task.inputs["workdir"] = str(folder)
+                task.target = self.local_worker_id
         # OS changes and touches on a machine never run on Alfred's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. A machine-scoped hands grant is
@@ -1941,11 +1973,14 @@ class Alfred:
             return f"Recorded as done: {body}", current_pid
 
         new_project = re.fullmatch(r"new project\s+(.+)", plain, re.IGNORECASE)
-        if new_project:
-            specification = new_project.group(1).strip()
+        spoken_name = None if new_project else _spoken_project_name(plain)
+        if new_project or spoken_name:
+            specification = spoken_name or new_project.group(1).strip()
             root = None
-            root_matches = list(re.finditer(r"\s+in\s+(.+)$", specification,
-                                            re.IGNORECASE))
+            # Said naturally, "in" is part of the name unless a path follows.
+            root_matches = list(re.finditer(
+                r"\s+in\s+((?:~|/|[a-z]:[\\/]).*)$" if spoken_name else r"\s+in\s+(.+)$",
+                specification, re.IGNORECASE))
             if root_matches:
                 root_match = root_matches[-1]
                 root = root_match.group(1).strip()

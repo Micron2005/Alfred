@@ -65,13 +65,17 @@ def _deny_reason(action: str, args: dict) -> str | None:
             return f"removing {args.get('package')} could brick the machine"
     if action == "file_write":
         target = Path(str(args.get("path", ""))).expanduser()
-        home = Path.home()
         try:
-            rel = target.resolve().relative_to(home)
-        except ValueError:
+            rel = target.resolve().relative_to(Path.home().resolve()).as_posix()
+        except (OSError, RuntimeError, ValueError):
             return "file writes are limited to the home directory"
-        if any(str(rel).startswith(p) for p in PROTECTED_PATHS):
+        if any(rel.startswith(p) for p in PROTECTED_PATHS):
             return f"~/{rel} is protected"
+        # Imported here: files.py takes PROTECTED_PATHS from this module.
+        from alfred.worker.handlers.files import is_his_own
+        if is_his_own(target):
+            return (f"~/{rel} is part of Alfred himself; he doesn't change his "
+                    "own code or settings")
     return None
 
 
