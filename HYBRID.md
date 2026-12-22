@@ -45,7 +45,7 @@ only plans: he spends nothing, signs up for nothing and starts nothing.
 
 | | What | Cost |
 |---|---|---|
-| GPU | A 48 GB card: **RTX A6000** or **A40**. There is no 42 GB card on the lists I checked; 48 GB is the size that fits this model. | Runpod listed $0.69 and $0.59 an hour in December 2026: about $17 or $14 for 24 hours, plus a little for disk |
+| GPU | A 48 GB card: **RTX A6000** or **A40**; if neither is free, **RTX 6000 Ada**. There is no 42 GB card on the lists I checked; 48 GB is the size that fits this model. | Runpod listed $0.69, $0.59 and $1.09 an hour on 22 December 2026: about $17, $14 or $26 for 24 hours, plus a little for disk. $30 of credit covers any of them |
 | Quantum | **IBM Quantum Open Plan** | Free: up to 10 minutes of quantum time in any 28 days |
 
 Both keep their own clock. The GPU bills from the moment it starts until you
@@ -100,7 +100,9 @@ your 10 minutes. Rehearsal numbers are never used in `ibm` mode.
 
 ## The day
 
-1. On Runpod, deploy an RTX A6000 or A40 with the **Runpod PyTorch** template
+1. On Runpod, deploy an RTX A6000 or A40 (all three cards were low in stock on
+   22 December 2026; the RTX 6000 Ada is the backup, with the same 48 GB and the
+   same steps) with the **Runpod PyTorch** template
    and a **volume disk of 70 GB** (100 GB if you will try a second model for code). The clock starts now.
 2. When it is running, open **Connect** and find **SSH over exposed TCP**. It
    gives an IP address and a port.
