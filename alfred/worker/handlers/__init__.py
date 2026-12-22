@@ -43,6 +43,7 @@ HANDLER_MODULES = [
     "alfred.worker.handlers.speech",
     "alfred.worker.handlers.security",
     "alfred.worker.handlers.codesetup",
+    "alfred.worker.handlers.quantum",
 ]
 
 

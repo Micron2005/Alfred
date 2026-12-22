@@ -63,6 +63,8 @@ def _ollama(prompt, system, model, cfg, timeout, json_mode, images=None):
         options["num_ctx"] = cfg["num_ctx"]
     if cfg.get("num_predict"):
         options["num_predict"] = cfg["num_predict"]
+    if cfg.get("seed") is not None:
+        options["seed"] = cfg["seed"]
     payload = {
         "model": model, "prompt": prompt, "system": system, "stream": False,
         "options": options,

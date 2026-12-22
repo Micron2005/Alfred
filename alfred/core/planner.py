@@ -369,6 +369,11 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
         return True, (f"checked: {counts.get('problem', 0)} problem(s), {counts.get('warn', 0)} "
                       f"warning(s), {counts.get('unchecked', 0)} not checked")
 
+    if task.capability == "quantum.run":
+        if result.data.get("state") != "done":
+            return True, "NOT DONE: the job is still in the quantum computer's queue"
+        return True, "read from the job's own measurements"
+
     if task.capability.startswith("calc."):
         if not result.summary.strip():
             return False, "calculation produced no output"
