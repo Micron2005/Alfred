@@ -182,7 +182,9 @@ async def plan(
     has no httpx, so it would refuse to ever plan a research task and the
     MacBook would sit idle forever without a single error to explain why.
     """
-    caps = sorted(set(available if available is not None else registered_capabilities()))
+    # Only the owner's own words start a quantum job (quantum.request), never a plan.
+    caps = sorted(set(available if available is not None else registered_capabilities())
+                  - {"quantum.run"})
     if not caps:
         log.error("no capabilities available anywhere; is any worker running?")
         return []

@@ -59,6 +59,7 @@ DEFAULTS = {
 }
 
 _lock = threading.Lock()
+_budget = threading.Lock()
 
 
 class QuantumError(RuntimeError):
@@ -306,14 +307,35 @@ def _wait(s: dict, record: dict, job, wait_s: float) -> dict:
 def _drop(s: dict, record: dict, job) -> dict:
     """Take a job nobody is waiting for any more out of the queue, so it
     doesn't spend quantum time on an answer that comes too late."""
+    queued = _state(job) in ("QUEUED", "INITIALIZING", "VALIDATING")
     try:
         job.cancel()
     except Exception:
         return record  # it may just have started; `collect` will read it
-    record.update(state="failed", error="still in the queue, so I took it out",
-                  qpu_s=_usage(s, job) or 0.0)
+    # One that had started may have used time IBM hasn't reported yet: left as
+    # unknown, it counts in full until `collect` learns better.
+    record.update(state="failed", error="no answer in time, so I cancelled the job",
+                  qpu_s=_usage(s, job) or (0.0 if queued else None))
     _save_job(s, record)
     return record
+
+
+def _hold(s: dict, at: float) -> Path:
+    """Set a job's time aside before sending it, so two sent at once (chat and
+    the command line, say) can't both take the last of the budget."""
+    name = f"hold-{os.getpid()}-{time.time_ns()}"
+    held = s["dir"] / "jobs" / f"{name}.json"
+    with _budget:
+        # Written before the sum is checked: whoever comes second sees it.
+        _save_job(s, {"job_id": name, "action": "hold", "mode": s["mode"], "at": at,
+                      "state": "sending", "qpu_s": None})
+        used = used_s(s) - s["max_job_s"]
+        if s["mode"] == "ibm" and used + s["max_job_s"] > s["budget_s"]:
+            held.unlink(missing_ok=True)
+            raise QuantumError(
+                f"about {used:.0f} of the {s['budget_s']} quantum seconds I'm allowed are "
+                "used, so I didn't send another job (budget_s in the config)")
+    return held
 
 
 def choose(cfg: dict, problem: dict) -> dict:
@@ -331,16 +353,15 @@ def run(cfg: dict, action: str, options: list[str] | None = None,
         raise QuantumError("my quantum half isn't switched on ([quantum] enabled in the config)")
     if action == "pick" and not 2 <= len(options or []) <= 64:
         raise QuantumError("give me between two and 64 things to pick from")
-    if s["mode"] == "ibm" and used_s(s) + s["max_job_s"] > s["budget_s"]:
-        raise QuantumError(
-            f"about {used_s(s):.0f} of the {s['budget_s']} quantum seconds I'm allowed are "
-            "used, so I didn't send another job (budget_s in the config)")
     at = time.time()
+    held = _hold(s, at)
     try:
         job, machine = _submit(s, action, problem)
     except QuantumError:
+        held.unlink(missing_ok=True)
         raise
     except Exception as exc:
+        held.unlink(missing_ok=True)
         raise QuantumError(f"the quantum computer didn't take the job: {exc}") from exc
     record = {"job_id": job.job_id(), "action": action, "options": options or [],
               "mode": s["mode"], "machine": machine, "at": at, "state": "waiting",
@@ -348,6 +369,7 @@ def run(cfg: dict, action: str, options: list[str] | None = None,
     if problem:
         record["problem"] = problem
     _save_job(s, record)  # before waiting: a crash must not lose a paid job
+    held.unlink(missing_ok=True)
     try:
         if action != "choose":
             return _wait(s, record, job, s["wait_s"])
@@ -365,7 +387,8 @@ def collect(cfg: dict) -> list[dict]:
     s = settings(cfg)
     if s["mode"] != "ibm":
         return []
-    open_jobs = [r for r in jobs(s) if r["state"] == "waiting" or r.get("qpu_s") is None]
+    open_jobs = [r for r in jobs(s) if r["state"] == "waiting"
+                 or (r["state"] != "sending" and r.get("qpu_s") is None)]
     if not open_jobs:
         return []
     service, finished = _service(), []

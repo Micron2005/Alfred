@@ -112,6 +112,8 @@ your 10 minutes. Rehearsal numbers are never used in `ibm` mode.
    It should end with `100% GPU`.
 4. `start-hybrid.bat <ip> <port>` opens the tunnel, checks everything, and
    opens Alfred.
+   This Alfred opens at port 8730. If your everyday one is running, stop him
+   first with `python alfred_launch.py --stop`, so only one answers you.
 5. For the before-and-after numbers:
    `python check_hybrid.py --compare configs/desktop.toml`
 6. The coding test, below.
@@ -137,6 +139,9 @@ the same time, the way he always writes code, then runs hidden tests he never
 sees. It prints whether each one works, how long it took, and tokens a second.
 Start with `--tasks expr` to see how long one takes. There are no results yet:
 they need the real models.
+
+The code comes from the rented machine and runs on your PC, as his code always
+does, in its own folder but with your permissions.
 
 **A model made for code?** The guides I read put
 `qwen3.8:27b-q8_0` (30 GB) on a 48 GB card for coding; the makers report 61.7%

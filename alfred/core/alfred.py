@@ -1513,7 +1513,7 @@ class Alfred:
                 project_id, message=message, for_planner=True)
             tasks = await planner.plan(
                 message, planner_briefing, self.cfg, project_id,
-                available=sorted((set(available) | set(offline)) - {"quantum.run"}),
+                available=sorted(set(available) | set(offline)),
                 recent_conversation=recent,
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
@@ -1874,7 +1874,7 @@ class Alfred:
         except (ValueError, RuntimeError) as exc:
             log.warning("couldn't lay out the options: %s", exc)
             return None
-        return quantum_choice.problem(raw, said)
+        return quantum_choice.problem(raw, f"{recent}\n{said}")
 
     async def _choose(self, message: str, choice: dict, briefing: str,
                       recent: str, via: str) -> str:

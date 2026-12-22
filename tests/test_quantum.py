@@ -177,6 +177,30 @@ class Jobs(QuantumCase):
             quantum.run(self.cfg, "pick", ["a", "b"])
         self.assertEqual(submit.call_count, 1)
 
+    def test_time_is_set_aside_before_sending(self):
+        self.cfg["quantum"].update(budget_s=40, max_job_s=30)
+        tried = []
+
+        def submit(*_):  # a second job, asked for while the first is being sent
+            tried.append(1)
+            with self.assertRaisesRegex(quantum.QuantumError, "didn't send another job"):
+                quantum.run(self.cfg, "proof")
+            raise OSError("no network")
+        with patch.object(quantum, "_submit", submit), self.assertRaises(quantum.QuantumError):
+            quantum.run(self.cfg, "pick", ["a", "b"])
+        self.assertEqual(len(tried), 1)
+        self.assertEqual(quantum.used_s(quantum.settings(self.cfg)), 0, "handed back")
+
+    def test_a_cancelled_job_counts_unless_it_never_started(self):
+        s = quantum.settings(self.cfg)
+        for state, used in (("QUEUED", 0.0), ("RUNNING", None)):
+            job = Job([], states=[state], usage=0)
+            job.cancel = lambda: None
+            record = {"job_id": state, "action": "choose", "mode": "ibm", "at": time.time(),
+                      "state": "waiting", "qpu_s": None}
+            self.assertEqual(quantum._drop(s, record, job)["qpu_s"], used)
+        self.assertEqual(quantum.used_s(s), s["max_job_s"])
+
     def test_old_use_stops_counting(self):
         self.submit(Job([shots(1, 0)], usage=400))
         quantum.run(self.cfg, "pick", ["a", "b"])
@@ -197,6 +221,18 @@ class Jobs(QuantumCase):
         task = Task(capability="quantum.run", prompt="", inputs={"action": "proof"})
         _, note = planner.verify(task, await quantum_run(task, self.cfg))
         self.assertIn("NOT DONE", note)
+
+
+    async def test_a_plan_can_never_send_a_job(self):
+        seen = []
+
+        async def complete_json(prompt, *_a, **_kw):
+            seen.append(prompt)
+            return {"tasks": []}
+        with patch.object(llm, "complete_json", complete_json):
+            await planner.plan("run a Bell test", "", self.cfg, None,
+                               available=["quantum.run", "docs.write"])
+        self.assertNotIn("quantum.run", seen[0])
 
 
 class Speaking(QuantumCase):
@@ -289,6 +325,16 @@ class Choices(unittest.TestCase):
                          ["Flip furniture", "Build a small app", "Buy lottery tickets"])
         # A limit he never gave is dropped, so nothing is ruled out by it.
         self.assertIsNone(quantum_choice.problem(framed(), "I have some money")["limit"])
+        self.assertTrue(quantum_choice.asks("Which is best?"))
+        for said in ("under two hundred and fifty dollars", "for free please"):
+            self.assertEqual(quantum_choice.problem(framed(), said)["limit"], 250, said)
+        nothing = framed(how_many=2, limit={"amount": 0, "unit": "$"})
+        self.assertIsNone(quantum_choice.problem(nothing, "I can't spend, I'm broke"))
+        nothing["options"] += [{"name": n, "cost": 0, "payoff": 5, "chance": c}
+                               for n, c in (("Walk", 50), ("Read", 60))]
+        p = quantum_choice.problem(nothing, "I can't spend, I'm broke")
+        self.assertEqual((p["limit"], len(p["options"])), (0, 2))
+        self.assertTrue(quantum_choice.ising(p))
         for bad in ({"choice": False}, None, [], framed(options=[]), framed(options="x"),
                     framed(options=[{"name": "only one", "payoff": 5, "chance": 5}])):
             self.assertIsNone(quantum_choice.problem(bad, "$250"))
