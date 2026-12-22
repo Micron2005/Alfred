@@ -53,6 +53,14 @@ _TOLD = re.compile(
     re.I | re.S)
 
 
+# Any sign that he gave an amount, in figures or words. Not "one": "which one" is no limit.
+_AMOUNT = re.compile(
+    r"\d|\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|"
+    r"eighty|ninety|hundred|thousand|million|grand|dozen|half|couple|few|free|broke|"
+    r"nothing|without\s+(?:spending|paying)|no\s+(?:money|budget|cash|cost))\b", re.I)
+
+
 def told(message: str) -> str | None:
     """The question, when he was told outright to use the quantum computer."""
     match = _TOLD.match(message.strip())
@@ -62,7 +70,7 @@ def told(message: str) -> str | None:
 def asks(message: str) -> bool:
     """Might this hold a choice? Only a first sieve: the model then says
     whether it really does."""
-    return len(message.split()) >= 4 and _QUESTION.search(message) is not None
+    return len(message.split()) >= 2 and _QUESTION.search(message) is not None
 
 
 FRAME = """Recent conversation (reference only):
@@ -107,14 +115,15 @@ def _number(value, low: float, high: float) -> float | None:
     return min(high, max(low, value)) if math.isfinite(value) else None
 
 
-def problem(raw, message: str) -> dict | None:
-    """The model's framing, checked. None when there's no usable choice."""
+def problem(raw, said: str) -> dict | None:
+    """The model's framing, checked. None when there's no usable choice.
+    `said` is what he said, with the recent conversation: a limit may be there."""
     if not isinstance(raw, dict) or raw.get("choice") is not True:
         return None
     limit = raw.get("limit") if isinstance(raw.get("limit"), dict) else {}
     amount = _number(limit.get("amount"), 0, 1e12)
     # A limit he never gave would quietly rule out good options.
-    if not amount or not re.search(r"\d", message):
+    if amount is not None and not _AMOUNT.search(said):
         amount = None
     options, seen = [], set()
     for item in raw.get("options") if isinstance(raw.get("options"), list) else []:
@@ -147,10 +156,10 @@ def problem(raw, message: str) -> dict | None:
 
     clashes = pairs("clashes")
     return {
-        "goal": " ".join(str(raw.get("goal") or message).split())[:300],
+        "goal": " ".join(str(raw.get("goal") or "the best option").split())[:300],
         "goal_chance": _number(raw.get("goal_chance"), 0, 100),
         "how_many": int(min(_number(raw.get("how_many"), 1, MAX_PICKS) or 1, len(options))),
-        "limit": amount, "unit": str(limit.get("unit") or "")[:12] if amount else "",
+        "limit": amount, "unit": str(limit.get("unit") or "")[:12] if amount is not None else "",
         "options": options, "clashes": clashes,
         "boosts": [p for p in pairs("boosts") if p not in clashes],
     }
@@ -230,7 +239,7 @@ def _several(p: dict) -> dict[tuple[int, ...], float]:
             pair[i, j] += strength * 2 * weights[i] * weights[j]
 
     square([1.0] * n, p["how_many"], COUNT_PENALTY)
-    if p["limit"] is not None:
+    if p["limit"]:  # at a limit of zero only free options are left, so nothing to weigh
         share = [o["cost"] / p["limit"] for o in options]
         square(share, 1.0, OVER)
         for i, c in enumerate(share):

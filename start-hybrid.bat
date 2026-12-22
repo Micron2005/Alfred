@@ -16,7 +16,7 @@ if not exist "%KEY%" (
     pause
     exit /b 1
 )
-start "Alfred GPU tunnel - leave open" cmd /c "%~dp0tunnel.bat" "%~1" "%~2" "%KEY%"
+start "Alfred GPU tunnel - leave open" cmd /c tunnel.bat "%~1" "%~2" "%KEY%"
 python check_hybrid.py --wait 60
 if errorlevel 1 (
     echo.
@@ -24,4 +24,5 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-call "%~dp0start.bat" hybrid
+rem His own page address, so an everyday Alfred already running is not in the way.
+call "%~dp0start.bat" hybrid 8730
