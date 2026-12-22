@@ -78,7 +78,10 @@ async def handle_command(alfred, line: str) -> str:
         rows = alfred.state.pending_actions()
         if not rows:
             return "  no changes awaiting approval"
-        return "\n".join(f"  #{r['id']}: {r['description']}" for r in rows)
+        return "\n".join(
+            f"  #{r['id']}: {r['description']}"
+            + "".join(f"\n      {line}" for line in r["preview"].splitlines())
+            for r in rows)
 
     if cmd == "/approve" and rest:
         return "  " + await alfred.approve_action(int(rest[0]))

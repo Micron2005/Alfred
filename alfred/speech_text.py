@@ -1,6 +1,31 @@
 import re
 
 
+# A path on its own line may hold spaces; inside a sentence only a Windows
+# path's folders may, since a drive letter shows where it starts.
+_PATH_LINE = re.compile(
+    r"^([ \t]*(?:[^/\\\n]*:[ \t]+)?)(?![^\n]*\S[ \t]+(?:~|[A-Za-z]:)?[\\/][^\n]*[\\/])"
+    r"(?:~|[A-Za-z]:)?[\\/][^\n]*[\\/]([^\\/\n]*\.\w{1,8})"
+    r"(\s+\(on [^)\n]+\))?[ \t]*$", re.MULTILINE)
+_PATH_INLINE = re.compile(
+    r"(?<![\w:/\\.~])(?:"
+    r"[A-Za-z]:[\\/](?:[^\\/\n:*?\"<>|]+[\\/])*"
+    r"|~[\\/](?:[^\s\\/:]+[\\/])*"
+    r"|/(?:[^\s\\/:]+/)+)"
+    r"([^\s\\/:*?\"<>|,;)\]]*\w)[\\/]?")
+
+
+def _name_only(match: re.Match) -> str:
+    return match.group(1).replace("_", " ")
+
+
+def speak_file_names(text: str) -> str:
+    """File names in place of whole paths, which nobody wants read aloud."""
+    text = _PATH_LINE.sub(
+        lambda m: m.group(1) + m.group(2).replace("_", " ") + (m.group(3) or ""), text)
+    return _PATH_INLINE.sub(_name_only, text)
+
+
 def speakable(text: str) -> str:
     """What Alfred says aloud is not identical to what he prints.
 
@@ -11,6 +36,7 @@ def speakable(text: str) -> str:
     n_blocks = len(re.findall(r"```", out)) // 2
     out = re.sub(r"```.*?```", " The code is on screen. ", out, flags=re.DOTALL)
     out = re.sub(r"`([^`]*)`", r"\1", out)
+    out = speak_file_names(out)
     out = re.sub(r"^#+\s*", "", out, flags=re.MULTILINE)
     out = re.sub(r"[*_]{1,3}([^*_]+)[*_]{1,3}", r"\1", out)
     out = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", out)
