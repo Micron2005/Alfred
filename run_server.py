@@ -370,6 +370,9 @@ class Bridge:
     def take_camera_evidence(self) -> dict | None:
         return self._presence_call(self.alfred.take_camera_evidence)
 
+    def take_hybrid_card(self) -> dict | None:
+        return self._presence_call(self.alfred.take_hybrid_card)
+
     def presence_status(self) -> dict:
         return self._presence_call(self.alfred.presence.status)
 
@@ -1452,6 +1455,9 @@ def make_handler(bridge: Bridge):
             body = {"reply": reply, "spoken": spoken}
             if evidence:
                 body["evidence"] = evidence
+            hybrid = bridge.take_hybrid_card()
+            if hybrid:
+                body["hybrid"] = hybrid
             return body
 
         def _chat_streamed(self, message, project_id, attachments, via) -> None:

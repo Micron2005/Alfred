@@ -36,6 +36,24 @@ WORKER_SYSTEM = (
 )
 
 
+# Tokens written and seconds spent writing them, per (server, model), from
+# Ollama's own counters. Lets Alfred show how fast he really is.
+_written: dict[tuple[str, str], list[float]] = {}
+
+
+def _count(url: str, model: str, data: dict) -> None:
+    if data.get("eval_count") and data.get("eval_duration"):
+        total = _written.setdefault((url.split("/api/")[0], model), [0, 0.0])
+        total[0] += data["eval_count"]
+        total[1] += data["eval_duration"] / 1e9
+
+
+def written(cfg: dict, model: str | None = None) -> tuple[int, float]:
+    """(tokens, seconds) so far for `model`, the settings' own by default."""
+    total = _written.get((ollama_base(cfg), model or cfg.get("model", "")), (0, 0.0))
+    return int(total[0]), total[1]
+
+
 def _post(url: str, payload: dict, timeout: int, headers: dict) -> dict:
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
@@ -63,6 +81,8 @@ def _ollama(prompt, system, model, cfg, timeout, json_mode, images=None):
         options["num_ctx"] = cfg["num_ctx"]
     if cfg.get("num_predict"):
         options["num_predict"] = cfg["num_predict"]
+    if cfg.get("seed") is not None:
+        options["seed"] = cfg["seed"]
     payload = {
         "model": model, "prompt": prompt, "system": system, "stream": False,
         "options": options,
@@ -74,6 +94,8 @@ def _ollama(prompt, system, model, cfg, timeout, json_mode, images=None):
         # "30m" or "0" to let it go.
         "keep_alive": _keep_alive(cfg.get("keep_alive", -1)),
     }
+    if cfg.get("think") is not None:
+        payload["think"] = cfg["think"]  # only for models that can think first
     if images:
         payload["images"] = images  # base64 strings; needs a vision model
     if json_mode:
@@ -210,6 +232,8 @@ async def complete(
         _ready.clear()  # check again next time rather than trust a stale yes
         raise ModelUnavailable(
             f"{provider} at {url} didn't answer within {timeout}s") from exc
+    if provider == "ollama":
+        _count(url, chosen, data)
     return (extract(data) or "").strip()
 
 
@@ -236,6 +260,7 @@ def _stream_ollama(url, payload, timeout, on_text) -> tuple[str, bool]:
                 if on_text(piece) is False:
                     return "".join(parts), False
             if data.get("done"):
+                _count(url, payload.get("model", ""), data)
                 break
     return "".join(parts), True
 

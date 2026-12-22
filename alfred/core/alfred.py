@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from alfred import llm
+from alfred import llm, quantum, quantum_choice
 from alfred.bus.base import Bus
 from alfred.contracts import (
     Assignment, NodeProfile, Task, TaskResult, WorkerAdvert, _new_id,
@@ -360,6 +360,7 @@ class Alfred:
         )
         self.persona = PERSONA_PATH.read_text() if PERSONA_PATH.exists() else ""
         self.local_worker_id: str = cfg["worker"]["id"]
+        self.quantum_on: bool = bool(quantum.settings(cfg)["enabled"])
         self.local_node_id: str = local_node_id()
         self._bg_tasks: set = set()   # background learners, kept referenced
         self._online_nodes: set[str] = set()   # heartbeating machines, last tick
@@ -383,6 +384,8 @@ class Alfred:
         self.memory = Memory(self.state)
         self.presence = Presence(cfg, self.state)
         self._camera_evidence: dict | None = None
+        self._hybrid_card: dict | None = None
+        self._written = llm.written(cfg.get("core", {}))
         self.hands = Hands(self.local_worker_id)
         self.initiative = Initiative(
             self.state, cfg, offer=self.companion.offer)
@@ -931,7 +934,7 @@ class Alfred:
         for task in tasks:
             if task.capability == "media.play" and not named:
                 task.target = self.local_worker_id
-            if task.capability in {"files.local", "files.change"}:
+            if task.capability in {"files.local", "files.change", "quantum.run"}:
                 task.target = self.local_worker_id
 
         by_target: dict[str, list[Task]] = {}
@@ -1487,6 +1490,21 @@ class Alfred:
                 message, briefing, recent, [sum_finding], via)
             remember_reply(reply)
             return reply
+        elif quantum_ask := (
+                self.quantum_on and quantum.request(message)):
+            # Only these exact requests reach the quantum computer, never the
+            # planner's guess, and never twice: its time is scarce.
+            wait_s = quantum.settings(self.cfg)["wait_s"]
+            tasks = [Task(
+                capability="quantum.run", prompt=message, inputs=quantum_ask,
+                project_id=project_id, target=self.local_worker_id,
+                timeout_s=int(wait_s) + 300, max_retries=0,
+            )]
+        elif self.quantum_on and (choice := await self._choice(message, recent)):
+            reply = await self._choose(message, choice, briefing, recent, via)
+            remember_reply(reply)
+            self._learn_in_background(message)
+            return reply
         elif self._might_need_work(message):
             available = await self._network_capabilities()
             offline = await self._offline_hands(available)
@@ -1495,7 +1513,7 @@ class Alfred:
                 project_id, message=message, for_planner=True)
             tasks = await planner.plan(
                 message, planner_briefing, self.cfg, project_id,
-                available=sorted(set(available) | set(offline)),
+                available=sorted((set(available) | set(offline)) - {"quantum.run"}),
                 recent_conversation=recent,
                 machines=machine_briefing,
                 machine_adverts=machine_adverts,
@@ -1831,7 +1849,63 @@ class Alfred:
         reply = await self._speak_via(message, briefing, recent, checked, via)
         results = {task.id: result for task, result, _ in records}
         reply = self._attach_deliverables(reply, tasks, results, self.local_worker_id)
+        for result in results.values():
+            if result.data.get("receipt"):
+                reply = self._with_receipt(reply, result.data["receipt"], via)
         return reply
+
+    @staticmethod
+    def _with_receipt(reply: str, receipt: str, via: str) -> str:
+        # By voice, what follows "---" is shown and not read aloud.
+        rule = "---\n\n" if via == "voice" and "\n---" not in reply else ""
+        return f"{reply.rstrip()}\n\n{rule}{receipt}"
+
+    async def _choice(self, message: str, recent: str) -> dict | None:
+        """The options behind a question that comes down to choosing, laid out
+        by the model; None for everything else, which goes the usual way."""
+        told = quantum_choice.told(message)
+        if told is None and not quantum_choice.asks(message):
+            return None
+        said = told or message
+        try:
+            raw = await llm.complete_json(
+                quantum_choice.FRAME.format(recent=recent, message=said),
+                self.cfg, timeout=180)
+        except (ValueError, RuntimeError) as exc:
+            log.warning("couldn't lay out the options: %s", exc)
+            return None
+        return quantum_choice.problem(raw, said)
+
+    async def _choose(self, message: str, choice: dict, briefing: str,
+                      recent: str, via: str) -> str:
+        """The quantum computer finds the best option; he answers from it."""
+        sink = REPLY_SINK.get()
+        if sink is not None and getattr(sink, "owner", None) is asyncio.current_task():
+            sink("Let me put the options to the quantum computer.")
+        try:
+            record = await asyncio.to_thread(quantum.choose, self.cfg, choice)
+            why = record.get("error") if record["state"] != "done" else None
+        except quantum.QuantumError as exc:
+            record, why = None, str(exc)
+        result = None
+        if why or record["state"] != "done":
+            mix = quantum_choice.best(choice)
+            receipt = ("Picked the ordinary way, not by the quantum computer: "
+                       f"{why or 'no answer in time'}.")
+            how = "by trying every mix on this PC"
+        else:
+            result = record["result"]
+            mix = result["quantum"] if result["agrees"] else result["best"]
+            receipt = quantum.receipt(record)
+            how = ("found by the quantum computer" if result["agrees"] else
+                   "by an ordinary check, which beat the quantum computer's pick")
+        self._hybrid_card = {
+            **quantum_choice.card(choice, mix, result),
+            "source": quantum.source(record) if result else receipt,
+            "rehearsal": bool(result) and record["mode"] == "simulator"}
+        reply = await self._speak_via(
+            message, briefing, recent, [quantum_choice.finding(choice, mix, how)], via)
+        return self._with_receipt(reply, receipt, via)
 
     async def _speak_via(
         self, message: str, briefing: str, recent: str,
@@ -2235,6 +2309,21 @@ class Alfred:
         evidence, self._camera_evidence = self._camera_evidence, None
         return evidence
 
+    def take_hybrid_card(self) -> dict | None:
+        """For the hybrid run, handed once to the panel: what runs his
+        thinking and how fast it just wrote, and the last quantum choice."""
+        if not self.quantum_on:
+            return None
+        card, self._hybrid_card = self._hybrid_card or {}, None
+        core = self.cfg.get("core", {})
+        now = llm.written(core)
+        tokens, seconds = now[0] - self._written[0], now[1] - self._written[1]
+        self._written = now
+        if tokens and seconds > 0:
+            card["thinking"] = {"model": core.get("model"), "on": core.get("runs_on") or "this PC",
+                                "tokens_per_s": round(tokens / seconds, 1)}
+        return card or None
+
     async def _fresh_camera_look(self, question: str) -> str:
         """Look through the camera now. Every outcome is labelled so the reply
         can only claim what a real frame showed."""
@@ -2425,16 +2514,25 @@ class Alfred:
             )
         if via == "voice":
             prompt += "\n\n" + VOICE_STYLE
+        cfg = self.cfg
+        if self.quantum_on:
+            # Last, not first: what comes before stays in the prompt cache.
+            prompt += "\n\n" + quantum.about(cfg)
+            seed = quantum.next_seed(cfg)
+            if seed is None:
+                log.warning("no quantum numbers left; this reply is seeded the ordinary way")
+            else:
+                cfg = {**cfg, "core": {**cfg["core"], "seed": seed}}
         sink = REPLY_SINK.get()
         if sink is None or getattr(sink, "owner", None) is not asyncio.current_task():
             return unquote_reply(await llm.complete(
-                prompt, self.cfg, system=self.persona, timeout=600))
+                prompt, cfg, system=self.persona, timeout=600))
         # Someone is listening as he speaks: hand each sentence over as it is
         # written. If the owner talks over him, the model is stopped there and
         # the reply is remembered as cut off.
         feed = SentenceFeed(sink)
         text, finished = await llm.stream(
-            prompt, self.cfg, feed.feed, system=self.persona, timeout=600)
+            prompt, cfg, feed.feed, system=self.persona, timeout=600)
         if finished:
             feed.close()
             return unquote_reply(text)

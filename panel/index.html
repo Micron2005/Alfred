@@ -94,6 +94,19 @@
   .evidence img { width: 120px; border-radius: 4px; flex: none; }
   .evidence .facts { color: var(--dim); font-size: 12px; line-height: 1.45; }
   .evidence.none .facts { color: var(--amber); }
+  .hybrid { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--dim); font-size: 12.5px; line-height: 1.5; max-width: 760px; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px 24px; }
+  .hybrid h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--text); font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .hybrid h4:not(:first-child) { margin-top: 12px; }
+  .hybrid .wide { grid-column: 1 / -1; }
+  .hybrid .reh { color: var(--amber); border: 1px solid currentColor; border-radius: 6px; padding: 0 6px; font-weight: 500; }
+  .hybrid table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .hybrid th { text-align: right; font-weight: 500; color: var(--faint); padding: 2px 0 2px 12px; }
+  .hybrid td { text-align: right; padding: 3px 0 3px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
+  .hybrid th:first-child, .hybrid td:first-child { text-align: left; padding-left: 0; white-space: normal; }
+  .hybrid tr.used td { color: var(--text); font-weight: 600; }
+  .hybrid .bar { margin: 5px 0; }
+  .hybrid .bar i { display: block; height: 5px; border-radius: 3px; background: var(--faint); min-width: 2px; }
+  .hybrid .bar.pick { color: var(--text); } .hybrid .bar.pick i { background: var(--brass); }
   .msg.remark .body { border-left: 2px solid var(--brass-dim); padding-left: 10px; }
   #page-settings input[type="time"] { width: auto; flex: 0 0 auto; display: inline-block; }
   #page-settings label.hint { display: inline-flex; align-items: center; gap: 6px; flex: 1; }
@@ -785,6 +798,34 @@
     box.appendChild(facts);
     div.querySelector(".body").after(box);
   }
+  // The hybrid run: what the quantum computer weighed and measured, how an
+  // ordinary check compares, and how fast the model wrote. All from counters
+  // and measurements, never from the model's own words.
+  function showHybrid(div, h) {
+    const box = document.createElement("div"); box.className = "hybrid";
+    let html = "";
+    if (h.options) {
+      const cost = (o) => h.limit == null ? "" : `<td>${h.unit === "$" ? "$" + o.cost : `${o.cost} ${esc(h.unit)}`}</td>`;
+      html += `<div><h4>Options he weighed</h4><table><tr><th>His own estimates</th>${h.limit == null ? "" : "<th>Cost</th>"}<th>Payoff</th><th>Chance</th></tr>`
+        + h.options.map((o) => `<tr${o.used ? ' class="used"' : ""}><td>${o.used ? "✓ " : ""}${esc(o.name)}</td>${cost(o)}<td>${o.payoff}/10</td><td>${o.chance}%</td></tr>`).join("") + "</table></div><div>";
+      if (h.measured) {
+        const top = Math.max(...h.measured.map((m) => m.times));
+        html += `<h4>Quantum search${h.rehearsal ? '<span class="reh">Rehearsal</span>' : ""}</h4>`
+          + h.measured.map((m) => `<div class="bar${m.pick ? " pick" : ""}">${m.pick ? "Pick: " : ""}${esc(m.mix)} · ${m.times} of ${h.runs}<i style="width:${100 * m.times / top}%"></i></div>`).join("")
+          + `<div>Blind guessing would land on any one about ${h.blind} times.</div>`
+          + `<h4>Ordinary check</h4><div>${h.agrees ? "Tried every mix and agrees." : `Found a better one, so he used that: ${esc(h.best)}.`}</div>`;
+      } else html += "<h4>Quantum search</h4>";
+      html += `</div><div class="wide">${esc(h.source)}</div>`;
+    }
+    if (h.thinking) html += `<div class="wide"><b>Thinking:</b> ${esc(h.thinking.model)} on ${esc(h.thinking.on)}, writing ${h.thinking.tokens_per_s} tokens a second</div>`;
+    box.innerHTML = html;
+    div.querySelector(".body").after(box);
+    if (!h.options) { toNewest(); return; }
+    // The orb leaves too little room for the whole card, so open the full
+    // conversation with his answer at the top.
+    showHistory(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => div.scrollIntoView({ block: "start" })));
+  }
   function thinkingBubble() {
     const div = document.createElement("div");
     div.className = "msg alfred"; div.innerHTML = `<div class="body dots"><span></span><span></span><span></span></div><div class="meta"></div>`;
@@ -872,6 +913,7 @@
       pending.querySelector(".body").classList.remove("dots");
       setBubble(pending, "alfred", final.reply);
       if (final.evidence) showEvidence(pending, final.evidence);
+      if (final.hybrid) showHybrid(pending, final.hybrid);
       if (wantVoice) {
         if (streamed && voice === streamed) streamed.close();
         else if (!streamed) spoken = final.spoken || final.reply;

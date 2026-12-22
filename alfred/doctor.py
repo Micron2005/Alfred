@@ -24,9 +24,10 @@ import socket
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from alfred import llm
+from alfred import llm, quantum
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: "[ ok ]", WARN: "[warn]", FAIL: "[FAIL]"}
@@ -236,9 +237,37 @@ def check_packages() -> list[Check]:
 
 
 # ---------------------------------------------------------------------------
+# Quantum half (only when a config switches it on)
+# ---------------------------------------------------------------------------
+
+def check_quantum(cfg: dict) -> list[Check]:
+    try:
+        s = quantum.settings(cfg)
+    except quantum.QuantumError as exc:
+        return [Check("quantum", FAIL, str(exc))]
+    if not s["enabled"]:
+        return []
+    if not _present("qiskit_ibm_runtime"):
+        return [Check("quantum", FAIL, f"not installed ({quantum.INSTALL})")]
+    left, _ = quantum.seeds_left(s)
+    checks = [Check("quantum", OK if s["mode"] == "ibm" else WARN,
+                    "set to a real IBM quantum computer" if s["mode"] == "ibm" else
+                    'rehearsal on a simulator; set [quantum] mode = "ibm" for the real one')]
+    if s["mode"] == "ibm":
+        saved = Path("~/.qiskit/qiskit-ibm.json").expanduser().exists()
+        if not saved:
+            checks.append(Check("quantum sign-in", FAIL,
+                                "no IBM key saved; run `python -m alfred.quantum login` once"))
+    checks.append(Check("quantum numbers", OK if left else WARN,
+                        f"{left} left, one per reply" if left else
+                        "none; replies use ordinary randomness until you refill them"))
+    return checks
+
+
+# ---------------------------------------------------------------------------
 
 def run_checks(cfg: dict, host: str, port: int) -> list[Check]:
-    return [*check_ollama(cfg), check_port(host, port), *check_audio(), *check_packages()]
+    return [*check_ollama(cfg), *check_quantum(cfg), check_port(host, port), *check_audio(), *check_packages()]
 
 
 def report(checks: list[Check]) -> str:
