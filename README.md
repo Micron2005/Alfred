@@ -26,6 +26,12 @@ him running), **Stop Flint** in the Start menu (a clean stop), and, with
 he is running; `--remove-shortcuts` takes the icons away again. Tests use only the
 standard library: `python -m unittest discover -s tests`.
 
+## The hybrid run
+
+[HYBRID.md](HYBRID.md) runs Flint with a much bigger model on a rented GPU and
+a small, real job for a quantum computer. It uses its own config; `start.bat`
+is unchanged and stays fully local.
+
 ## Projects: resume where you stopped
 
 Say “continue working on Project X” or “resume Project X” to load its goal,

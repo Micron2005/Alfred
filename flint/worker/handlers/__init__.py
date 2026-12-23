@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import re
 from typing import Any, Awaitable, Callable
 
 from flint.contracts import Task, TaskResult
@@ -43,6 +44,7 @@ HANDLER_MODULES = [
     "flint.worker.handlers.speech",
     "flint.worker.handlers.security",
     "flint.worker.handlers.codesetup",
+    "flint.worker.handlers.quantum",
 ]
 
 
@@ -77,6 +79,14 @@ def get_handler(capability: str) -> Handler | None:
 def registered_capabilities() -> set[str]:
     _load_all()
     return set(_REGISTRY)
+
+
+def plain_filename(name: Any, default: str) -> str:
+    """A bare file name from whatever the model suggested. Folders, drives and
+    `..` are dropped, so the file always lands in the task's own folder."""
+    last = re.split(r"[\\/]", str(name or ""))[-1]
+    last = re.sub(r'[<>:"|?*\x00-\x1f]', "_", last).strip().rstrip(". ")
+    return last or default
 
 
 def ok(task: Task, summary: str, **kw: Any) -> TaskResult:

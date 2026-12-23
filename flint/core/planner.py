@@ -182,7 +182,9 @@ async def plan(
     has no httpx, so it would refuse to ever plan a research task and the
     MacBook would sit idle forever without a single error to explain why.
     """
-    caps = sorted(set(available if available is not None else registered_capabilities()))
+    # Only the owner's own words start a quantum job (quantum.request), never a plan.
+    caps = sorted(set(available if available is not None else registered_capabilities())
+                  - {"quantum.run"})
     if not caps:
         log.error("no capabilities available anywhere; is any worker running?")
         return []
@@ -287,10 +289,12 @@ def _build(
         if (entry.get("needs_idempotency")
                 or capability in ("os.apply", "ui.act", "files.change")
                 or capability.startswith(("hw.", "cad."))):
-            key = f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
-            if capability == "files.change":
-                key = f"{key}:{uuid.uuid4().hex}"
-            task.idempotency_key = key
+            # The key protects one request from running twice (a retry, a
+            # redelivery). Asking again later is a new request, so the wording
+            # alone must never match: that skipped the action and reported it done.
+            task.idempotency_key = (
+                f"{project_id or 'adhoc'}:{entry.get('ref')}:{prompt_text[:60]}"
+                f":{uuid.uuid4().hex}")
         if capability == "ui.act":
             # A click that failed is not re-clicked on Flint's initiative.
             task.max_retries = 0
@@ -368,6 +372,11 @@ def verify(task: Task, result: TaskResult) -> tuple[bool, str]:
             return False, "no checks were run"
         return True, (f"checked: {counts.get('problem', 0)} problem(s), {counts.get('warn', 0)} "
                       f"warning(s), {counts.get('unchecked', 0)} not checked")
+
+    if task.capability == "quantum.run":
+        if result.data.get("state") != "done":
+            return True, "NOT DONE: the job is still in the quantum computer's queue"
+        return True, "read from the job's own measurements"
 
     if task.capability.startswith("calc."):
         if not result.summary.strip():

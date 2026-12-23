@@ -181,6 +181,11 @@ MANIFEST: dict[str, Capability] = {c.name: c for c in [
         "(no model needed here)",
         min_ram_gb=0.5, weight="light", owner_only=True,
     ),
+    Capability(
+        "quantum.run", "Run a small job on a quantum computer (or its rehearsal): "
+        "fresh random numbers, a pick, a Bell test. Spends the owner's quantum time.",
+        python_pkgs=["qiskit_ibm_runtime"], min_ram_gb=2, weight="light", owner_only=True,
+    ),
 ]}
 
 WEIGHT_MIN_RAM = {"light": 0.5, "medium": 4.0, "heavy": 8.0}

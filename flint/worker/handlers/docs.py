@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flint import llm
 from flint.contracts import Task, TaskResult
-from flint.worker.handlers import handler, ok
+from flint.worker.handlers import handler, ok, plain_filename
 
 
 @handler("docs.write")
@@ -39,7 +39,7 @@ async def docs_write(task: Task, cfg: dict) -> TaskResult:
     directory.mkdir(parents=True, exist_ok=True)
     # The output is Markdown whatever the planner called it; a .docx that is
     # really Markdown opens as garbage.
-    path = (directory / str(task.inputs.get("filename") or "document")).with_suffix(".md")
+    path = (directory / plain_filename(task.inputs.get("filename"), "document")).with_suffix(".md")
     path.write_text(text)
 
     return ok(

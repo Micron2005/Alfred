@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from flint import llm
 from flint.contracts import Task, TaskResult
-from flint.worker.handlers import fail, handler, ok, refuse
+from flint.worker.handlers import fail, handler, ok, plain_filename, refuse
 
 
 DEFAULT_TEST = "python -m pytest -q"
@@ -74,10 +74,12 @@ def _packs_for(cfg: dict, capability: str, prompt: str):
 @handler("code.write")
 async def code_write(task: Task, cfg: dict) -> TaskResult:
     language = str(task.inputs.get("language", "Python"))
-    filename = task.inputs.get("filename", "generated.py")
+    filename = plain_filename(task.inputs.get("filename"), "generated.py")
     path = _artifact_path(cfg, task, filename)
     skills = cfg.get("skills") or {}
     model = cfg["worker"].get("code_model")
+    if model and cfg["worker"].get("code_think") is not None:
+        cfg = {**cfg, "core": {**cfg.get("core", {}), "think": cfg["worker"]["code_think"]}}
     picked, guide = _packs_for(cfg, "code.write", task.prompt)
     pack_line = "Packs: " + (", ".join(p.name for p in picked) or "none") + "."
 
@@ -164,7 +166,10 @@ async def code_test(task: Task, cfg: dict) -> TaskResult:
     if produced and not (workdir and any(p.parent == Path(workdir).resolve()
                                          for p in produced)):
         workdir = str(produced[0].parent)
-    if not workdir or not Path(workdir).is_dir():
+    if not workdir:
+        return refuse(task, "there's no code of his from earlier to run here; "
+                            "say which folder it is in")
+    if not Path(workdir).is_dir():
         return refuse(task, f"workdir not found: {workdir!r}")
 
     command = task.inputs.get("command") or DEFAULT_TEST
