@@ -41,7 +41,7 @@ from flint.core.voiceprint import Voiceprint
 from flint.core import self_review as review
 from flint.core.self_review import SelfReview
 from flint.core.hands import Hands
-from flint.core.memory import Memory
+from flint.core.memory import Memory, fact_line
 from flint.core.presence import Presence
 from flint.core.sight import Sight
 from flint.core.state import State
@@ -1039,9 +1039,11 @@ class Flint:
             return ""
         lines = []
         for f in facts:
-            label = f["key"].replace("_", " ")
             tag = " (inferred)" if f["confidence"] == "inferred" else ""
-            lines.append(f"  - {label}: {f['value']}{tag}")
+            line = fact_line(f["key"], f["value"])
+            if line != f["value"]:
+                line = f"{f['key'].replace('_', ' ')}: {f['value']}"
+            lines.append(f"  - {line}{tag}")
         return ("What you know about him (learned over time; use "
                 "it naturally, do not recite it):\n" + "\n".join(lines))
 

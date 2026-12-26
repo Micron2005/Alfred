@@ -43,7 +43,7 @@ The core uses only the standard library. Each worker installs just what its own 
 You need Python 3.11+ and [Ollama](https://ollama.com).
 
 ```bash
-git clone https://github.com/Micron2005/Alfred.git flint && cd flint
+git clone https://github.com/Micron2005/F.L.I.N.T.git flint && cd flint
 pip install -r requirements.txt
 ollama pull llama3.1:8b-instruct-q4_K_M
 

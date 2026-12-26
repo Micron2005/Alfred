@@ -24,6 +24,17 @@ _REMEMBER_RE = re.compile(
 )
 
 
+def _name(fact: str) -> str:
+    """What a fact he was told word for word is filed under. Every word counts,
+    so "order 12 is Bob's" never replaces "order 13 is Bob's"."""
+    return "_".join(re.findall(r"\w+", fact.casefold()))[:120]
+
+
+def fact_line(key: str, value: str) -> str:
+    """"name: Bob", or just the fact when its name is the same words again."""
+    return value if key == _name(value) else f"{key}: {value}"
+
+
 class Memory:
     def __init__(self, state: State, clock: Callable[[], float] = time.time) -> None:
         self.state = state
@@ -157,7 +168,7 @@ class Memory:
             lines = ["Here's what I know about you:"]
             for fact in facts:
                 guess = " (my guess)" if fact["confidence"] == "inferred" else ""
-                lines.append(f"- {fact['key']}: {fact['value']}{guess}")
+                lines.append(f"- {fact_line(fact['key'], fact['value'])}{guess}")
         else:
             lines = ["Not much yet. Tell me about yourself and I'll remember it."]
         if style_facts:
@@ -300,10 +311,7 @@ class Memory:
         match = _REMEMBER_RE.fullmatch(text)
         if match and len(match.group("fact")) < 200:
             fact = match.group("fact").strip()
-            # Every word goes into the name, so "order 12 is Bob's" never
-            # replaces "order 13 is Bob's".
-            key = "_".join(re.findall(r"\w+", fact.casefold()))[:120]
-            self.state.learn(key, fact, source=message[:200], confidence="stated")
+            self.state.learn(_name(fact), fact, source=message[:200], confidence="stated")
             return "Got it, I'll remember that."
 
         match = re.fullmatch(

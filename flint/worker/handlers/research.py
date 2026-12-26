@@ -37,7 +37,7 @@ EXTRACT_SYSTEM = (
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0 Safari/537.36 Flint/0.1")
 WIKIPEDIA_USER_AGENT = (
-    "Flint/0.1 (personal assistant; https://github.com/Micron2005/Alfred)"
+    "Flint/0.1 (personal assistant; https://github.com/Micron2005/F.L.I.N.T)"
 )
 FLINT_USER_AGENT = WIKIPEDIA_USER_AGENT
 DDG_HTML = "https://html.duckduckgo.com/html/"

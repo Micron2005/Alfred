@@ -258,7 +258,7 @@ other machines to reach the bus:
 
 On the other computer, clone Flint and install its requirements:
 
-    git clone https://github.com/Micron2005/Alfred.git Flint
+    git clone https://github.com/Micron2005/F.L.I.N.T.git Flint
     cd Flint
     pip install -r requirements.txt
     join-hands.bat nats://<brain-ip>:4222 <password>

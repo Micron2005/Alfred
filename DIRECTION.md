@@ -6,7 +6,7 @@ to verified **on the owner's PC**. A pass elsewhere does not count.
 
 ## Background
 
-- Repo: github.com/Micron2005/Alfred. The owner runs the checkout at
+- Repo: github.com/Micron2005/F.L.I.N.T. The owner runs the checkout at
   `C:\Users\mukar\Flint` with `start.bat`
   (`python run_server.py --config configs\desktop.toml --port 8720 --window`).
 - Desktop: Windows 11, Python 3.14, Ollama for Windows, WSL (Ubuntu), Docker

@@ -68,6 +68,13 @@ class RememberTests(CoreCase):
         self.core.memory.command("remember that order 13 is for Bob")
         self.assertEqual(len(self.facts()), 2)
 
+    def test_a_fact_is_shown_once(self):
+        self.core.memory.command("remember that the shop averages 40 cars a week")
+        self.core.state.learn("name", "Sam")
+        for shown in (self.core.memory._owner_facts(), self.core._owner_briefing()):
+            self.assertEqual(shown.count("40 cars a week"), 1, shown)
+            self.assertIn("name: Sam", shown)
+
     def test_questions_reminders_and_longer_requests_go_the_usual_way(self):
         for message in (
             "remember that time we broke the printer?", "do you remember that song",
@@ -289,7 +296,7 @@ class PageTests(unittest.TestCase):
     page = (ROOT / "panel" / "index.html").read_text(encoding="utf-8")
 
     def test_the_join_steps_enter_the_folder_the_clone_makes(self):
-        clone = re.search(r"git clone \S+/(\w+)\.git ?(\w*)\ncd (\w+)", self.page)
+        clone = re.search(r"git clone \S+/([\w.]+)\.git ?(\w*)\ncd (\w+)", self.page)
         self.assertEqual(clone.group(2) or clone.group(1), clone.group(3))
 
     def test_the_glow_is_dropped_when_frames_are_slow(self):

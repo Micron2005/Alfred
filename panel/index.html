@@ -2100,6 +2100,8 @@
   async function memPost(path, body) {
     try { memory = await api(path, {method: "POST", body}); renderMemory(); } catch (err) { note(err.message, "err"); }
   }
+  // Something he was told word for word is filed under its own words: show it once.
+  const sameWords = (key, value) => key === (value.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || []).join("_").slice(0, 120);
   function renderMemory() {
     const box = $("memlist");
     document.querySelectorAll("[data-mem]").forEach((b) => b.classList.toggle("on", b.dataset.mem === memTab));
@@ -2114,7 +2116,7 @@
         <span class="k">Ask about:</span> <span class="v">${esc(f.topic)}</span>${f.asked_at ? '<span class="tag">asked</span>' : ""}
         ${f.detail ? `<div class="sub">${esc(f.detail)}</div>` : ""}
         <div class="row"><button class="btn danger" data-act="forget">Forget</button></div></div>` : `<div class="mem" data-i="${i}">
-        <span class="k">${esc(f.key.replace(/_/g, " "))}</span>: <span class="v">${esc(f.value)}</span>${f.confidence === "inferred" ? '<span class="guess">my guess</span>' : ""}
+        ${sameWords(f.key, f.value) ? "" : `<span class="k">${esc(f.key.replace(/_/g, " "))}</span>: `}<span class="v">${esc(f.value)}</span>${f.confidence === "inferred" ? '<span class="guess">my guess</span>' : ""}
         <div class="row">${f.confidence === "inferred" ? '<button class="btn" data-act="confirm">That\'s right</button>' : ""}<button class="btn" data-act="edit">Correct</button><button class="btn danger" data-act="forget">Forget</button></div></div>`).join("");
     } else if (memTab === "experiences") {
       box.innerHTML = items.map((e, i) => `<div class="mem" data-i="${i}">
@@ -2463,7 +2465,7 @@ join.bat ${esc(url)} ${esc(token)}</pre>
       : "";
     box.innerHTML = `${renderDoor(bus.wsl)}
       <div class="hint">On the laptop (or any other machine), once:</div>
-      <pre>git clone https://github.com/Micron2005/Alfred.git Flint
+      <pre>git clone https://github.com/Micron2005/F.L.I.N.T.git Flint
 cd Flint &amp;&amp; ./install.sh worker</pre>
       ${openWarning}
       ${joinCommands}
