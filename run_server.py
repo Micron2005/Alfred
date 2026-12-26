@@ -66,6 +66,8 @@ import queue
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -299,8 +301,39 @@ def run_window(args: argparse.Namespace) -> None:
 
 
 # Chat can legitimately take minutes on CPU inference; systemd and browsers
-# both need to know this is expected, not a hang.
-CHAT_TIMEOUT_S = 600
+# both need to know this is expected, not a hang. Longer than his longest
+# ordinary job (writing and testing code: 30 minutes).
+CHAT_TIMEOUT_S = 3600
+STILL_WORKING = ("I'm still working on that. It's taking longer than this page waits; "
+                 "the answer will be in our conversation when it's done.")
+
+_WORKER_THREADS = "flint-work"
+
+
+def _own_worker_threads() -> None:
+    """Name the threads that wait on the model, so leaving can tell them apart."""
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(thread_name_prefix=_WORKER_THREADS))
+
+
+async def _leave(patience_s: float = 5) -> None:
+    """Called last. A thread waiting on a half-written reply can't be stopped,
+    and Python waits for it: he used to stay open for minutes after being told
+    to close. Everything is saved and closed by now, so don't wait."""
+    deadline = time.monotonic() + patience_s
+    while any(t.name.startswith(_WORKER_THREADS) and t.is_alive() and _is_busy(t)
+              for t in threading.enumerate()):
+        if time.monotonic() >= deadline:
+            log.info("closing without waiting for a reply that was still being written")
+            logging.shutdown()
+            os._exit(0)
+        await asyncio.sleep(0.1)
+
+
+def _is_busy(thread: threading.Thread) -> bool:
+    """False for a pool thread that is only waiting for its next job."""
+    frame = sys._current_frames().get(thread.ident)
+    return frame is not None and frame.f_code.co_name != "_worker"
 
 
 class Bridge:
@@ -447,7 +480,12 @@ class Bridge:
                         REPLY_SINK.reset(token)
 
         future = asyncio.run_coroutine_threadsafe(_serialized(), self.loop)
-        reply = future.result(timeout=CHAT_TIMEOUT_S)
+        try:
+            reply = future.result(timeout=CHAT_TIMEOUT_S)
+        except FutureTimeout:
+            if future.done():
+                raise
+            return STILL_WORKING     # he carries on, and the turn is saved
         if (self.flint.active_project
                 and self.flint.active_project != self.default_project):
             self.default_project = self.flint.active_project
@@ -1473,7 +1511,7 @@ def make_handler(bridge: Bridge):
                 self._json(200, self._chat_body(reply, via))
             except Exception as exc:
                 log.exception("chat failed")
-                self._json(500, {"error": str(exc)})
+                self._json(500, {"error": str(exc) or type(exc).__name__})
 
         def _chat_body(self, reply: str, via: str) -> dict:
             evidence = bridge.take_camera_evidence()
@@ -1509,7 +1547,7 @@ def make_handler(bridge: Bridge):
                     lines.put(dict(self._chat_body(reply, via), done=True))
                 except Exception as exc:
                     log.exception("chat failed")
-                    lines.put({"error": str(exc), "done": True})
+                    lines.put({"error": str(exc) or type(exc).__name__, "done": True})
 
             threading.Thread(target=run, daemon=True, name="chat-stream").start()
             self.send_response(200)
@@ -1555,6 +1593,7 @@ async def main(
         level=logging.INFO, format="%(asctime)s %(name)-16s %(levelname)-7s %(message)s"
     )
 
+    _own_worker_threads()
     cfg = load(args.config)
     set_speaking_voice(cfg.get("voice"))
     if kokoro_ready():
@@ -1671,6 +1710,7 @@ async def main(
             task.cancel()
         await bus.close()
         hosting.stop_server()
+        await _leave()
 
 
 def run_doctor(args: argparse.Namespace) -> int:

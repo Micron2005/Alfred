@@ -92,6 +92,20 @@ _WORK_CUE_RE = re.compile(
 )
 
 
+# Asking about him is conversation, though "where do you run" and "what can you
+# do" hold words that otherwise mean work.
+_ABOUT_HIM_RE = re.compile(
+    r"\b(?:who|what)\s+are\s+you\b|\b(?:where|how|what)\s+do\s+you\s+run(?:\s+on)?\b"
+    r"|\bwhat\s+can\s+you\s+do\s*(?=[?.!]|$)"
+)
+
+# A worker's clock starts when it takes a job, his when he hands it out. This
+# covers the gap, so an answer isn't thrown away for arriving just after.
+CLAIM_GRACE_S = 60
+# With nobody online who can do the job, waiting its full time is pointless.
+NOBODY_ONLINE_S = 300
+
+
 _RESEARCH_RE = re.compile(
     r"\b(look(?:ing)?\s+up|search\s+(?:for|the\s+web|online)|google|find\s+(?:me\s+)?(?:links|sources|articles)|research\s+(?:on|about|into)\b)\b",
     re.IGNORECASE,
@@ -484,18 +498,22 @@ class Flint:
             # The lease is what lets the supervisor notice an abandoned task.
             # Without it, `expired_leases()` returns nothing forever and a
             # worker that sleeps mid-job takes the work silently with it.
-            self.state.lease(task.id, "queued", task.timeout_s)
+            limit = task.timeout_s + CLAIM_GRACE_S
+            self.state.lease(task.id, "queued", limit + 60)
             await self.bus.submit(task)
 
             waited = 0.0
             result: TaskResult | None = None
             fallback_announced = False
-            while waited < task.timeout_s:
+            nobody = 0.0
+            while waited < limit and nobody < NOBODY_ONLINE_S:
                 result = await self.bus.await_result(task.id, timeout=5.0)
                 if result is not None:
                     break
                 waited += 5.0
                 workers = await self.bus.workers()
+                nobody = 0.0 if any(
+                    w.can(task.capability) for w in workers) else nobody + 5.0
                 if not fallback_announced and scheduler.should_run_locally(
                     task, workers, self.local_worker_id,
                     waited, self.cfg["core"]["fallback_after_s"],
@@ -540,14 +558,17 @@ class Flint:
                     self.state.add_artifact(task.project_id or "", task.id, uri)
                 if result.ok or result.status == "rejected" or task.attempt >= task.max_retries:
                     return result
+                if str(result.error or "").startswith("timed out after"):
+                    return result   # the same limit again would end the same way
                 log.warning("task %s failed (%s), retry %d/%d",
                             task.id, result.error, task.attempt + 1, task.max_retries)
-            elif task.attempt >= task.max_retries:
-                self.state.finish(task.id, "error", error="no worker took it in time")
-                return TaskResult(
-                    task_id=task.id, worker_id="none", status="error",
-                    error=f"no worker took {task.capability} within {task.timeout_s}s",
-                )
+            else:
+                self.state.finish(task.id, "error", error="no worker answered in time")
+                if task.attempt >= task.max_retries:
+                    return TaskResult(
+                        task_id=task.id, worker_id="none", status="error",
+                        error=f"no worker finished {task.capability} within {waited:.0f}s",
+                    )
 
             # Retry as a NEW task id, so the old ledger row and the old result
             # future stay intact and the attempt history is readable.
@@ -1023,7 +1044,7 @@ class Flint:
         straight to his reply. A word for an action, a thing he can act on
         (a file, a video, a window, a machine) or a polite request is enough
         to send it on, so a real request is rarely mistaken for chat."""
-        said = message.casefold().strip()
+        said = _ABOUT_HIM_RE.sub(" ", message.casefold()).strip()
         if said.rstrip(".!?") in self._CHAT_ONLY:
             return self._named_machine(message) is not None
         return (
@@ -1651,7 +1672,9 @@ class Flint:
             no_tool_instruction = (
                 "No tool ran for this message: nothing was searched, opened, "
                 "played or saved. Don't say you will look something up or that "
-                "you are checking; if he wants that, say plainly you haven't."
+                "you are checking; if he wants that, say plainly you haven't. "
+                "If the answer is in what you know about him or in the recent "
+                "conversation, give it."
             )
             reply = await self._speak_via(
                 message, f"{briefing}\n\n{no_tool_instruction}".strip(),

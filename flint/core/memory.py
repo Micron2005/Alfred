@@ -11,6 +11,17 @@ from flint.core.state import State, _search_terms
 
 _OPEN_TTL_S = 3 * 60 * 60
 _PREFIX = re.compile(r"^flint[,:]?\s*", re.IGNORECASE)
+# "Remember that the shop averages 40 cars a week": a fact he was told to keep.
+# "Remember that time we...", "remember to call Bob" and longer requests with
+# more than one sentence are something else and go the usual way.
+_REMEMBER_RE = re.compile(
+    r"(?:please\s+|(?:can|could|will|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:remember|don['’]?t\s+forget)\s+"
+    r"(?:that\s+(?!(?:time|day|night|one|song|guy|thing)\b)"
+    r"|(?=(?:i|i['’]m|we|we['’]re)\s|(?:my|our)\s.+\s(?:is|are|was|has|have)\s))"
+    r"(?P<fact>[^\s.!?]+\s(?:[^\n.!?]|[.!?](?!\s))+)",
+    re.IGNORECASE,
+)
 
 
 class Memory:
@@ -285,6 +296,15 @@ class Memory:
                     source=message, subject="style", confidence="stated",
                 )
             return "Fair, that came out stiff. I'll talk to you more like I actually would."
+
+        match = _REMEMBER_RE.fullmatch(text)
+        if match and len(match.group("fact")) < 200:
+            fact = match.group("fact").strip()
+            # Every word goes into the name, so "order 12 is Bob's" never
+            # replaces "order 13 is Bob's".
+            key = "_".join(re.findall(r"\w+", fact.casefold()))[:120]
+            self.state.learn(key, fact, source=message[:200], confidence="stated")
+            return "Got it, I'll remember that."
 
         match = re.fullmatch(
             r"(?:remember (?:this|that)|inside joke)\s*:\s*(.+)",

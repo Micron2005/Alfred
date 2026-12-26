@@ -817,10 +817,16 @@
     a *= .55 + .45 * SC; g.fillStyle = white ? hot(a * .8) : col(a);
     g.beginPath(); g.arc(p[0], p[1], r * (.6 + .4 * SC), 0, 6.283); g.fill();
   }
+  // The glow is most of the drawing. Where there's no graphics card to do it,
+  // each frame takes so long that typing lags, so he goes without.
+  let glow = true, slowFrames = 0, lastFrame = 0;
   function draw() {
     requestAnimationFrame(draw);
+    const gap = performance.now() - lastFrame; lastFrame += gap;
     // Nothing on screen to draw: rest.
     if (document.hidden || document.body.dataset.page !== "talk" || !orb.clientWidth || !orb.clientHeight) return;
+    slowFrames = gap > 150 && gap < 5000 ? slowFrames + 1 : 0;   // over 5 s: he was hidden, not slow
+    if (slowFrames >= 5) glow = false;
     let target = 0;
     if (levelSource) target = Math.min(1, levelSource() * 6);
     level += (target - level) * 0.25;
@@ -835,7 +841,7 @@
     const still = dark || face === "stopped";
     rotY += (still ? .0008 : .003 + energy * .005 + (face === "thinking" ? .008 : 0)) * (slow ? .3 : 1);
     g.clearRect(0, 0, W, H); g.globalCompositeOperation = "lighter";
-    SC = Math.max(.45, Math.min(1, R / 170)); g.shadowColor = col(.6); g.shadowBlur = (6 + energy * 14) * SC;
+    SC = Math.max(.45, Math.min(1, R / 170)); g.shadowColor = col(.6); g.shadowBlur = glow ? (6 + energy * 14) * SC : 0;
     const dim = dark ? .45 : face === "stopped" ? .55 : 1;
     for (const r of RIB) {
       const run = t * r.sp * (1 + energy * 1.6) * (still ? .25 : 1);
@@ -2457,7 +2463,7 @@ join.bat ${esc(url)} ${esc(token)}</pre>
       : "";
     box.innerHTML = `${renderDoor(bus.wsl)}
       <div class="hint">On the laptop (or any other machine), once:</div>
-      <pre>git clone https://github.com/Micron2005/Alfred.git
+      <pre>git clone https://github.com/Micron2005/Alfred.git Flint
 cd Flint &amp;&amp; ./install.sh worker</pre>
       ${openWarning}
       ${joinCommands}

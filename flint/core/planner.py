@@ -275,7 +275,8 @@ def _build(
             prompt=prompt_text,
             project_id=project_id,
             inputs=inputs,
-            timeout_s=_int(entry.get("timeout_s"), 300, 30, 3600),
+            timeout_s=_int(entry.get("timeout_s"), 300,
+                           _LEAST_TIMEOUT_S.get(capability, 30), 3600),
         )
         machine = entry.get("machine")
         if isinstance(machine, str) and machine.strip():
@@ -315,6 +316,15 @@ def _build(
     if len(by_ref) > 12:
         rejected.append("more than 12 tasks; consolidate into fewer, larger ones")
     return list(by_ref.values()), rejected
+
+
+# Jobs where a model does the writing. The planner is itself a small model and
+# often picked 30 s, which a laptop without a graphics card can't meet: the job
+# was cut off, started over and cut off again.
+_LEAST_TIMEOUT_S = {
+    "code.write": 1800, "docs.write": 600, "calc.engineering": 600,
+    "research.web": 600, "research.document": 600, "email.draft": 600,
+}
 
 
 def _int(value, default: int, low: int, high: int) -> int:

@@ -134,6 +134,10 @@ def check_port(host: str, port: int) -> Check:
         if sys.platform == "win32":
             # Windows lets a second socket bind a busy port unless told not to.
             sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+        else:
+            # As his own server does. Without it, connections from the last run
+            # that are still winding down made a quick restart fail for a minute.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, port))
     except OSError:
         return Check("port", FAIL,
