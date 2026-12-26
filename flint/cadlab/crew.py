@@ -233,7 +233,7 @@ class Crew:
                 outcome = Outcome("format", False, [problem])
             else:
                 outcome = await self.track.run(task, code, own_checks)
-            notes = ""
+            notes, dropped = "", False
             key = failure_key(outcome)
             same_code = attempt > 1 and _same_code(code or text, last_code)
             if not outcome.passed and key == last_key:
@@ -256,7 +256,7 @@ class Crew:
                     blamed.append(notes[:300])
                 if review.get("own_check_wrong") and own_checks is not None and outcome.stage == "own":
                     log("reviewer: the tester's own check is wrong; dropping it")
-                    own_checks = None
+                    own_checks, dropped = None, True
             self.notebook.record(Attempt(
                 track=self.track.name, task=task.id, model=self.model, run=run, attempt=attempt,
                 role=role, code=code or text, stage=outcome.stage, passed=outcome.passed,
@@ -271,6 +271,12 @@ class Crew:
             if outcome.passed:
                 break
             if attempt == self.budget:
+                if dropped:
+                    # No attempt is left to run without the wrong check, so
+                    # judge this code without it now.
+                    outcome = await self.track.run(task, code, None)
+                    log("crew: without the wrong check: "
+                        + ("passed" if outcome.passed else f"failed at {outcome.stage}"))
                 break
             last_key, last_code = key, code or text
             same = SAME_CODE if same_code else ""

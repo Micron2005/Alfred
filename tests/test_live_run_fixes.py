@@ -22,7 +22,8 @@ from flint.core import flint as core_module
 from flint.core import planner
 from flint.core.flint import Flint
 from flint.cadlab.crew import Task as LabTask
-from flint.skills.helpers import JobTrack
+from flint.cadlab.notebook import Notebook
+from flint.skills.helpers import JobTrack, run_helpers
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -190,6 +191,25 @@ class OwnTestsTests(unittest.IsolatedAsyncioTestCase):
             done = await self.outcome(
                 f"import math\n{header}\n\ndef test_it():\n    assert {call}(2) == math.floor(4.5)\n")
             self.assertTrue(done.passed, (header, done.errors))
+
+    async def job(self, code, budget):
+        async def ask(prompt, role):
+            return {"planner": "double(x): returns 2 * x", "writer": code, "fixer": code,
+                    "tester": "from solution import double\n\ndef test_it():\n    assert double(2) == 5\n",
+                    "reviewer": '{"cause": "the test is wrong", "fix": "", "own_check_wrong": true}'}[role]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            return await run_helpers("Write double(x).", ask, "m", Path(tmp), Notebook(Path(tmp) / "nb"),
+                                     budget=budget)
+
+    async def test_a_wrong_test_dropped_on_the_last_attempt_is_not_held_against_him(self):
+        report = await self.job("def double(x):\n    return 2 * x\n", budget=1)
+        self.assertEqual(report.errors, [])
+        self.assertFalse(report.passed_own)     # nothing of his own checked it either
+
+    async def test_dropping_the_test_does_not_excuse_code_that_does_not_load(self):
+        report = await self.job("def double(x):\n    return 2 * x\n\nraise SystemError('no')\n", budget=1)
+        self.assertTrue(report.errors)
 
     async def test_wrong_code_still_fails(self):
         done = await self.outcome(
