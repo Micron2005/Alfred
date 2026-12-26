@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from pathlib import Path
 
 from flint import llm
 from flint.contracts import Task, TaskResult, WorkerAdvert
@@ -312,6 +313,16 @@ def _build(
         by_ref[ref].depends_on = [
             by_ref[str(d)].id for d in deps if str(d) in by_ref and str(d) != ref
         ]
+
+    # A test of the code this plan writes, with nowhere real to run: it has to
+    # wait for that code. Small planners forget the link or invent a folder.
+    writes = [t for t in by_ref.values() if t.capability == "code.write"]
+    for task in by_ref.values():
+        folder = task.inputs.get("workdir")
+        if (task.capability == "code.test" and not task.depends_on and len(writes) == 1
+                and task.id not in writes[0].depends_on
+                and not (folder and Path(str(folder)).expanduser().is_dir())):
+            task.depends_on = [writes[0].id]
 
     if len(by_ref) > 12:
         rejected.append("more than 12 tasks; consolidate into fewer, larger ones")

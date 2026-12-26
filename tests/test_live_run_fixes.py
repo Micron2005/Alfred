@@ -21,6 +21,8 @@ from flint.contracts import Task, TaskResult, WorkerAdvert
 from flint.core import flint as core_module
 from flint.core import planner
 from flint.core.flint import Flint
+from flint.cadlab.crew import Task as LabTask
+from flint.skills.helpers import JobTrack
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -158,6 +160,66 @@ class TimeLimitTests(CoreCase):
         self.assertFalse(result.ok)
         rows = self.core.state.db.execute("SELECT status FROM tasks").fetchall()
         self.assertEqual([row["status"] for row in rows], ["error", "error"])
+
+
+class OwnTestsTests(unittest.IsolatedAsyncioTestCase):
+    """His tester named the module after the file; the code is always `solution`."""
+
+    async def outcome(self, tests, code="def double(x):\n    return 2 * x\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            track = JobTrack(Path(tmp))
+            checks, problem = track.extract_checks(tests)
+            self.assertEqual(problem, "")
+            return await track.run(LabTask("t", "t", "t"), code, checks)
+
+    async def test_whatever_he_calls_the_module_his_tests_find_the_code(self):
+        for header, call in (
+            ("from servo_converter import double", "double"),
+            ("import servo_converter", "servo_converter.double"),
+            ("import servo_converter as sc", "sc.double"),
+            ("from .servo_converter import double", "double"),
+            ("from solution import double", "double"),
+        ):
+            done = await self.outcome(
+                f"import math\n{header}\n\ndef test_it():\n    assert {call}(2) == math.floor(4.5)\n")
+            self.assertTrue(done.passed, (header, done.errors))
+
+    async def test_wrong_code_still_fails(self):
+        done = await self.outcome(
+            "from servo_converter import double\n\ndef test_it():\n    assert double(2) == 5\n")
+        self.assertFalse(done.passed)
+
+
+class TestWhereTheCodeIsTests(CoreCase):
+    def plan(self, workdir):
+        inputs = {"command": "python3 a.py", **({"workdir": workdir} if workdir else {})}
+        return planner._build([
+            {"ref": "w", "capability": "code.write", "prompt": "write a"},
+            {"ref": "t", "capability": "code.test", "prompt": "test a", "inputs": inputs},
+        ], "p", None, ["code.write", "code.test"])[0]
+
+    def test_a_test_with_nowhere_to_run_waits_for_the_code(self):
+        for workdir in (None, "/no/such/folder"):
+            write, test = self.plan(workdir)
+            self.assertEqual(test.depends_on, [write.id])
+        self.assertEqual(self.plan(self.tmp.name)[1].depends_on, [])
+
+    async def test_the_card_names_the_real_folder_and_the_machine_that_has_it(self):
+        folder = Path(self.tmp.name) / "made"
+        folder.mkdir()
+        await self.bus.heartbeat(WorkerAdvert(
+            "laptop", "h", capabilities=["code.write", "code.test"]))
+
+        async def wrote(task):
+            return TaskResult(task_id=task.id, worker_id="laptop", summary="wrote",
+                              artifacts=[(folder / "a.py").as_uri()])
+
+        with patch.object(self.core, "_dispatch_now", new=wrote):
+            await self.core._run_graph(self.plan("/home/user/made_up"))
+        card = self.core.state.pending_actions()[0]["description"]
+        self.assertIn(str(folder), card)
+        self.assertNotIn("made_up", card)
+        self.assertIn("laptop", card)
 
 
 class LongReplyTests(unittest.TestCase):

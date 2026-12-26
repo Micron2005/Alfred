@@ -18,7 +18,10 @@ it stays "unverified" until a real test suite passes.
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import logging
+import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +80,30 @@ class JobReport:
     errors: list[str] = field(default_factory=list)
 
 
+def _import_solution(tests: str) -> str:
+    """Point his tests at the code. It is always saved as `solution`, but a
+    small model often imports the job's own file name instead; the tests then
+    never loaded, and he "fixed" code that had nothing wrong with it."""
+    tree = ast.parse(tests)
+    changed = False
+
+    def unknown(name: str) -> bool:
+        root = name.split(".")[0]
+        if root == "solution" or root in sys.stdlib_module_names:
+            return False
+        return importlib.util.find_spec(root) is None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.level or unknown(node.module or "")):
+            node.module, node.level, changed = "solution", 0, True
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if "." not in alias.name and unknown(alias.name):
+                    alias.asname = alias.asname or alias.name
+                    alias.name, changed = "solution", True
+    return ast.unparse(tree) if changed else tests
+
+
 class JobTrack:
     """The crew's Track for a real job: his own tests, then the security scan."""
 
@@ -101,10 +128,9 @@ class JobTrack:
         if "def test_" not in code:
             return None, "no test_ functions"
         try:
-            compile(code, "own_test.py", "exec")
-        except SyntaxError as exc:
+            return _import_solution(code), ""
+        except (SyntaxError, ValueError) as exc:
             return None, f"the tests don't parse: {exc}"
-        return code, ""
 
     async def run(self, task: LabTask, code: str, own_checks) -> Outcome:
         folder = self.workdir / "helpers" / uuid.uuid4().hex[:8]

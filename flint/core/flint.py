@@ -438,6 +438,13 @@ class Flint:
             if folder is not None and folder.is_dir():
                 task.inputs["workdir"] = str(folder)
                 task.target = self.local_worker_id
+        if task.capability == "code.test" and task.artifacts:
+            # It runs where the code landed (see code_test), whatever folder
+            # the planner guessed, so the card must name that one.
+            made = [str(Path(url2pathname(urlparse(uri).path)).parent)
+                    for uri in task.artifacts if uri.startswith("file:")]
+            if made and task.inputs.get("workdir") not in made:
+                task.inputs["workdir"] = made[0]
         # OS changes and touches on a machine never run on Flint's
         # judgment. Park them; the owner's approval (shell button or
         # /approve) is what dispatches them. A machine-scoped hands grant is
@@ -648,6 +655,13 @@ class Flint:
                     uri for d in task.depends_on if d in results
                     for uri in results[d].artifacts
                 ]
+                if task.capability == "code.test" and task.artifacts and not task.target:
+                    # Only the machine that wrote the code has the file.
+                    writers = {results[d].worker_id for d in task.depends_on
+                               if d in results and results[d].artifacts}
+                    task.target = next(
+                        (w.worker_id for w in await self.bus.workers()
+                         if w.worker_id in writers and w.can("code.test")), None)
 
             done = await asyncio.gather(*(self._dispatch(t) for t in ready))
             for task, result in zip(ready, done):
